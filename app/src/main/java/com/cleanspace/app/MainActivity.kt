@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
                                 onRequestManageMedia = ::openManageMediaSettings,
                                 onAnswerBackup = viewModel::setBackupAnswer,
                                 onStartCloudTest = viewModel::startCloudTest,
+                                onOpenCloudApp = ::openAppByPackage,
                                 onFinishCloudTest = viewModel::finishCloudTest,
                                 onFinishSetup = viewModel::completeSetup
                             )
@@ -273,6 +274,8 @@ class MainActivity : ComponentActivity() {
                                 monthKey = screen.monthKey,
                                 state = state,
                                 onBack = { viewModel.navigateBack() },
+                                onToggleSelect = viewModel::toggleSelection,
+                                onSelectAll = viewModel::selectAll,
                                 onKeepAllMoment = viewModel::keepAllInMoment,
                                 onOpenMomentAsSet = { momentGroup ->
                                     adHocMomentGroup = momentGroup
@@ -389,6 +392,12 @@ class MainActivity : ComponentActivity() {
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
             )
         }
+    }
+
+    private fun openAppByPackage(pkg: String) {
+        val intent = packageManager.getLaunchIntentForPackage(pkg)
+            ?: Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+        runCatching { startActivity(intent) }
     }
 
     private fun openClutterTarget(targetAction: String) {

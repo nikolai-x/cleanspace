@@ -88,13 +88,20 @@ interface Trash {
     suspend fun listActiveTrash(): List<TrashEntry>
 }
 
+enum class ShrinkTarget(val heightPx: Int, val label: String, val note: String) {
+    P1080(1080, "1080p HEVC", "Best quality (great for 4K)"),
+    P720(720, "720p HEVC", "Smaller · still sharp on phone"),
+    P480(480, "480p HEVC", "Tiny · best for talks or reference clips")
+}
+
 /**
  * Core platform interface 4: Compressor.
- * Shrinks video to 1080p HEVC with free-space check, HDR handling, metadata copy & verification.
+ * Shrinks video to target resolution (1080p/720p/480p) HEVC with free-space check, HDR handling, metadata copy & verification.
  */
 interface Compressor {
     suspend fun shrinkVideo(
         item: MediaItem,
+        target: ShrinkTarget = ShrinkTarget.P1080,
         onProgress: (Float) -> Unit
     ): ShrinkResult
 }

@@ -76,6 +76,7 @@ import com.cleanspace.core.model.DecisionState
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.model.SuggestedItem
+import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
 
@@ -91,13 +92,14 @@ fun CardListScreen(
     onSelectAll: (Collection<String>) -> Unit,
     onSetDecision: (MediaItem, DecisionState) -> Unit,
     onClearDecision: (String) -> Unit,
-    onShrinkVideo: (MediaItem) -> Unit,
+    onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
     onOpenSetGroup: (CleanupCard, String) -> Unit
 ) {
     var sortByDate by remember { mutableStateOf(card == CleanupCard.SCREENSHOTS) }
     var swipeMode by remember { mutableStateOf(false) }
     var protectDialogItem by remember { mutableStateOf<MediaItem?>(null) }
     var fullScreenItem by remember { mutableStateOf<MediaItem?>(null) }
+    var shrinkDialogItem by remember { mutableStateOf<MediaItem?>(null) }
 
     val snap = state.snapshot
     val rawItems: List<SuggestedItem> = remember(snap, card, showSkippedOnly) {
@@ -284,7 +286,7 @@ fun CardListScreen(
                                 onToggleSelect = { onToggleSelect(item.id) },
                                 onLongPress = { protectDialogItem = item },
                                 onTapPreview = { fullScreenItem = item },
-                                onShrink = { onShrinkVideo(item) }
+                                onShrink = { shrinkDialogItem = item }
                             )
                         }
                     }
@@ -340,6 +342,59 @@ fun CardListScreen(
             },
             confirmButton = {
                 TextButton(onClick = { fullScreenItem = null }) { Text("Close") }
+            }
+        )
+    }
+
+    // Video Shrink quality picker dialog (1080p / 720p / 480p)
+    shrinkDialogItem?.let { video ->
+        val minDim = minOf(video.width, video.height)
+        val defaultTarget = if (minDim in 1..1080) ShrinkTarget.P720 else ShrinkTarget.P1080
+        var chosen by remember(video.id) { mutableStateOf(defaultTarget) }
+
+        AlertDialog(
+            onDismissRequest = { shrinkDialogItem = null },
+            title = { Text("Shrink video") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "${video.displayName} (${Formatters.formatBytes(video.sizeBytes)})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    ShrinkTarget.entries.forEach { target ->
+                        val isRec = target == defaultTarget
+                        FilterChip(
+                            selected = chosen == target,
+                            onClick = { chosen = target },
+                            label = {
+                                Text(
+                                    buildString {
+                                        append(target.label)
+                                        if (isRec) append(" (Recommended)")
+                                        append(" — ${target.note}")
+                                    }
+                                )
+                            }
+                        )
+                    }
+                    Text(
+                        "Note: The original stays untouched until the new video is verified to play and saves at least 15%. Google Photos treats a shrunk video as a new file.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onShrinkVideo(video, chosen)
+                    shrinkDialogItem = null
+                }) {
+                    Text("Shrink to ${chosen.label}")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { shrinkDialogItem = null }) { Text("Cancel") }
             }
         )
     }
@@ -411,7 +466,7 @@ private fun SuggestedItemCard(
                 OutlinedButton(onClick = onShrink, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Shrink to 1080p HEVC")
+                    Text("Shrink video (1080p / 720p / 480p)")
                 }
             }
         }

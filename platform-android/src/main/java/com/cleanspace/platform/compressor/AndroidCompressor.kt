@@ -26,6 +26,7 @@ import androidx.media3.transformer.Transformer
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.ports.Compressor
 import com.cleanspace.core.ports.ShrinkResult
+import com.cleanspace.core.ports.ShrinkTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -51,6 +52,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
     @OptIn(UnstableApi::class)
     override suspend fun shrinkVideo(
         item: MediaItem,
+        target: ShrinkTarget,
         onProgress: (Float) -> Unit
     ): ShrinkResult = withContext(Dispatchers.IO) {
         val srcFile = File(item.path)
@@ -73,13 +75,14 @@ class AndroidCompressor(private val context: Context) : Compressor {
         // 2. Inspect HDR & original duration/date
         val preFlight = inspectVideo(item)
         val baseName = srcFile.nameWithoutExtension.ifBlank { item.displayName.substringBeforeLast('.') }
-        val outputFile = File(outputDir, "${baseName}_1080p_hevc.mp4")
+        val outputFile = File(outputDir, "${baseName}_${target.heightPx}p_hevc.mp4")
         if (outputFile.exists()) outputFile.delete()
 
         // 3. Run Media3 Transformer on Main Looper
         val transformError = runTransform(
             inputUri = Uri.parse(item.uri),
             outputPath = outputFile.absolutePath,
+            targetHeightPx = target.heightPx,
             toneMapHdr = preFlight.isHdr,
             onProgress = onProgress
         )
@@ -146,6 +149,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
     private suspend fun runTransform(
         inputUri: Uri,
         outputPath: String,
+        targetHeightPx: Int,
         toneMapHdr: Boolean,
         onProgress: (Float) -> Unit
     ): String? = suspendCancellableCoroutine { cont ->
@@ -174,7 +178,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
             }
 
             val transformer = builder.addListener(listener).build()
-            val videoEffects = listOf(Presentation.createForHeight(1080))
+            val videoEffects = listOf(Presentation.createForHeight(targetHeightPx))
             val edited = EditedMediaItem.Builder(Media3Item.fromUri(inputUri))
                 .setEffects(Effects(emptyList(), videoEffects))
                 .build()

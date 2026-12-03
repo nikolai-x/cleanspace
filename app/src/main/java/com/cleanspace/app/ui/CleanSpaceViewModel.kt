@@ -19,7 +19,9 @@ import com.cleanspace.core.model.Sensitivity
 import com.cleanspace.core.model.TrashEntry
 import com.cleanspace.core.model.reviewViewType
 import com.cleanspace.core.model.ReviewViewType
+import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.AnalysisSnapshot
+import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.DetectionEngine
 import com.cleanspace.core.safety.SafetyEngine
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
@@ -607,15 +609,15 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun shrinkVideo(item: MediaItem) {
+    fun shrinkVideo(item: MediaItem, target: ShrinkTarget = ShrinkTarget.P1080) {
         if (_shrinkProgress.value != null) {
             _events.tryEmit(UiEvent.Snackbar("Another video is already shrinking"))
             return
         }
         viewModelScope.launch {
-            _shrinkProgress.value = ShrinkProgressState(item.id, item.displayName, 0f)
-            val result = compressor.shrinkVideo(item) { progress ->
-                _shrinkProgress.value = ShrinkProgressState(item.id, item.displayName, progress)
+            _shrinkProgress.value = ShrinkProgressState(item.id, "${item.displayName} (${target.label})", 0f)
+            val result = compressor.shrinkVideo(item, target) { progress ->
+                _shrinkProgress.value = ShrinkProgressState(item.id, "${item.displayName} (${target.label})", progress)
             }
             _shrinkProgress.value = null
             if (result.success) {
@@ -629,7 +631,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 _events.tryEmit(
-                    UiEvent.Snackbar("Shrunk to 1080p HEVC (saved ${Formatters.formatBytes(saved)}). Original moved to trash.")
+                    UiEvent.Snackbar("Shrunk to ${target.label} (saved ${Formatters.formatBytes(saved)}). Original moved to trash.")
                 )
                 quickScan()
             } else {
@@ -645,9 +647,15 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startCloudTest() {
         viewModelScope.launch {
-            val sample = uiState.value.allItemsById.values.firstOrNull {
-                it.type == com.cleanspace.core.model.MediaType.PHOTO && !it.isFavorite && it.isMediaStoreIndexed
-            }
+            // Pick the NEWEST eligible non-favorite photo so it sits right at the top of Google Photos / OneDrive
+            val sample = uiState.value.allItemsById.values
+                .filter {
+                    it.type == com.cleanspace.core.model.MediaType.PHOTO &&
+                        !it.isFavorite &&
+                        !it.isTrashed &&
+                        it.isMediaStoreIndexed
+                }
+                .maxByOrNull { DateAndSourceRules.effectiveDateMillis(it) }
             if (sample == null) {
                 _events.tryEmit(UiEvent.Snackbar("No eligible photo found yet. Grant media permission first."))
                 return@launch
@@ -656,7 +664,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             val res = trash.moveToTrash(listOf(sample), null, "Cloud sync test")
             if (res.trashedCount > 0) {
                 _cloudTestBatchId.value = res.batchId
-                _events.tryEmit(UiEvent.Snackbar("Moved test photo to trash. Check your cloud app now!"))
+                _events.tryEmit(UiEvent.Snackbar("Moved your newest photo to trash. Tap Open Google Photos or OneDrive to check!"))
             } else if (res.requiresUserConfirmationUris.isNotEmpty()) {
                 val senders = trash.createMediaTrashIntentSenders(listOf(Uri.parse(sample.uri)), true)
                 _events.tryEmit(UiEvent.LaunchIntentSenders(senders, listOf(sample), null, "Cloud sync test"))

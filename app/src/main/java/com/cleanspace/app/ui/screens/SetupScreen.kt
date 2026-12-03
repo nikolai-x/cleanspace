@@ -1,5 +1,6 @@
 package com.cleanspace.app.ui.screens
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,7 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -18,12 +21,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.cleanspace.app.BuildConfig
 import com.cleanspace.app.ui.CleanSpaceUiState
+import com.cleanspace.app.ui.Formatters
 import com.cleanspace.core.model.BackupAnswer
 import com.cleanspace.core.model.CloudTestOutcome
+import com.cleanspace.core.rules.DateAndSourceRules
 
 @Composable
 fun SetupScreen(
@@ -33,6 +43,7 @@ fun SetupScreen(
     onRequestManageMedia: () -> Unit,
     onAnswerBackup: (BackupAnswer) -> Unit,
     onStartCloudTest: () -> Unit,
+    onOpenCloudApp: (String) -> Unit,
     onFinishCloudTest: (CloudTestOutcome) -> Unit,
     onFinishSetup: () -> Unit
 ) {
@@ -118,7 +129,7 @@ fun SetupScreen(
             }
         }
 
-        // Step 3: Cloud test
+        // Step 3: Cloud test (uses NEWEST photo + 1-tap open cloud app buttons)
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -126,26 +137,67 @@ fun SetupScreen(
             ) {
                 Text("3. Quick cloud-sync test (optional)", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Trash one sample photo, check your cloud app (e.g. Google Photos) to see whether deleting on this phone also deletes your cloud copy, then restore it automatically.",
+                    "CleanSpace moves your newest photo to trash so it's right at the top of your cloud app. Tap to open your cloud app, check if it disappeared there too, then we restore it automatically.",
                     style = MaterialTheme.typography.bodySmall
                 )
 
-                if (state.cloudTestPhoto == null) {
+                val testPhoto = state.cloudTestPhoto
+                if (testPhoto == null) {
                     OutlinedButton(onClick = onStartCloudTest, modifier = Modifier.fillMaxWidth()) {
-                        Text("Run Cloud Test")
+                        Text("Run Cloud Test (uses newest photo)")
                     }
                 } else {
-                    Text(
-                        "Trashed: ${state.cloudTestPhoto.displayName}. Open your cloud app to check, then pick what happened:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onFinishCloudTest(CloudTestOutcome.DELETES_CLOUD_TOO) }) {
-                            Text("Deleted cloud too")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AsyncImage(
+                            model = Uri.parse(testPhoto.uri),
+                            contentDescription = testPhoto.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Trashed your newest photo:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Text(testPhoto.displayName, fontWeight = FontWeight.Medium)
+                            Text(
+                                Formatters.formatShortDate(DateAndSourceRules.effectiveDateMillis(testPhoto)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        OutlinedButton(onClick = { onFinishCloudTest(CloudTestOutcome.PHONE_ONLY) }) {
-                            Text("Phone only")
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { onOpenCloudApp("com.google.android.apps.photos") },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Open Google Photos")
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenCloudApp("com.microsoft.skydrive") },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Open OneDrive")
+                        }
+                    }
+
+                    Text("Did it disappear from your cloud app too?", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { onFinishCloudTest(CloudTestOutcome.DELETES_CLOUD_TOO) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Yes, cloud too")
+                        }
+                        OutlinedButton(
+                            onClick = { onFinishCloudTest(CloudTestOutcome.PHONE_ONLY) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("No, phone only")
                         }
                     }
                 }
