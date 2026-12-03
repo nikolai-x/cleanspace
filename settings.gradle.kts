@@ -20,5 +20,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "StorageCleaner"
+rootProject.name = "CleanSpace"
+include(":core")
+include(":platform-android")
 include(":app")

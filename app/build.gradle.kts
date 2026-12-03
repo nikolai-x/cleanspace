@@ -2,21 +2,49 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.ksp)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
-    namespace = "com.personal.storagecleaner"
+    namespace = "com.cleanspace.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.personal.storagecleaner"
-        minSdk = 33 // Galaxy S23 launched on Android 13 (API 33)
+        applicationId = "com.cleanspace.app"
+        minSdk = 30
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.3.0-phase3"
+        versionCode = 1
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("full") {
+            dimension = "distribution"
+            applicationIdSuffix = ".full"
+            versionNameSuffix = "-full"
+            buildConfigField("boolean", "IS_FULL_FLAVOR", "true")
+            buildConfigField("boolean", "ENABLE_REFERENCE_PHOTOS", "false")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "IS_FULL_FLAVOR", "false")
+            buildConfigField("boolean", "ENABLE_REFERENCE_PHOTOS", "false")
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -26,6 +54,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            val hasReleaseKeystore = !System.getenv("KEYSTORE_PATH").isNullOrBlank()
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -40,14 +74,14 @@ android {
 
     buildFeatures {
         compose = true
-    }
-
-    ksp {
-        arg("room.schemaLocation", "$projectDir/schemas")
+        buildConfig = true
     }
 }
 
 dependencies {
+    implementation(project(":core"))
+    implementation(project(":platform-android"))
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -61,28 +95,12 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
 
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
-
-    implementation(libs.androidx.datastore.preferences)
-    implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.work.runtime.ktx)
-
-    // Media3: Foreground Video Shrinker + 5s Preview + FrameExtractor
-    implementation(libs.androidx.media3.transformer)
-    implementation(libs.androidx.media3.effect)
-    implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)
-    implementation(libs.androidx.media3.inspector.frame)
-
-    // Google ML Kit (Play Services — ~0 MB app bloat)
-    implementation(libs.play.services.mlkit.face.detection)
-    implementation(libs.play.services.mlkit.text.recognition)
 
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
 
     debugImplementation(libs.androidx.ui.tooling)

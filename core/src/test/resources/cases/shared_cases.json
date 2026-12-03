@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "nowMillis": 1733140800000,
+  "description": "Shared cross-platform CleanSpace core test cases (Android & iOS parity)",
+  "cases": [
+    {
+      "name": "exact_duplicates_keep_camera_and_preselect_extra",
+      "items": [
+        {
+          "id": "cam_1",
+          "uri": "content://media/1",
+          "path": "/storage/emulated/0/DCIM/Camera/IMG_20240110_120000.jpg",
+          "displayName": "IMG_20240110_120000.jpg",
+          "mimeType": "image/jpeg",
+          "type": "PHOTO",
+          "sizeBytes": 4200000,
+          "dateTakenMillis": 1704888000000,
+          "dateModifiedMillis": 1704888000000,
+          "width": 4000,
+          "height": 3000,
+          "fullSha256": "abc123def456"
+        },
+        {
+          "id": "dl_1",
+          "uri": "content://media/2",
+          "path": "/storage/emulated/0/Download/IMG_20240110_120000.jpg",
+          "displayName": "IMG_20240110_120000.jpg",
+          "mimeType": "image/jpeg",
+          "type": "PHOTO",
+          "sizeBytes": 4200000,
+          "dateTakenMillis": 1704800000000,
+          "dateModifiedMillis": 1704800000000,
+          "width": 4000,
+          "height": 3000,
+          "fullSha256": "abc123def456"
+        }
+      ],
+      "expectedDuplicateGroups": 1,
+      "expectedKeptId": "cam_1",
+      "expectedPreSelectedIds": ["dl_1"]
+    },
+    {
+      "name": "near_identical_burst_preselects_weaker_and_marks_sharpest_star",
+      "items": [
+        {
+          "id": "burst_1",
+          "uri": "content://media/10",
+          "path": "/storage/emulated/0/DCIM/Camera/IMG_1.jpg",
+          "displayName": "IMG_1.jpg",
+          "mimeType": "image/jpeg",
+          "type": "PHOTO",
+          "sizeBytes": 3500000,
+          "dateTakenMillis": 1704888000000,
+          "dateModifiedMillis": 1704888000000,
+          "width": 4000,
+          "height": 3000,
+          "dHash": 1000000,
+          "sharpness": 120.0
+        },
+        {
+          "id": "burst_2",
+          "uri": "content://media/11",
+          "path": "/storage/emulated/0/DCIM/Camera/IMG_2.jpg",
+          "displayName": "IMG_2.jpg",
+          "mimeType": "image/jpeg",
+          "type": "PHOTO",
+          "sizeBytes": 3400000,
+          "dateTakenMillis": 1704888015000,
+          "dateModifiedMillis": 1704888015000,
+          "width": 4000,
+          "height": 3000,
+          "dHash": 1000001,
+          "sharpness": 450.0
+        }
+      ],
+      "expectedSimilarGroups": 1,
+      "expectedBestId": "burst_2",
+      "expectedPreSelectedIds": ["burst_1"]
+    },
+    {
+      "name": "pocket_shot_and_only_photo_warning",
+      "items": [
+        {
+          "id": "pocket_1",
+          "uri": "content://media/20",
+          "path": "/storage/emulated/0/DCIM/Camera/IMG_POCKET.jpg",
+          "displayName": "IMG_POCKET.jpg",
+          "mimeType": "image/jpeg",
+          "type": "PHOTO",
+          "sizeBytes": 1200000,
+          "dateTakenMillis": 1704888000000,
+          "dateModifiedMillis": 1704888000000,
+          "width": 4000,
+          "height": 3000,
+          "meanBrightness": 12.0,
+          "edgeDensity": 0.005,
+          "sharpness": 10.0
+        }
+      ],
+      "expectedProbablyNotKeepers": 1,
+      "expectedChipsContain": ["Very dark", "Only photo from this moment"]
+    }
+  ]
+}

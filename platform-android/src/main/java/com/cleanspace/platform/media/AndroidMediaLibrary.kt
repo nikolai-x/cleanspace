@@ -1,0 +1,306 @@
+package com.cleanspace.platform.media
+
+import android.content.ContentUris
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
+import com.cleanspace.core.model.MediaItem
+import com.cleanspace.core.model.MediaType
+import com.cleanspace.core.ports.FileVerification
+import com.cleanspace.core.ports.MediaLibrary
+import com.cleanspace.core.rules.DateAndSourceRules
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
+
+    override suspend fun scanIncremental(
+        sinceEpochSeconds: Long,
+        includeAllFiles: Boolean,
+        includeHiddenFolders: Boolean
+    ): List<MediaItem> = withContext(Dispatchers.IO) {
+        val items = LinkedHashMap<String, MediaItem>()
+
+        // 1. MediaStore Photos
+        queryMediaCollection(
+            collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            type = MediaType.PHOTO,
+            sinceEpochSeconds = sinceEpochSeconds
+        ).forEach { items[it.id] = it }
+
+        // 2. MediaStore Videos
+        queryMediaCollection(
+            collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            type = MediaType.VIDEO,
+            sinceEpochSeconds = sinceEpochSeconds
+        ).forEach { items[it.id] = it }
+
+        // 3. All-files scan (full flavor only, when MANAGE_EXTERNAL_STORAGE is granted)
+        if (includeAllFiles && Environment.isExternalStorageManager()) {
+            val root = Environment.getExternalStorageDirectory()
+            if (root != null && root.exists()) {
+                val existingPaths = items.values.map { it.path }.toSet()
+                scanFilesystem(
+                    root = root,
+                    existingPaths = existingPaths,
+                    includeHiddenFolders = includeHiddenFolders,
+                    sinceEpochMillis = sinceEpochSeconds * 1000L,
+                    out = items
+                )
+            }
+        }
+
+        items.values.toList()
+    }
+
+    private fun queryMediaCollection(
+        collection: Uri,
+        type: MediaType,
+        sinceEpochSeconds: Long
+    ): List<MediaItem> {
+        val result = mutableListOf<MediaItem>()
+        val projection = mutableListOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.WIDTH,
+            MediaStore.MediaColumns.HEIGHT,
+            MediaStore.MediaColumns.DATA,
+            MediaStore.MediaColumns.IS_FAVORITE,
+            MediaStore.MediaColumns.IS_TRASHED
+        )
+        if (type == MediaType.VIDEO) {
+            projection += MediaStore.Video.VideoColumns.DURATION
+        }
+
+        val selection = if (sinceEpochSeconds > 0L) {
+            "${MediaStore.MediaColumns.DATE_MODIFIED} >= ?"
+        } else null
+        val selectionArgs = if (sinceEpochSeconds > 0L) {
+            arrayOf(sinceEpochSeconds.toString())
+        } else null
+
+        runCatching {
+            context.contentResolver.query(
+                collection,
+                projection.toTypedArray(),
+                selection,
+                selectionArgs,
+                "${MediaStore.MediaColumns.SIZE} DESC"
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+                val sizeIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                val takenIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+                val modIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                val widthIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
+                val heightIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
+                val dataIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA)
+                val favIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_FAVORITE)
+                val trashIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_TRASHED)
+                val durIdx = if (type == MediaType.VIDEO) {
+                    cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
+                } else -1
+
+                while (cursor.moveToNext()) {
+                    val mediaId = cursor.getLong(idIdx)
+                    val uri = ContentUris.withAppendedId(collection, mediaId)
+                    val path = cursor.getString(dataIdx) ?: ""
+                    if (path.contains(".CleanSpaceTrash")) continue
+                    val size = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                    if (size == 0L) continue
+
+                    val name = cursor.getString(nameIdx) ?: path.substringAfterLast('/')
+                    val mime = cursor.getString(mimeIdx) ?: if (type == MediaType.PHOTO) "image/*" else "video/*"
+                    val taken = cursor.getLong(takenIdx).takeIf { it > 0L }
+                    val modMillis = cursor.getLong(modIdx) * 1000L
+                    val width = cursor.getInt(widthIdx)
+                    val height = cursor.getInt(heightIdx)
+                    val duration = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
+                    val isFav = cursor.getInt(favIdx) == 1
+                    val isTrashed = cursor.getInt(trashIdx) == 1
+
+                    val (make, model) = if (type == MediaType.PHOTO && !DateAndSourceRules.isInCameraFolder(path)) {
+                        readExifCamera(uri)
+                    } else {
+                        null to null
+                    }
+
+                    result += MediaItem(
+                        id = "ms_${type.name.lowercase()}_$mediaId",
+                        uri = uri.toString(),
+                        path = path,
+                        displayName = name,
+                        mimeType = mime,
+                        type = type,
+                        sizeBytes = size,
+                        dateTakenMillis = taken,
+                        dateModifiedMillis = modMillis,
+                        width = width,
+                        height = height,
+                        durationMillis = duration,
+                        cameraMake = make,
+                        cameraModel = model,
+                        isFavorite = isFav,
+                        isTrashed = isTrashed,
+                        isInHiddenFolder = false,
+                        isMediaStoreIndexed = true
+                    )
+                }
+            }
+        }
+        return result
+    }
+
+    private fun readExifCamera(uri: Uri): Pair<String?, String?> {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                val make = exif.getAttribute(ExifInterface.TAG_MAKE)?.takeIf { it.isNotBlank() }
+                val model = exif.getAttribute(ExifInterface.TAG_MODEL)?.takeIf { it.isNotBlank() }
+                make to model
+            } ?: (null to null)
+        }.getOrDefault(null to null)
+    }
+
+    private fun scanFilesystem(
+        root: File,
+        existingPaths: Set<String>,
+        includeHiddenFolders: Boolean,
+        sinceEpochMillis: Long,
+        out: MutableMap<String, MediaItem>
+    ) {
+        val stack = ArrayDeque<Pair<File, Boolean>>()
+        stack.add(root to false)
+
+        while (stack.isNotEmpty()) {
+            val (dir, parentHidden) = stack.removeLast()
+            val dirPath = dir.absolutePath
+            if (dirPath.contains(".CleanSpaceTrash") || dirPath.endsWith("/Android/data") || dirPath.endsWith("/Android/obb")) {
+                continue
+            }
+            val children = dir.listFiles() ?: continue
+            val hasNoMedia = children.any { it.name == ".nomedia" }
+            val isHidden = parentHidden || hasNoMedia || dir.name.startsWith(".")
+
+            if (isHidden && !includeHiddenFolders && !DateAndSourceRules.isKnownMessengerFolder(dirPath)) {
+                continue
+            }
+
+            for (child in children) {
+                if (child.isDirectory) {
+                    stack.add(child to isHidden)
+                } else if (child.isFile) {
+                    val abs = child.absolutePath
+                    if (abs in existingPaths) continue
+                    val size = child.length()
+                    if (size <= 0L) continue
+                    val mod = child.lastModified()
+                    if (sinceEpochMillis > 0L && mod < sinceEpochMillis) continue
+
+                    val ext = child.extension.lowercase()
+                    val type = when (ext) {
+                        "jpg", "jpeg", "png", "webp", "heic", "heif" -> MediaType.PHOTO
+                        "mp4", "mkv", "mov", "webm", "3gp" -> MediaType.VIDEO
+                        else -> MediaType.FILE
+                    }
+                    // For non-media files, skip tiny < 1 MB files during scan
+                    if (type == MediaType.FILE && size < 1024L * 1024L) continue
+
+                    val id = "fs_${abs.hashCode().toUInt().toString(16)}_${size}"
+                    out[id] = MediaItem(
+                        id = id,
+                        uri = Uri.fromFile(child).toString(),
+                        path = abs,
+                        displayName = child.name,
+                        mimeType = guessMime(ext, type),
+                        type = type,
+                        sizeBytes = size,
+                        dateTakenMillis = null,
+                        dateModifiedMillis = mod,
+                        isFavorite = false,
+                        isTrashed = false,
+                        isInHiddenFolder = isHidden,
+                        isMediaStoreIndexed = false
+                    )
+                }
+            }
+        }
+    }
+
+    override suspend fun verifyItems(items: List<MediaItem>): Map<String, FileVerification> =
+        withContext(Dispatchers.IO) {
+            val result = mutableMapOf<String, FileVerification>()
+            for (item in items) {
+                result[item.id] = verifySingle(item)
+            }
+            result
+        }
+
+    private fun verifySingle(item: MediaItem): FileVerification {
+        if (item.path.isNotBlank()) {
+            val file = File(item.path)
+            if (file.exists() && file.canRead()) {
+                return FileVerification(
+                    itemId = item.id,
+                    existsAndReadable = true,
+                    currentSizeBytes = file.length(),
+                    currentModifiedMillis = file.lastModified()
+                )
+            }
+        }
+        // Fallback to ContentResolver check for MediaStore URIs
+        val uri = runCatching { Uri.parse(item.uri) }.getOrNull()
+        if (uri != null && uri.scheme == "content") {
+            val projection = arrayOf(
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.IS_TRASHED
+            )
+            val verified = runCatching {
+                context.contentResolver.query(uri, projection, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val size = c.getLong(0)
+                        val modMillis = c.getLong(1) * 1000L
+                        val trashed = c.getInt(2) == 1
+                        FileVerification(
+                            itemId = item.id,
+                            existsAndReadable = !trashed && size > 0L,
+                            currentSizeBytes = size,
+                            currentModifiedMillis = modMillis
+                        )
+                    } else null
+                }
+            }.getOrNull()
+            if (verified != null) return verified
+        }
+
+        return FileVerification(
+            itemId = item.id,
+            existsAndReadable = false,
+            currentSizeBytes = 0L,
+            currentModifiedMillis = 0L
+        )
+    }
+
+    private fun guessMime(ext: String, type: MediaType): String = when (ext) {
+        "apk" -> "application/vnd.android.package-archive"
+        "pdf" -> "application/pdf"
+        "zip" -> "application/zip"
+        "mp3" -> "audio/mpeg"
+        "wav" -> "audio/wav"
+        else -> when (type) {
+            MediaType.PHOTO -> "image/$ext"
+            MediaType.VIDEO -> "video/$ext"
+            MediaType.FILE -> "application/octet-stream"
+        }
+    }
+}
