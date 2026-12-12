@@ -9,6 +9,8 @@ import com.cleanspace.core.model.Sensitivity
 import com.cleanspace.core.ports.FileVerification
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.DetectionEngine
+import com.cleanspace.core.rules.VideoCompressionEstimator
+import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.safety.SafetyEngine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -245,6 +247,47 @@ class CoreRulesAndSafetyTest {
         assertEquals(1, detected.size)
         assertTrue("Original in Camera" in detected.single().chips)
         assertFalse("WhatsApp Sent starts unchecked per spec", detected.single().preSelectedRemove)
+    }
+
+    @Test
+    fun videoCompressionEstimator_4kVsAlreadyCompact() {
+        val mb = 1024L * 1024L
+        // 60s 4K 60fps clip = 350 MB (~46.7 Mbps)
+        val clip4k = MediaItem(
+            id = "v4k",
+            uri = "content://media/v4k",
+            path = "/storage/emulated/0/DCIM/Camera/v4k.mp4",
+            displayName = "v4k.mp4",
+            mimeType = "video/mp4",
+            type = MediaType.VIDEO,
+            sizeBytes = 350L * mb,
+            dateModifiedMillis = nowMillis,
+            width = 3840,
+            height = 2160,
+            durationMillis = 60_000L
+        )
+        assertEquals(ShrinkTarget.P1080, VideoCompressionEstimator.recommendedTarget(clip4k))
+        val est1080 = VideoCompressionEstimator.estimate(clip4k, ShrinkTarget.P1080)
+        val est720 = VideoCompressionEstimator.estimate(clip4k, ShrinkTarget.P720)
+        val est480 = VideoCompressionEstimator.estimate(clip4k, ShrinkTarget.P480)
+        assertTrue("4K -> 1080p should save > 70%", est1080.estimatedSavedPercent >= 70)
+        assertTrue("720p should save more than 1080p", est720.estimatedSavedBytes > est1080.estimatedSavedBytes)
+        assertTrue("480p should save more than 720p", est480.estimatedSavedBytes > est720.estimatedSavedBytes)
+        assertTrue(est1080.likelyWorthwhile)
+
+        // Already-compressed 60s WhatsApp 720p clip = 12 MB (~1.6 Mbps)
+        val compactClip = clip4k.copy(
+            id = "vsmall",
+            sizeBytes = 12L * mb,
+            width = 1280,
+            height = 720
+        )
+        val estCompact1080 = VideoCompressionEstimator.estimate(compactClip, ShrinkTarget.P1080)
+        assertFalse("Already compact 720p should not claim 1080p saves space", estCompact1080.likelyWorthwhile)
+
+        val summary = VideoCompressionEstimator.estimateLibrarySavings(listOf(clip4k, compactClip))
+        assertEquals(1, summary.shrinkableVideoCount)
+        assertEquals(est1080.estimatedSavedBytes, summary.totalEstimatedSavedBytes)
     }
 
     private fun photo(

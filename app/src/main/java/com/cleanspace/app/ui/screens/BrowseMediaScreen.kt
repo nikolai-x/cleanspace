@@ -74,14 +74,17 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.CompressionSavingsBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.MediaPreviewDialog
+import com.cleanspace.app.ui.components.ShrinkVideoDialog
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.DecisionState
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.DateAndSourceRules
+import com.cleanspace.core.rules.VideoCompressionEstimator
 
 private enum class BrowseSort(val label: String) {
     LARGEST("Largest"),
@@ -372,6 +375,20 @@ fun BrowseMediaScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    if (selectedType == MediaType.VIDEO) {
+                        val compSummary = remember(filteredItems) {
+                            VideoCompressionEstimator.estimateLibrarySavings(filteredItems)
+                        }
+                        if (compSummary.shrinkableVideoCount > 0) {
+                            item(key = "browse_comp_banner") {
+                                CompressionSavingsBanner(
+                                    shrinkableCount = compSummary.shrinkableVideoCount,
+                                    estimatedSavedBytes = compSummary.totalEstimatedSavedBytes
+                                )
+                            }
+                        }
+                    }
+
                     item(key = "browse_bar") {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -501,6 +518,9 @@ fun BrowseMediaScreen(
                                     }
 
                                     if (item.type == MediaType.VIDEO) {
+                                        val quickEst = remember(item.id) {
+                                            VideoCompressionEstimator.estimate(item, VideoCompressionEstimator.recommendedTarget(item))
+                                        }
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                             OutlinedButton(
                                                 onClick = { previewItem = item },
@@ -514,11 +534,16 @@ fun BrowseMediaScreen(
                                             OutlinedButton(
                                                 onClick = { shrinkDialogItem = item },
                                                 shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier.weight(1.25f)
                                             ) {
                                                 Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Shrink")
+                                                Text(
+                                                    if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
+                                                    else "Shrink",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
                                     }
@@ -575,33 +600,12 @@ fun BrowseMediaScreen(
     }
 
     shrinkDialogItem?.let { video ->
-        val minDim = minOf(video.width, video.height)
-        val defaultTarget = if (minDim in 1..1080) ShrinkTarget.P720 else ShrinkTarget.P1080
-        var chosen by remember(video.id) { mutableStateOf(defaultTarget) }
-
-        AlertDialog(
-            onDismissRequest = { shrinkDialogItem = null },
-            title = { Text("Shrink video") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("${video.displayName} (${Formatters.formatBytes(video.sizeBytes)})", fontWeight = FontWeight.Medium)
-                    ShrinkTarget.entries.forEach { target ->
-                        FilterChip(
-                            selected = chosen == target,
-                            onClick = { chosen = target },
-                            label = { Text("${target.label} (${target.note})") }
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onShrinkVideo(video, chosen)
-                    shrinkDialogItem = null
-                }) { Text("Shrink to ${chosen.label}") }
-            },
-            dismissButton = {
-                TextButton(onClick = { shrinkDialogItem = null }) { Text("Cancel") }
+        ShrinkVideoDialog(
+            video = video,
+            onDismiss = { shrinkDialogItem = null },
+            onConfirmShrink = { chosen ->
+                onShrinkVideo(video, chosen)
+                shrinkDialogItem = null
             }
         )
     }

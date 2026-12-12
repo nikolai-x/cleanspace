@@ -95,9 +95,11 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.CompressionSavingsBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.LiveAnalysisBanner
 import com.cleanspace.app.ui.components.MediaPreviewDialog
+import com.cleanspace.app.ui.components.ShrinkVideoDialog
 import com.cleanspace.app.ui.components.cardDependsOnDeepAnalysis
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
@@ -107,6 +109,7 @@ import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.model.SuggestedItem
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.DateAndSourceRules
+import com.cleanspace.core.rules.VideoCompressionEstimator
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
 import kotlin.math.abs
 
@@ -454,6 +457,21 @@ fun CardListScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    // Total compression savings banner on Large Videos
+                    if (card == CleanupCard.LARGE_VIDEOS) {
+                        val compSummary = remember(sortedItems) {
+                            VideoCompressionEstimator.estimateLibrarySavings(sortedItems.map { it.item })
+                        }
+                        if (compSummary.shrinkableVideoCount > 0) {
+                            item(key = "comp_savings_banner") {
+                                CompressionSavingsBanner(
+                                    shrinkableCount = compSummary.shrinkableVideoCount,
+                                    estimatedSavedBytes = compSummary.totalEstimatedSavedBytes
+                                )
+                            }
+                        }
+                    }
+
                     // Video takes section at top of Large Videos card
                     if (card == CleanupCard.LARGE_VIDEOS && !snap?.videoTakeGroups.isNullOrEmpty()) {
                         item(key = "takes_hdr") {
@@ -634,55 +652,14 @@ fun CardListScreen(
         )
     }
 
-    // Video Shrink quality picker dialog
+    // Video Shrink quality picker dialog with live bitrate/size savings estimate
     shrinkDialogItem?.let { video ->
-        val minDim = minOf(video.width, video.height)
-        val defaultTarget = if (minDim in 1..1080) ShrinkTarget.P720 else ShrinkTarget.P1080
-        var chosen by remember(video.id) { mutableStateOf(defaultTarget) }
-
-        AlertDialog(
-            onDismissRequest = { shrinkDialogItem = null },
-            title = { Text("Shrink video") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "${video.displayName} (${Formatters.formatBytes(video.sizeBytes)})",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    ShrinkTarget.entries.forEach { target ->
-                        val isRec = target == defaultTarget
-                        FilterChip(
-                            selected = chosen == target,
-                            onClick = { chosen = target },
-                            label = {
-                                Text(
-                                    buildString {
-                                        append(target.label)
-                                        if (isRec) append(" · Recommended")
-                                        append(" (${target.note})")
-                                    }
-                                )
-                            }
-                        )
-                    }
-                    Text(
-                        "The original stays safe until the shrunk video is verified to play and saves at least 15%.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onShrinkVideo(video, chosen)
-                    shrinkDialogItem = null
-                }) {
-                    Text("Shrink to ${chosen.label}")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { shrinkDialogItem = null }) { Text("Cancel") }
+        ShrinkVideoDialog(
+            video = video,
+            onDismiss = { shrinkDialogItem = null },
+            onConfirmShrink = { chosen ->
+                onShrinkVideo(video, chosen)
+                shrinkDialogItem = null
             }
         )
     }
@@ -908,6 +885,9 @@ private fun SuggestedItemCard(
                 Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect() })
             }
             if (showShrinkAction) {
+                val quickEst = remember(item.id) {
+                    VideoCompressionEstimator.estimate(item, VideoCompressionEstimator.recommendedTarget(item))
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = onTapPreview,
@@ -921,11 +901,16 @@ private fun SuggestedItemCard(
                     OutlinedButton(
                         onClick = onShrink,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1.25f)
                     ) {
                         Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Shrink")
+                        Text(
+                            if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
+                            else "Shrink",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             } else if (item.type == MediaType.VIDEO) {

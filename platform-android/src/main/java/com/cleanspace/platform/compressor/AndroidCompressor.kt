@@ -27,6 +27,7 @@ import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.ports.Compressor
 import com.cleanspace.core.ports.ShrinkResult
 import com.cleanspace.core.ports.ShrinkTarget
+import com.cleanspace.core.rules.VideoCompressionEstimator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -60,8 +61,9 @@ class AndroidCompressor(private val context: Context) : Compressor {
             ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
         if (!outputDir.exists()) outputDir.mkdirs()
 
-        // 1. Free space check: estimated output + 500 MB
-        val estimatedOutput = (item.sizeBytes * 0.5).toLong().coerceAtLeast(10L * 1024L * 1024L)
+        // 1. Free space check: upper-bound estimated output + 500 MB
+        val est = VideoCompressionEstimator.estimate(item, target)
+        val estimatedOutput = est.maxOutputBytes.coerceAtLeast(10L * 1024L * 1024L)
         val requiredBytes = estimatedOutput + SAFETY_BUFFER_BYTES
         val availableBytes = StatFs(outputDir.absolutePath).availableBytes
         if (availableBytes < requiredBytes) {

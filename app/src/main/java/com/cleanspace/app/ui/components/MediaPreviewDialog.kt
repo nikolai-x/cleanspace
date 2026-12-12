@@ -67,6 +67,7 @@ import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.rules.DateAndSourceRules
+import com.cleanspace.core.rules.VideoCompressionEstimator
 
 @Composable
 fun MediaPreviewDialog(
@@ -230,6 +231,9 @@ fun MediaPreviewDialog(
                             }
                         }
                         if (item.type == MediaType.VIDEO && onShrinkVideo != null) {
+                            val quickEst = remember(item.id) {
+                                VideoCompressionEstimator.estimate(item, VideoCompressionEstimator.recommendedTarget(item))
+                            }
                             OutlinedButton(
                                 onClick = {
                                     onDismiss()
@@ -240,7 +244,10 @@ fun MediaPreviewDialog(
                             ) {
                                 Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Shrink")
+                                Text(
+                                    if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
+                                    else "Shrink"
+                                )
                             }
                         }
                         Button(
