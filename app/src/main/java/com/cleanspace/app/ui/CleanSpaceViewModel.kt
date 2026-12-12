@@ -136,6 +136,7 @@ data class CleanSpaceUiState(
     val deviceFreeBytes: Long = 0L,
     val pendingAnalysisCount: Int = 0,
     val totalMediaCount: Int = 0,
+    val isLoadingApps: Boolean = false,
     val lastScanError: String? = null
 ) {
     val hasAnyScanPermission: Boolean
@@ -197,6 +198,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _cloudTestPhoto = MutableStateFlow<MediaItem?>(null)
     private val _cloudTestBatchId = MutableStateFlow<String?>(null)
     private val _appUsage = MutableStateFlow<List<com.cleanspace.core.model.AppUsageInfo>>(emptyList())
+    private val _isLoadingApps = MutableStateFlow(false)
     private val _monthSortNewest = MutableStateFlow(false)
     private val _permissions = MutableStateFlow(readPermissionSnapshot())
     private val _lastScanError = MutableStateFlow<String?>(null)
@@ -304,9 +306,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             db.mediaItemDao().observePendingAnalysisCount(),
             db.mediaItemDao().observeTotalMediaCount(),
             _permissions,
-            _lastScanError
-        ) { pending, total, perms, scanErr ->
-            StatusMeta(pending, total, perms, scanErr)
+            _lastScanError,
+            _isLoadingApps
+        ) { pending, total, perms, scanErr, loadingApps ->
+            StatusMeta(pending, total, perms, scanErr, loadingApps)
         }
     ) { newOnly, shrink, newest, freed, status ->
         ExtraBundle(newOnly, shrink, newest, freed, status)
@@ -352,6 +355,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             deviceFreeBytes = perms.deviceFreeBytes,
             pendingAnalysisCount = extra.status.pendingAnalysisCount,
             totalMediaCount = extra.status.totalMediaCount,
+            isLoadingApps = extra.status.isLoadingApps,
             lastScanError = extra.status.lastScanError
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanSpaceUiState())
@@ -360,7 +364,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val pendingAnalysisCount: Int,
         val totalMediaCount: Int,
         val perms: PermissionSnapshot,
-        val lastScanError: String?
+        val lastScanError: String?,
+        val isLoadingApps: Boolean
     )
 
     private data class ExtraBundle(
@@ -377,7 +382,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         if (perms.hasAnyScanPermission) {
             quickScan(forceFull = false)
         }
-        if (perms.hasUsagePermission) {
+        if (BuildConfig.IS_FULL_FLAVOR) {
             refreshAppStats()
         }
     }
@@ -424,7 +429,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             quickScan(forceFull = true)
         }
 
-        if (next.hasUsagePermission && (!prev.hasUsagePermission || _navScreen.value == AppScreen.BiggestApps || _appUsage.value.isEmpty())) {
+        if (_navScreen.value == AppScreen.BiggestApps ||
+            (next.hasUsagePermission && !prev.hasUsagePermission) ||
+            (BuildConfig.IS_FULL_FLAVOR && _appUsage.value.isEmpty())
+        ) {
             refreshAppStats()
         }
     }
@@ -928,8 +936,14 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun refreshAppStats() {
+        if (_isLoadingApps.value) return
         viewModelScope.launch {
-            _appUsage.value = appStats.listAppUsage(System.currentTimeMillis())
+            _isLoadingApps.value = true
+            _permissions.value = readPermissionSnapshot()
+            runCatching {
+                _appUsage.value = appStats.listAppUsage(System.currentTimeMillis())
+            }
+            _isLoadingApps.value = false
         }
     }
 

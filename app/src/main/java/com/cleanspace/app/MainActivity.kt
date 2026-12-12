@@ -375,8 +375,12 @@ class MainActivity : ComponentActivity() {
                             AppScreen.BiggestApps -> BiggestAppsScreen(
                                 state = state,
                                 onBack = { viewModel.navigateBack() },
+                                onRefresh = viewModel::refreshAppStats,
                                 onRequestUsageAccess = ::openUsageAccessSettings,
-                                onOpenAppStorage = ::openAppInfoSettings
+                                onOpenOwnAppInfo = { openAppInfoSettings(packageName) },
+                                onOpenAppStorage = ::openAppInfoSettings,
+                                onOpenApp = ::openAppByPackage,
+                                onUninstallApp = ::uninstallApp
                             )
 
                             AppScreen.PreventClutter -> PreventClutterScreen(
@@ -466,6 +470,16 @@ class MainActivity : ComponentActivity() {
             startActivity(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
             )
+        }
+    }
+
+    private fun uninstallApp(pkg: String) {
+        runCatching {
+            startActivity(
+                Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg"))
+            )
+        }.onFailure {
+            openAppInfoSettings(pkg)
         }
     }
 

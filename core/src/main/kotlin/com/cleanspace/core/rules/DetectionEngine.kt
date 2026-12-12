@@ -329,10 +329,16 @@ object DetectionEngine {
     fun hintForPackage(packageName: String): String? = when (packageName) {
         "com.whatsapp" -> "In WhatsApp: Settings → Storage and data → Manage storage"
         "org.telegram.messenger", "org.telegram.messenger.web" -> "In Telegram: Settings → Data and Storage → Storage Usage"
-        "com.instagram.android" -> "In Instagram: clear cache or offload downloaded reels"
-        "com.spotify.music" -> "In Spotify: Settings → Storage → Remove all downloads"
+        "com.instagram.android" -> "In Instagram: clear cache in Storage settings (safe — keeps login)"
+        "com.spotify.music" -> "In Spotify: Settings → Storage → Remove downloads or Clear cache"
         "com.google.android.youtube" -> "In YouTube: Library → Downloads to remove offline videos"
-        "com.zhiliaoapp.musically", "com.ss.android.ugc.trill" -> "In TikTok: Settings → Free up space"
+        "com.google.android.apps.youtube.music" -> "In YT Music: Settings → Downloads & storage → Clear downloads"
+        "com.zhiliaoapp.musically", "com.ss.android.ugc.trill" -> "In TikTok: Profile → Settings → Free up space"
+        "com.android.chrome" -> "In Chrome: Settings → Privacy → Delete browsing data (cached images)"
+        "com.netflix.mediaclient" -> "In Netflix: My Netflix → Downloads → delete watched episodes"
+        "com.snapchat.android" -> "In Snapchat: Settings → Clear Data → Clear Cache"
+        "com.facebook.katana" -> "In Facebook: clear cache in Storage settings (safe)"
+        "com.discord" -> "In Discord: Settings → Clear Cache"
         else -> null
     }
 

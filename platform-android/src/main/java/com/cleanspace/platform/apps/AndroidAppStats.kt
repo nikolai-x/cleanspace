@@ -1,5 +1,6 @@
 package com.cleanspace.platform.apps
 
+import android.Manifest
 import android.app.AppOpsManager
 import android.app.usage.StorageStatsManager
 import android.app.usage.UsageStatsManager
@@ -13,10 +14,12 @@ import com.cleanspace.core.ports.AppStats
 import com.cleanspace.core.rules.DetectionEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Reads installed app sizes (StorageStatsManager) and last-opened dates (UsageStatsManager).
- * Used lazily in the `full` flavor when the user opens the "Biggest apps" card.
+ * Falls back to listing launchable/user apps with APK size when Usage Access is not yet granted,
+ * so the Biggest Apps screen is immediately useful and never blank.
  */
 class AndroidAppStats(private val context: Context) : AppStats {
 
@@ -27,58 +30,126 @@ class AndroidAppStats(private val context: Context) : AppStats {
             Process.myUid(),
             context.packageName
         )
-        return mode == AppOpsManager.MODE_ALLOWED
+        return when (mode) {
+            AppOpsManager.MODE_ALLOWED -> true
+            AppOpsManager.MODE_DEFAULT ->
+                context.checkCallingOrSelfPermission(Manifest.permission.PACKAGE_USAGE_STATS) == PackageManager.PERMISSION_GRANTED
+            else -> false
+        }
     }
 
     override suspend fun listAppUsage(nowMillis: Long): List<AppUsageInfo> = withContext(Dispatchers.IO) {
-        if (!hasUsagePermission()) return@withContext emptyList()
-
         val pm = context.packageManager
-        val storageStatsManager = context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager
-            ?: return@withContext emptyList()
-        val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+        val hasUsage = hasUsagePermission()
+        val storageStatsManager = if (hasUsage) {
+            context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager
+        } else null
+        val usageStatsManager = if (hasUsage) {
+            context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+        } else null
 
         val oneYearAgo = nowMillis - (365L * 86_400_000L)
-        val lastUsedByPkg = usageStatsManager
-            ?.queryUsageStats(UsageStatsManager.INTERVAL_YEARLY, oneYearAgo, nowMillis)
-            ?.groupBy { it.packageName }
-            ?.mapValues { (_, stats) -> stats.maxOfOrNull { it.lastTimeUsed }?.takeIf { it > 0L } }
-            ?: emptyMap()
+        val lastUsedByPkg: Map<String, Long> = if (usageStatsManager != null) {
+            val map = HashMap<String, Long>()
+            runCatching {
+                usageStatsManager.queryAndAggregateUsageStats(oneYearAgo, nowMillis)?.forEach { (pkg, stat) ->
+                    if (stat.lastTimeUsed > 0L) {
+                        val prev = map[pkg] ?: 0L
+                        if (stat.lastTimeUsed > prev) map[pkg] = stat.lastTimeUsed
+                    }
+                }
+            }
+            runCatching {
+                usageStatsManager.queryUsageStats(UsageStatsManager.INTERVAL_YEARLY, oneYearAgo, nowMillis)?.forEach { stat ->
+                    if (stat.lastTimeUsed > 0L) {
+                        val prev = map[stat.packageName] ?: 0L
+                        if (stat.lastTimeUsed > prev) map[stat.packageName] = stat.lastTimeUsed
+                    }
+                }
+            }
+            map
+        } else emptyMap()
 
-        val packages = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+        val packages = runCatching {
+            pm.getInstalledApplications(PackageManager.GET_META_DATA)
+        }.getOrDefault(emptyList())
+
         val result = mutableListOf<AppUsageInfo>()
 
         for (appInfo in packages) {
-            // Skip pure system components without launch intent unless they have significant data
-            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            if (appInfo.packageName == context.packageName) continue
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
             val launchable = pm.getLaunchIntentForPackage(appInfo.packageName) != null
             if (isSystem && !launchable) continue
-
-            val stats = runCatching {
-                storageStatsManager.queryStatsForPackage(
-                    StorageManager.UUID_DEFAULT,
-                    appInfo.packageName,
-                    Process.myUserHandle()
-                )
-            }.getOrNull() ?: continue
-
-            val total = stats.appBytes + stats.dataBytes + stats.cacheBytes
-            if (total < 1024L * 1024L) continue
 
             val label = runCatching { pm.getApplicationLabel(appInfo).toString() }
                 .getOrDefault(appInfo.packageName)
 
-            result += AppUsageInfo(
-                packageName = appInfo.packageName,
-                appName = label,
-                appBytes = stats.appBytes,
-                dataBytes = stats.dataBytes,
-                cacheBytes = stats.cacheBytes,
-                lastOpenedMillis = lastUsedByPkg[appInfo.packageName],
-                storageHint = DetectionEngine.hintForPackage(appInfo.packageName)
-            )
+            val stats = if (storageStatsManager != null) {
+                runCatching {
+                    storageStatsManager.queryStatsForPackage(
+                        appInfo.storageUuid,
+                        appInfo.packageName,
+                        Process.myUserHandle()
+                    )
+                }.getOrNull() ?: runCatching {
+                    storageStatsManager.queryStatsForPackage(
+                        StorageManager.UUID_DEFAULT,
+                        appInfo.packageName,
+                        Process.myUserHandle()
+                    )
+                }.getOrNull()
+            } else null
+
+            if (stats != null) {
+                // On Android, stats.dataBytes includes stats.cacheBytes; split cleanly to avoid double counting
+                val cacheBytes = stats.cacheBytes.coerceAtLeast(0L)
+                val nonCacheDataBytes = (stats.dataBytes - cacheBytes).coerceAtLeast(0L)
+                val appBytes = stats.appBytes.coerceAtLeast(0L)
+                val total = appBytes + nonCacheDataBytes + cacheBytes
+                if (total < 512L * 1024L) continue
+
+                result += AppUsageInfo(
+                    packageName = appInfo.packageName,
+                    appName = label,
+                    appBytes = appBytes,
+                    dataBytes = nonCacheDataBytes,
+                    cacheBytes = cacheBytes,
+                    lastOpenedMillis = lastUsedByPkg[appInfo.packageName],
+                    storageHint = DetectionEngine.hintForPackage(appInfo.packageName),
+                    isSystemApp = isSystem,
+                    hasExactStorageStats = true
+                )
+            } else {
+                // Fallback when Usage Access is not yet granted: estimate APK size from sourceDir + split APKs
+                val apkBytes = estimateApkBytes(appInfo)
+                if (apkBytes <= 0L && isSystem) continue
+                result += AppUsageInfo(
+                    packageName = appInfo.packageName,
+                    appName = label,
+                    appBytes = apkBytes,
+                    dataBytes = 0L,
+                    cacheBytes = 0L,
+                    lastOpenedMillis = null,
+                    storageHint = DetectionEngine.hintForPackage(appInfo.packageName),
+                    isSystemApp = isSystem,
+                    hasExactStorageStats = false
+                )
+            }
         }
 
         result.sortedByDescending { it.totalBytes }
+    }
+
+    private fun estimateApkBytes(appInfo: ApplicationInfo): Long {
+        var total = 0L
+        runCatching {
+            appInfo.sourceDir?.let { total += File(it).length().coerceAtLeast(0L) }
+            appInfo.splitSourceDirs?.forEach { split ->
+                total += File(split).length().coerceAtLeast(0L)
+            }
+        }
+        return total
     }
 }

@@ -217,7 +217,9 @@ data class AppUsageInfo(
     val cacheBytes: Long,
     val lastOpenedMillis: Long?,
     val storageHint: String? = null,
-    val chips: List<String> = emptyList()
+    val chips: List<String> = emptyList(),
+    val isSystemApp: Boolean = false,
+    val hasExactStorageStats: Boolean = true
 ) {
     val totalBytes: Long get() = appBytes + dataBytes + cacheBytes
 }
