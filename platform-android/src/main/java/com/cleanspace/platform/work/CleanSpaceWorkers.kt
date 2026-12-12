@@ -418,7 +418,9 @@ class VideoCompressionWorker(
                     outputUri = result.outputUri.orEmpty(),
                     outputPath = result.outputPath.orEmpty(),
                     completedAtMillis = System.currentTimeMillis(),
-                    isHdrToneMapped = result.isHdrToneMapped
+                    isHdrToneMapped = result.isHdrToneMapped,
+                    originalUri = next.item.uri,
+                    originalPath = next.item.path
                 )
                 store.markCompleted(next.id, record)
 

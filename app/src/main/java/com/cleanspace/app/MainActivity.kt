@@ -509,19 +509,23 @@ class MainActivity : ComponentActivity() {
                                     }
 
                                     composable(
-                                        route = "browse/{initialType}/{sizeTier}",
+                                        route = "browse/{initialType}/{sizeTier}/{folderPath}",
                                         arguments = listOf(
                                             navArgument("initialType") { type = NavType.StringType },
-                                            navArgument("sizeTier") { type = NavType.StringType }
+                                            navArgument("sizeTier") { type = NavType.StringType },
+                                            navArgument("folderPath") { type = NavType.StringType }
                                         )
                                     ) { entry ->
                                         val raw = entry.arguments?.getString("initialType").orEmpty()
                                         val rawTier = entry.arguments?.getString("sizeTier").orEmpty()
+                                        val rawFolder = Uri.decode(entry.arguments?.getString("folderPath").orEmpty())
                                         val initialType = MediaType.entries.firstOrNull { it.name == raw }
                                         val initialSizeTier = rawTier.takeIf { it.isNotBlank() && it != "NONE" }
+                                        val initialFolderPath = rawFolder.takeIf { it.isNotBlank() && it != "NONE" }
                                         BrowseMediaScreen(
                                             initialType = initialType,
                                             initialSizeTier = initialSizeTier,
+                                            initialFolderPath = initialFolderPath,
                                             state = state,
                                             onBack = { navController.popBackStack() },
                                             onToggleSelect = viewModel::toggleSelection,
@@ -543,6 +547,7 @@ class MainActivity : ComponentActivity() {
                                             onDismissFailed = viewModel::dismissFailedCompression,
                                             onClearHistory = viewModel::clearCompressionHistory,
                                             onTrashPendingOriginals = viewModel::trashPendingCompressedOriginals,
+                                            onRestoreTrashEntry = { entryId -> viewModel.restoreTrashEntries(listOf(entryId)) },
                                             onOpenLargeVideos = { viewModel.openCard(CleanupCard.LARGE_VIDEOS) }
                                         )
                                     }
@@ -573,7 +578,13 @@ class MainActivity : ComponentActivity() {
                                             onOpenOwnAppInfo = { openAppInfoSettings(packageName) },
                                             onOpenAppStorage = ::openAppInfoSettings,
                                             onOpenApp = ::openAppByPackage,
-                                            onUninstallApp = ::uninstallApp
+                                            onUninstallApp = ::uninstallApp,
+                                            onToggleKeepApp = viewModel::toggleKeepApp,
+                                            onBrowseAppFolder = { folderPath ->
+                                                viewModel.navigateTo(
+                                                    AppScreen.BrowseMedia(initialType = null, initialFolderPath = folderPath)
+                                                )
+                                            }
                                         )
                                     }
 
@@ -637,7 +648,7 @@ class MainActivity : ComponentActivity() {
         is AppScreen.SetReview -> "set/${card.name}/${Uri.encode(groupId)}"
         is AppScreen.Compare -> "compare/${card.name}/${Uri.encode(groupId)}"
         is AppScreen.MonthDetail -> "month/${Uri.encode(monthKey)}"
-        is AppScreen.BrowseMedia -> "browse/${initialType?.name ?: "ALL"}/${initialSizeTier ?: "NONE"}"
+        is AppScreen.BrowseMedia -> "browse/${initialType?.name ?: "ALL"}/${initialSizeTier ?: "NONE"}/${Uri.encode(initialFolderPath ?: "NONE")}"
         AppScreen.Compressions -> "compressions"
         AppScreen.Trash -> "trash"
         AppScreen.History -> "history"

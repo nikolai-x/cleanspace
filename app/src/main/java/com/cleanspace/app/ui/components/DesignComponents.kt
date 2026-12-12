@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -806,11 +808,20 @@ fun StatusPill(
     }
 }
 
+data class LiveDiscoveryPill(
+    val label: String,
+    val accent: Color,
+    val container: Color
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveAnalysisBanner(
     isScanning: Boolean,
     analyzedCount: Int,
     totalMediaCount: Int,
+    foundTotalText: String? = null,
+    discoveries: List<LiveDiscoveryPill> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val ext = CleanSpaceTheme.extended
@@ -842,9 +853,11 @@ fun LiveAnalysisBanner(
                     )
                     Text(
                         text = if (isScanning) {
-                            "Indexing photos, videos, and files"
+                            if (totalMediaCount > 0) "Indexed $totalMediaCount media items so far…"
+                            else "Indexing photos, videos, and files…"
                         } else {
-                            "Checking duplicates, blur & bursts ($analyzedCount of $totalMediaCount) — updating live"
+                            val foundSuffix = foundTotalText?.let { " · Found $it so far" }.orEmpty()
+                            "Analyzed $analyzedCount of $totalMediaCount$foundSuffix"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -879,6 +892,20 @@ fun LiveAnalysisBanner(
                     trackColor = Color(0xFF213C37),
                     strokeCap = StrokeCap.Round
                 )
+            }
+            if (discoveries.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    discoveries.forEach { pill ->
+                        CompactTag(
+                            text = pill.label,
+                            containerColor = pill.container,
+                            contentColor = pill.accent
+                        )
+                    }
+                }
             }
         }
     }

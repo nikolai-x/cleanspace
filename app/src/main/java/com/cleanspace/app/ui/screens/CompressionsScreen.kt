@@ -62,16 +62,15 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.CompressedVideoRecord
 import com.cleanspace.app.ui.CompressionJob
 import com.cleanspace.app.ui.Formatters
+import com.cleanspace.app.ui.components.BeforeAfterVideoDialog
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.GradientActionButton
 import com.cleanspace.app.ui.components.LuminousPanel
-import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
-import com.cleanspace.core.model.MediaItem
-import com.cleanspace.core.model.MediaType
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,6 +82,7 @@ fun CompressionsScreen(
     onDismissFailed: (String) -> Unit,
     onClearHistory: () -> Unit,
     onTrashPendingOriginals: () -> Unit,
+    onRestoreTrashEntry: (String) -> Unit,
     onOpenLargeVideos: () -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
@@ -91,7 +91,7 @@ fun CompressionsScreen(
     val failed = state.failedCompressionJobs
     val history = state.compressedHistory
 
-    var previewItem by remember { mutableStateOf<MediaItem?>(null) }
+    var compareRecord by remember { mutableStateOf<CompressedVideoRecord?>(null) }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -315,36 +315,37 @@ fun CompressionsScreen(
                 items(history, key = { "h_${it.id}" }) { record ->
                     CompressedHistoryCard(
                         record = record,
-                        onPlay = {
-                            val playableUri = record.outputUri.ifBlank {
-                                if (record.outputPath.isNotBlank()) "file://${record.outputPath}" else ""
-                            }
-                            if (playableUri.isNotBlank()) {
-                                previewItem = MediaItem(
-                                    id = record.id,
-                                    uri = playableUri,
-                                    path = record.outputPath,
-                                    displayName = record.displayName,
-                                    mimeType = "video/mp4",
-                                    type = MediaType.VIDEO,
-                                    sizeBytes = record.shrunkBytes,
-                                    dateModifiedMillis = record.completedAtMillis
-                                )
-                            }
-                        }
+                        onPlay = { compareRecord = record }
                     )
                 }
             }
         }
     }
 
-    previewItem?.let { item ->
-        MediaPreviewDialog(
-            item = item,
-            isSelected = false,
-            onToggleSelect = null,
-            onDismiss = { previewItem = null },
-            onShrinkVideo = null
+    compareRecord?.let { record ->
+        val afterUri = record.outputUri.ifBlank {
+            if (record.outputPath.isNotBlank()) "file://${record.outputPath}" else ""
+        }
+        val trashEntry = state.activeTrash.firstOrNull { it.itemId == record.originalItemId }
+        val beforeUri: String? = when {
+            trashEntry?.holdingPath?.let { File(it).exists() } == true -> "file://${trashEntry.holdingPath}"
+            trashEntry != null && trashEntry.uri.isNotBlank() -> trashEntry.uri
+            record.originalUri.isNotBlank() -> record.originalUri
+            record.originalPath.isNotBlank() && File(record.originalPath).exists() -> "file://${record.originalPath}"
+            else -> state.allItemsById[record.originalItemId]?.uri
+        }
+
+        BeforeAfterVideoDialog(
+            displayName = record.displayName,
+            targetLabel = record.targetLabel,
+            originalBytes = record.originalBytes,
+            shrunkBytes = record.shrunkBytes,
+            savedBytes = record.savedBytes,
+            afterUri = afterUri,
+            beforeUri = beforeUri,
+            canRestoreOriginal = trashEntry != null,
+            onRestoreOriginal = trashEntry?.let { entry -> { onRestoreTrashEntry(entry.id) } },
+            onDismiss = { compareRecord = null }
         )
     }
 }
@@ -702,7 +703,7 @@ private fun CompressedHistoryCard(
                         contentColor = ext.success
                     )
                     CompactTag(
-                        text = record.targetLabel,
+                        text = "Before / After",
                         containerColor = ext.purpleContainer,
                         contentColor = ext.purple
                     )

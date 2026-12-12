@@ -60,7 +60,9 @@ data class CompressedVideoRecord(
     val outputUri: String,
     val outputPath: String,
     val completedAtMillis: Long,
-    val isHdrToneMapped: Boolean = false
+    val isHdrToneMapped: Boolean = false,
+    val originalUri: String = "",
+    val originalPath: String = ""
 )
 
 /**

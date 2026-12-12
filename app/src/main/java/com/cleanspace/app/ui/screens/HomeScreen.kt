@@ -88,6 +88,7 @@ import com.cleanspace.app.ui.components.FloatingGlassNavBar
 import com.cleanspace.app.ui.components.FrostedIconButton
 import com.cleanspace.app.ui.components.GradientActionButton
 import com.cleanspace.app.ui.components.LiveAnalysisBanner
+import com.cleanspace.app.ui.components.LiveDiscoveryPill
 import com.cleanspace.app.ui.components.LuminousPanel
 import com.cleanspace.app.ui.components.NavTabItem
 import com.cleanspace.app.ui.components.StorageRing
@@ -391,13 +392,37 @@ private fun ByTypeTab(
             )
         }
 
-        // 4. Live scanning / background deep analysis banner
+        // 4. Live scanning / background deep analysis banner with real-time "Found so far" pills
         if (state.isScanning || state.isAnalyzing) {
             item(key = "live_analysis") {
+                val livePills = remember(state.snapshot, ext) {
+                    state.snapshot?.cardSummaries.orEmpty()
+                        .filter { !it.card.isReadOnly && it.unreviewedItems > 0 }
+                        .sortedByDescending { it.reclaimableBytes }
+                        .take(5)
+                        .map { s ->
+                            val (accent, container) = when (s.card) {
+                                CleanupCard.LARGE_VIDEOS -> ext.purple to ext.purpleContainer
+                                CleanupCard.EXACT_DUPLICATES -> ext.warning to ext.warningContainer
+                                CleanupCard.SIMILAR_SETS -> ext.success to ext.successContainer
+                                CleanupCard.PROBABLY_NOT_KEEPERS -> ext.danger to ext.dangerContainer
+                                CleanupCard.SCREENSHOTS -> ext.cyan to ext.cyanContainer
+                                CleanupCard.NOT_FROM_CAMERA -> ext.teal to ext.tealContainer
+                                else -> ext.slate to ext.slateContainer
+                            }
+                            LiveDiscoveryPill(
+                                label = "${s.unreviewedItems} ${s.card.title.lowercase()} · ${Formatters.formatBytes(s.reclaimableBytes)}",
+                                accent = accent,
+                                container = container
+                            )
+                        }
+                }
                 LiveAnalysisBanner(
                     isScanning = state.isScanning,
                     analyzedCount = state.analyzedMediaCount,
-                    totalMediaCount = state.totalMediaCount
+                    totalMediaCount = state.totalMediaCount,
+                    foundTotalText = if (state.totalReclaimableBytes > 0L) Formatters.formatBytes(state.totalReclaimableBytes) else null,
+                    discoveries = livePills
                 )
             }
         }

@@ -77,7 +77,11 @@ sealed interface AppScreen {
     data class SetReview(val card: CleanupCard, val groupId: String) : AppScreen
     data class Compare(val card: CleanupCard, val groupId: String) : AppScreen
     data class MonthDetail(val monthKey: String) : AppScreen
-    data class BrowseMedia(val initialType: MediaType? = null, val initialSizeTier: String? = null) : AppScreen
+    data class BrowseMedia(
+        val initialType: MediaType? = null,
+        val initialSizeTier: String? = null,
+        val initialFolderPath: String? = null
+    ) : AppScreen
     data object Compressions : AppScreen
     data object Trash : AppScreen
     data object History : AppScreen
@@ -151,6 +155,7 @@ data class CleanSpaceUiState(
     val compressionQueue: List<CompressionJob> = emptyList(),
     val compressedHistory: List<CompressedVideoRecord> = emptyList(),
     val pendingCompressedOriginalsToTrash: List<MediaItem> = emptyList(),
+    val keptAppPackages: Set<String> = emptySet(),
     val cloudTestPhoto: MediaItem? = null,
     val cloudTestTrashedBatchId: String? = null,
     val lastCrashLog: String? = null,
@@ -273,6 +278,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _cloudTestPhoto = MutableStateFlow<MediaItem?>(null)
     private val _cloudTestBatchId = MutableStateFlow<String?>(null)
     private val _appUsage = MutableStateFlow<List<com.cleanspace.core.model.AppUsageInfo>>(emptyList())
+    private val _keptAppPackages = MutableStateFlow(loadKeptApps(application))
     private val _isLoadingApps = MutableStateFlow(false)
     private val _guidedQueue = MutableStateFlow<List<CleanupCard>>(emptyList())
     private val _guidedIndex = MutableStateFlow(-1)
@@ -407,8 +413,14 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         settingsState,
         uiControlsFlow,
         extraBundleFlow,
-        combine(_cloudTestPhoto, _cloudTestBatchId, _guidedQueue, _guidedIndex, _lastCrashLog) { p, b, gq, gi, crash ->
-            CloudAndGuided(p, b, gq, gi, crash)
+        combine(
+            _cloudTestPhoto,
+            _cloudTestBatchId,
+            _guidedQueue,
+            _guidedIndex,
+            combine(_lastCrashLog, _keptAppPackages) { crash, kept -> crash to kept }
+        ) { p, b, gq, gi, (crash, kept) ->
+            CloudAndGuided(p, b, gq, gi, crash, kept)
         }
     ) { analysis, (settings, loaded), controls, extra, cg ->
         val bundle = analysis.bundle
@@ -457,6 +469,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             compressionQueue = extra.compressionQueue,
             compressedHistory = extra.compressedHistory,
             pendingCompressedOriginalsToTrash = extra.pendingCompressedTrash,
+            keptAppPackages = cg.keptAppPackages,
             cloudTestPhoto = cg.cloudPhoto,
             cloudTestTrashedBatchId = cg.cloudBatch,
             lastCrashLog = cg.lastCrashLog,
@@ -481,7 +494,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val cloudBatch: String?,
         val guidedQueue: List<CleanupCard>,
         val guidedIndex: Int,
-        val lastCrashLog: String?
+        val lastCrashLog: String?,
+        val keptAppPackages: Set<String>
     )
 
     private data class StatusMeta(
@@ -1209,6 +1223,35 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         CrashLogStore.clear(getApplication())
         _lastCrashLog.value = null
         _events.tryEmit(UiEvent.Snackbar("Crash log cleared"))
+    }
+
+    fun toggleKeepApp(packageName: String, appName: String) {
+        val next = _keptAppPackages.value.toMutableSet()
+        val nowKept = if (packageName in next) {
+            next.remove(packageName)
+            false
+        } else {
+            next.add(packageName)
+            true
+        }
+        _keptAppPackages.value = next
+        saveKeptApps(getApplication(), next)
+        _events.tryEmit(
+            UiEvent.Snackbar(if (nowKept) "Marked $appName as kept" else "Moved $appName back to review")
+        )
+    }
+
+    private fun loadKeptApps(app: Application): Set<String> = runCatching {
+        val file = java.io.File(app.filesDir, "kept_apps.txt")
+        if (!file.exists()) emptySet()
+        else file.readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }.getOrDefault(emptySet())
+
+    private fun saveKeptApps(app: Application, packages: Set<String>) {
+        runCatching {
+            val file = java.io.File(app.filesDir, "kept_apps.txt")
+            file.writeText(packages.sorted().joinToString("\n"))
+        }
     }
 
     suspend fun exportDecisionsJson(): String = backupManager.exportJson()

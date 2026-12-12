@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay5
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
@@ -587,6 +588,9 @@ private fun FileInfoStage(
 fun InlineVideoPlayer(
     uri: String,
     fallbackDurationMs: Long = 0L,
+    initialPositionMs: Long = 0L,
+    initialPlayWhenReady: Boolean = true,
+    onPlaybackSnapshot: ((Long, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -596,11 +600,12 @@ fun InlineVideoPlayer(
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(ExoMediaItem.fromUri(Uri.parse(uri)))
             prepare()
-            playWhenReady = true
+            if (initialPositionMs > 0L) seekTo(initialPositionMs)
+            playWhenReady = initialPlayWhenReady
         }
     }
 
-    var isPlaying by remember(uri) { mutableStateOf(true) }
+    var isPlaying by remember(uri) { mutableStateOf(initialPlayWhenReady) }
     var isBuffering by remember(uri) { mutableStateOf(true) }
     var isEnded by remember(uri) { mutableStateOf(false) }
     var playbackError by remember(uri) { mutableStateOf<String?>(null) }
@@ -610,7 +615,7 @@ fun InlineVideoPlayer(
     val speedLabels = remember { listOf("0.5×", "1×", "1.5×", "2×") }
 
     var durationMs by remember(uri) { mutableLongStateOf(fallbackDurationMs.coerceAtLeast(0L)) }
-    var positionMs by remember(uri) { mutableLongStateOf(0L) }
+    var positionMs by remember(uri) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
     var isScrubbing by remember(uri) { mutableStateOf(false) }
     var scrubFraction by remember(uri) { mutableFloatStateOf(0f) }
     var showCenterControls by remember(uri) { mutableStateOf(false) }
@@ -649,7 +654,9 @@ fun InlineVideoPlayer(
             if (!isScrubbing) {
                 val d = exoPlayer.duration
                 if (d > 0L) durationMs = d
-                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                positionMs = pos
+                onPlaybackSnapshot?.invoke(pos, exoPlayer.isPlaying)
             }
             delay(200L)
         }
@@ -947,6 +954,258 @@ private fun formatPlayerClock(millis: Long): String {
     val mins = (totalSec % 3600L) / 60L
     val secs = totalSec % 60L
     return if (hrs > 0L) "%d:%02d:%02d".format(hrs, mins, secs) else "%d:%02d".format(mins, secs)
+}
+
+/**
+ * Full-screen Before & After video comparison dialog for compressed videos.
+ * Preserves exact playback timestamp when toggling between Original (Before) and Compressed (After)
+ * so you can inspect visual quality on the exact same scene.
+ */
+@Composable
+fun BeforeAfterVideoDialog(
+    displayName: String,
+    targetLabel: String,
+    originalBytes: Long,
+    shrunkBytes: Long,
+    savedBytes: Long,
+    afterUri: String,
+    beforeUri: String?,
+    canRestoreOriginal: Boolean,
+    onRestoreOriginal: (() -> Unit)?,
+    onDismiss: () -> Unit
+) {
+    val ext = CleanSpaceTheme.extended
+    var showingAfter by remember(afterUri) { mutableStateOf(true) }
+    var sharedPositionMs by remember(afterUri) { mutableLongStateOf(0L) }
+    var sharedPlaying by remember(afterUri) { mutableStateOf(true) }
+    val pctSaved = if (originalBytes > 0L) {
+        ((savedBytes * 100L) / originalBytes).toInt().coerceIn(0, 99)
+    } else 0
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xFF071014),
+            contentColor = MaterialTheme.colorScheme.onBackground
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+            ) {
+                // Top bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FrostedIconButton(
+                        icon = Icons.Default.Close,
+                        contentDescription = "Close",
+                        onClick = onDismiss
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${Formatters.formatBytes(originalBytes)} → ${Formatters.formatBytes(shrunkBytes)} · Saved ${Formatters.formatBytes(savedBytes)} (-$pctSaved%)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.success,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Segmented Before / After switcher (preserves playback timestamp!)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ext.panelMid.copy(alpha = 0.90f),
+                    border = BorderStroke(1.dp, ext.glassBorderBright),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            onClick = { showingAfter = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (showingAfter) ext.successContainer else Color.Transparent,
+                            border = if (showingAfter) BorderStroke(1.dp, ext.success.copy(alpha = 0.55f)) else null,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
+                            ) {
+                                Text(
+                                    "After · Compressed",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (showingAfter) ext.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    "${Formatters.formatBytes(shrunkBytes)} · $targetLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { showingAfter = false },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (!showingAfter) ext.purpleContainer else Color.Transparent,
+                            border = if (!showingAfter) BorderStroke(1.dp, ext.purple.copy(alpha = 0.55f)) else null,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
+                            ) {
+                                Text(
+                                    "Before · Original",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (!showingAfter) ext.purple else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    Formatters.formatBytes(originalBytes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Active player stage
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val activeUri = if (showingAfter) afterUri else beforeUri
+                    if (!activeUri.isNullOrBlank()) {
+                        androidx.compose.runtime.key(activeUri) {
+                            InlineVideoPlayer(
+                                uri = activeUri,
+                                initialPositionMs = sharedPositionMs,
+                                initialPlayWhenReady = sharedPlaying,
+                                onPlaybackSnapshot = { pos, playing ->
+                                    sharedPositionMs = pos
+                                    sharedPlaying = playing
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = ext.panelMid.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.45f)),
+                            modifier = Modifier.padding(24.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "Original video unavailable",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    "The original copy was already permanently deleted from trash or moved outside CleanSpace.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Bottom frosted dock
+                Surface(
+                    color = ext.panelMid.copy(alpha = 0.96f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    border = BorderStroke(1.dp, ext.glassBorderBright),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "Switch between After and Before above to compare quality at the exact same timestamp.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (canRestoreOriginal && onRestoreOriginal != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onRestoreOriginal()
+                                        onDismiss()
+                                    },
+                                    shape = RoundedCornerShape(15.dp),
+                                    border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .weight(1.1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.Default.Restore, contentDescription = null, tint = ext.warning, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Restore original", color = ext.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            Button(
+                                onClick = onDismiss,
+                                shape = RoundedCornerShape(15.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text("Done", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

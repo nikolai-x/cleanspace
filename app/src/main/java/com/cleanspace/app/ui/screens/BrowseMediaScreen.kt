@@ -123,6 +123,7 @@ private enum class BrowseSubFilter(val label: String) {
 fun BrowseMediaScreen(
     initialType: MediaType?,
     initialSizeTier: String? = null,
+    initialFolderPath: String? = null,
     state: CleanSpaceUiState,
     onBack: () -> Unit,
     onToggleSelect: (String) -> Unit,
@@ -144,6 +145,7 @@ fun BrowseMediaScreen(
     }
     var selectedType by remember(initialType) { mutableStateOf(initialType) }
     var subFilter by remember(initialType, initialSizeTier) { mutableStateOf(startSubFilter) }
+    var activeFolderFilter by remember(initialFolderPath) { mutableStateOf(initialFolderPath) }
     var sortMode by remember { mutableStateOf(BrowseSort.LARGEST) }
     var gridMode by remember(initialType) { mutableStateOf(initialType != MediaType.FILE) }
     var showSearch by remember { mutableStateOf(false) }
@@ -211,11 +213,16 @@ fun BrowseMediaScreen(
         }
     }
 
-    val filteredItems = remember(allVisible, selectedType, subFilter, sortMode, searchQuery) {
+    val filteredItems = remember(allVisible, selectedType, subFilter, sortMode, searchQuery, activeFolderFilter) {
         val q = searchQuery.trim().lowercase()
+        val folderNorm = activeFolderFilter?.replace('\\', '/')?.trimEnd('/')?.lowercase()
         val mb = 1024L * 1024L
         val list = allVisible.filter { item ->
             if (selectedType != null && item.type != selectedType) return@filter false
+            if (folderNorm != null) {
+                val itemFolder = item.folderPath.replace('\\', '/').trimEnd('/').lowercase()
+                if (itemFolder != folderNorm && !itemFolder.startsWith("$folderNorm/")) return@filter false
+            }
             if (q.isNotEmpty() && !item.displayName.lowercase().contains(q) && !item.path.lowercase().contains(q)) {
                 return@filter false
             }
@@ -352,6 +359,24 @@ fun BrowseMediaScreen(
                             label = { Text("$label ($count)") }
                         )
                     }
+                }
+            }
+
+            // Active folder filter pill (when opened from Biggest Apps granular folder breakdown)
+            activeFolderFilter?.let { folderPath ->
+                val loc = remember(folderPath) { Formatters.friendlyLocation(folderPath) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = true,
+                        onClick = { activeFolderFilter = null },
+                        label = { Text("Folder: ${loc.title}  ×") }
+                    )
                 }
             }
 
