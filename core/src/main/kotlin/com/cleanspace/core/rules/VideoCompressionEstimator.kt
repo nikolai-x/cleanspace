@@ -109,7 +109,9 @@ object VideoCompressionEstimator {
 
         val saved = (orig - midOut).coerceAtLeast(0L)
         val savedPct = if (orig > 0L) ((saved * 100.0) / orig).roundToInt().coerceIn(0, 99) else 0
-        val worthwhile = savedPct >= MIN_WORTHWHILE_SAVINGS_PERCENT && saved >= 1024L * 1024L
+        val worthwhile = orig > 0L &&
+            (saved * 100L) >= (orig * MIN_WORTHWHILE_SAVINGS_PERCENT) &&
+            saved >= 1024L * 1024L
 
         return VideoCompressionEstimate(
             target = target,

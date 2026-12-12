@@ -275,15 +275,17 @@ class CoreRulesAndSafetyTest {
         assertTrue("480p should save more than 720p", est480.estimatedSavedBytes > est720.estimatedSavedBytes)
         assertTrue(est1080.likelyWorthwhile)
 
-        // Already-compressed 60s WhatsApp 720p clip = 12 MB (~1.6 Mbps)
+        // Already-compressed 60s WhatsApp 720p clip = 8 MB (~1.07 Mbps)
         val compactClip = clip4k.copy(
             id = "vsmall",
-            sizeBytes = 12L * mb,
+            sizeBytes = 8L * mb,
             width = 1280,
             height = 720
         )
         val estCompact1080 = VideoCompressionEstimator.estimate(compactClip, ShrinkTarget.P1080)
+        val estCompact480 = VideoCompressionEstimator.estimate(compactClip, ShrinkTarget.P480)
         assertFalse("Already compact 720p should not claim 1080p saves space", estCompact1080.likelyWorthwhile)
+        assertFalse("Already compact 8 MB clip should not claim 480p saves >=15%", estCompact480.likelyWorthwhile)
 
         val summary = VideoCompressionEstimator.estimateLibrarySavings(listOf(clip4k, compactClip))
         assertEquals(1, summary.shrinkableVideoCount)
