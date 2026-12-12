@@ -715,7 +715,7 @@ fun InlineVideoPlayer(
                 )
             }
 
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = (showCenterControls || !isPlaying || isEnded) && !isBuffering,
                 enter = fadeIn(),
                 exit = fadeOut()
