@@ -369,23 +369,22 @@ fun BrowseMediaScreen(
             } else {
                 val displayedIds = remember(displayed) { displayed.map { it.id } }
                 val allDisplayedSelected = displayedIds.isNotEmpty() && displayedIds.all { it in state.selectedForRemoval }
+                val compSummary = remember(selectedType, filteredItems) {
+                    if (selectedType == MediaType.VIDEO) VideoCompressionEstimator.estimateLibrarySavings(filteredItems)
+                    else null
+                }
 
                 LazyColumn(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    if (selectedType == MediaType.VIDEO) {
-                        val compSummary = remember(filteredItems) {
-                            VideoCompressionEstimator.estimateLibrarySavings(filteredItems)
-                        }
-                        if (compSummary.shrinkableVideoCount > 0) {
-                            item(key = "browse_comp_banner") {
-                                CompressionSavingsBanner(
-                                    shrinkableCount = compSummary.shrinkableVideoCount,
-                                    estimatedSavedBytes = compSummary.totalEstimatedSavedBytes
-                                )
-                            }
+                    if (compSummary != null && compSummary.shrinkableVideoCount > 0) {
+                        item(key = "browse_comp_banner") {
+                            CompressionSavingsBanner(
+                                shrinkableCount = compSummary.shrinkableVideoCount,
+                                estimatedSavedBytes = compSummary.totalEstimatedSavedBytes
+                            )
                         }
                     }
 

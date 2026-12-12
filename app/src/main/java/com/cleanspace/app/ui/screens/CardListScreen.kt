@@ -451,6 +451,11 @@ fun CardListScreen(
                 val grouped = remember(sortedItems) {
                     sortedItems.groupBy { it.subGroup.ifBlank { "All items" } }
                 }
+                val compSummary = remember(card, sortedItems) {
+                    if (card == CleanupCard.LARGE_VIDEOS) {
+                        VideoCompressionEstimator.estimateLibrarySavings(sortedItems.map { it.item })
+                    } else null
+                }
 
                 LazyColumn(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -458,17 +463,12 @@ fun CardListScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     // Total compression savings banner on Large Videos
-                    if (card == CleanupCard.LARGE_VIDEOS) {
-                        val compSummary = remember(sortedItems) {
-                            VideoCompressionEstimator.estimateLibrarySavings(sortedItems.map { it.item })
-                        }
-                        if (compSummary.shrinkableVideoCount > 0) {
-                            item(key = "comp_savings_banner") {
-                                CompressionSavingsBanner(
-                                    shrinkableCount = compSummary.shrinkableVideoCount,
-                                    estimatedSavedBytes = compSummary.totalEstimatedSavedBytes
-                                )
-                            }
+                    if (compSummary != null && compSummary.shrinkableVideoCount > 0) {
+                        item(key = "comp_savings_banner") {
+                            CompressionSavingsBanner(
+                                shrinkableCount = compSummary.shrinkableVideoCount,
+                                estimatedSavedBytes = compSummary.totalEstimatedSavedBytes
+                            )
                         }
                     }
 
