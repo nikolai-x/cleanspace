@@ -142,7 +142,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchNextIntentSender(sender: android.content.IntentSender) {
-        intentSenderLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        runCatching {
+            intentSenderLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }
     }
 
     override fun onResume() {
@@ -167,13 +169,17 @@ class MainActivity : ComponentActivity() {
                     viewModel.events.collect { event ->
                         when (event) {
                             is UiEvent.Snackbar -> {
-                                val res = snackbarHostState.showSnackbar(
-                                    message = event.message,
-                                    actionLabel = if (event.undoBatchId != null) "Undo" else null,
-                                    duration = SnackbarDuration.Long
-                                )
-                                if (res == SnackbarResult.ActionPerformed && event.undoBatchId != null) {
-                                    viewModel.undoBatch(event.undoBatchId)
+                                // Never block event collection while a snackbar is visible!
+                                launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    val res = snackbarHostState.showSnackbar(
+                                        message = event.message,
+                                        actionLabel = if (event.undoBatchId != null) "Undo" else null,
+                                        duration = if (event.undoBatchId != null) SnackbarDuration.Long else SnackbarDuration.Short
+                                    )
+                                    if (res == SnackbarResult.ActionPerformed && event.undoBatchId != null) {
+                                        viewModel.undoBatch(event.undoBatchId)
+                                    }
                                 }
                             }
                             is UiEvent.LaunchIntentSenders -> {
@@ -208,7 +214,16 @@ class MainActivity : ComponentActivity() {
                         containerColor = Color.Transparent,
                         contentColor = MaterialTheme.colorScheme.onBackground,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        snackbarHost = {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = if (state.screen == AppScreen.Home && !showSelectionBar) {
+                                    Modifier.padding(bottom = 86.dp)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                        },
                         bottomBar = {
                             if (showSelectionBar) {
                                 Surface(

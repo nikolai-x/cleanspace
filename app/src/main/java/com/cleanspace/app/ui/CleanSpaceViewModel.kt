@@ -48,6 +48,7 @@ import com.cleanspace.platform.settings.SettingsStore
 import com.cleanspace.platform.trash.AndroidTrash
 import com.cleanspace.platform.work.CleanSpaceWorkScheduler
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -295,13 +296,21 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _permissions = MutableStateFlow(readPermissionSnapshot())
     private val _lastScanError = MutableStateFlow<String?>(null)
     private val _lastCrashLog = MutableStateFlow(CrashLogStore.readLastCrash(application))
+    private val backStackLock = Any()
     private val _backStack = ArrayDeque<AppScreen>()
     private var preSelectionSeeded = false
     private var scanPendingFullRescan = false
     private var compressionLoopJob: Job? = null
     private var activeCompressWork: Job? = null
 
-    private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
+    private val safeCoroutineHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable is CancellationException) return@CoroutineExceptionHandler
+        _events.tryEmit(
+            UiEvent.Snackbar("Something went wrong: ${throwable.localizedMessage ?: throwable.javaClass.simpleName}")
+        )
+    }
+
+    private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 16)
     val events = _events.asSharedFlow()
 
     private val dbFlow = combine(
@@ -352,7 +361,15 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val lastCleanupCompletedMillis: Long?
     )
 
-    private val analysisFlow = combine(
+    private data class AnalysisState(
+        val bundle: DbBundle = DbBundle(emptyList(), emptyMap(), emptySet(), emptyList(), emptyList()),
+        val itemsById: Map<String, MediaItem> = emptyMap(),
+        val snapshot: AnalysisSnapshot? = null
+    )
+
+    // Hot, eagerly shared analysis StateFlow so tab switches, navigation, and clicks NEVER wait
+    // for Room queries or DetectionEngine.analyzeLibrary(), even after returning from background.
+    private val analysisState: StateFlow<AnalysisState> = combine(
         dbFlow,
         settingsStore.settings.map {
             AnalysisKey(it.sensitivity, it.includeHiddenFolders, it.lastCleanupCompletedMillis)
@@ -360,21 +377,23 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         _appUsage,
         _newOnly
     ) { bundle, key, apps, newOnly ->
-        val snap = DetectionEngine.analyzeLibrary(
-            allItems = bundle.items,
-            decisions = bundle.decisions,
-            doneMonths = bundle.doneMonths,
-            appUsage = apps,
-            sensitivity = key.sensitivity,
-            isFullFlavor = BuildConfig.IS_FULL_FLAVOR,
-            includeHiddenFolders = key.includeHiddenFolders,
-            nowMillis = System.currentTimeMillis(),
-            onlyNewSinceMillis = if (newOnly) key.lastCleanupCompletedMillis else null
-        )
+        val snap = runCatching {
+            DetectionEngine.analyzeLibrary(
+                allItems = bundle.items,
+                decisions = bundle.decisions,
+                doneMonths = bundle.doneMonths,
+                appUsage = apps,
+                sensitivity = key.sensitivity,
+                isFullFlavor = BuildConfig.IS_FULL_FLAVOR,
+                includeHiddenFolders = key.includeHiddenFolders,
+                nowMillis = System.currentTimeMillis(),
+                onlyNewSinceMillis = if (newOnly) key.lastCleanupCompletedMillis else null
+            )
+        }.getOrNull()
 
         // Seed pre-selections ONCE from the only 2 allowed categories:
         // Exact duplicates extras & near-identical similar sets extras
-        if (!preSelectionSeeded && bundle.items.isNotEmpty()) {
+        if (!preSelectionSeeded && snap != null && bundle.items.isNotEmpty()) {
             val initialPreSelected = buildSet {
                 snap.exactDuplicateGroups.forEach { g ->
                     g.members.filter { it.preSelectedRemove }.forEach { add(it.itemId) }
@@ -389,8 +408,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        Triple(bundle, bundle.items.associateBy { it.id }, snap)
-    }.flowOn(Dispatchers.Default)
+        AnalysisState(bundle, bundle.items.associateBy { it.id }, snap)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AnalysisState())
 
     private val extraBundleFlow = combine(
         _newOnly,
@@ -411,14 +432,17 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     val uiState: StateFlow<CleanSpaceUiState> = combine(
-        analysisFlow,
+        analysisState,
         settingsStore.settings,
         uiControlsFlow,
         extraBundleFlow,
         combine(_cloudTestPhoto, _cloudTestBatchId, _guidedQueue, _guidedIndex, _lastCrashLog) { p, b, gq, gi, crash ->
             CloudAndGuided(p, b, gq, gi, crash)
         }
-    ) { (bundle, itemsById, snap), settings, controls, extra, cg ->
+    ) { analysis, settings, controls, extra, cg ->
+        val bundle = analysis.bundle
+        val itemsById = analysis.itemsById
+        val snap = analysis.snapshot
         val resolvedScreen = if (!settings.setupCompleted && controls.screen == AppScreen.Home) {
             AppScreen.Setup
         } else controls.screen
@@ -427,7 +451,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             val cur = cg.guidedQueue[cg.guidedIndex]
             val nextCard = cg.guidedQueue.getOrNull(cg.guidedIndex + 1)
             val nextBytes = nextCard?.let { nc ->
-                snap.cardSummaries.firstOrNull { it.card == nc }?.reclaimableBytes ?: 0L
+                snap?.cardSummaries?.firstOrNull { it.card == nc }?.reclaimableBytes ?: 0L
             } ?: 0L
             GuidedProgress(
                 stepIndex = cg.guidedIndex,
@@ -451,7 +475,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             allItemsById = itemsById,
             decisions = bundle.decisions,
             snapshot = snap,
-            selectedForRemoval = controls.selected.filter { it in itemsById }.toSet(),
+            selectedForRemoval = controls.selected.filterTo(LinkedHashSet()) { it in itemsById },
             activeTrash = bundle.activeTrash,
             batches = bundle.batches,
             permanentlyFreedBytes = extra.freedBytes,
@@ -477,7 +501,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             guidedProgress = guidedProgress,
             lastScanError = extra.status.lastScanError
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanSpaceUiState())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, CleanSpaceUiState())
 
     private data class CloudAndGuided(
         val cloudPhoto: MediaItem?,
@@ -653,11 +677,19 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun navigateTo(screen: AppScreen) {
-        if (_navScreen.value != screen) {
-            _backStack.addLast(_navScreen.value)
+        val current = _navScreen.value
+        if (current != screen) {
+            synchronized(backStackLock) {
+                if (_backStack.lastOrNull() != current) {
+                    _backStack.addLast(current)
+                }
+                while (_backStack.size > 32) {
+                    _backStack.removeFirst()
+                }
+            }
             _navScreen.value = screen
-            viewModelScope.launch {
-                settingsStore.setLastSessionRoute(screen.toString())
+            viewModelScope.launch(safeCoroutineHandler) {
+                runCatching { settingsStore.setLastSessionRoute(screen.toString()) }
             }
             if (screen == AppScreen.BiggestApps) {
                 refreshAppStats()
@@ -666,11 +698,13 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun navigateBack(): Boolean {
-        val next = if (_backStack.isNotEmpty()) {
-            _backStack.removeLast()
-        } else if (_navScreen.value != AppScreen.Home) {
-            AppScreen.Home
-        } else return false
+        val next = synchronized(backStackLock) {
+            if (_backStack.isNotEmpty()) {
+                _backStack.removeLast()
+            } else if (_navScreen.value != AppScreen.Home) {
+                AppScreen.Home
+            } else null
+        } ?: return false
 
         _navScreen.value = next
         if (next == AppScreen.Home) {
@@ -717,8 +751,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         if (orderedCards.isNotEmpty()) {
             _guidedQueue.value = orderedCards
             _guidedIndex.value = 0
-            _backStack.clear()
-            _backStack.addLast(AppScreen.Home)
+            synchronized(backStackLock) {
+                _backStack.clear()
+                _backStack.addLast(AppScreen.Home)
+            }
             openCardReplacingCurrent(orderedCards.first())
         } else {
             val nextMonth = state.snapshot?.monthSummaries
@@ -738,7 +774,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             _guidedQueue.value = emptyList()
             _guidedIndex.value = -1
-            _backStack.clear()
+            synchronized(backStackLock) { _backStack.clear() }
             _navScreen.value = AppScreen.Home
             _events.tryEmit(UiEvent.Snackbar("Guided cleanup pass complete!"))
         }
@@ -768,8 +804,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             _guidedQueue.value = emptyList()
             _guidedIndex.value = -1
         }
-        _backStack.clear()
-        _backStack.addLast(AppScreen.Home)
+        synchronized(backStackLock) {
+            _backStack.clear()
+            _backStack.addLast(AppScreen.Home)
+        }
         openCardReplacingCurrent(card)
     }
 
@@ -803,7 +841,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setDecision(item: MediaItem, state: DecisionState) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
             val decision = Decision(
                 itemId = item.id,
                 state = state,
@@ -819,13 +857,13 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun clearDecision(itemId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
             db.decisionDao().delete(itemId)
         }
     }
 
     fun keepAllInMoment(itemIds: List<String>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
             val now = System.currentTimeMillis()
             val map = uiState.value.allItemsById
             val entities = itemIds.mapNotNull { id ->
@@ -839,7 +877,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun markMonthDone(monthKey: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
             db.progressDao().upsertMonthStatus(
                 MonthStatusEntity(monthKey, true, System.currentTimeMillis())
             )
@@ -852,7 +890,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             _events.tryEmit(UiEvent.Snackbar("Safety rule: keep at least one item in this set"))
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
             val now = System.currentTimeMillis()
             val itemsById = uiState.value.allItemsById
             val keptDecisions = group.members
@@ -862,7 +900,11 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                     val item = itemsById[id] ?: return@mapNotNull null
                     Decision(id, DecisionState.KEEP, now, item.sizeBytes, item.dateModifiedMillis).toEntity()
                 }
-            db.decisionDao().upsertAll(keptDecisions)
+            if (keptDecisions.isNotEmpty()) {
+                keptDecisions.chunked(400).forEach { chunk ->
+                    db.decisionDao().upsertAll(chunk)
+                }
+            }
             _selectedIds.update { current ->
                 (current - group.members.map { it.itemId }.toSet()) + removedIds
             }
@@ -888,7 +930,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     fun applySelectedToTrash() {
         _showApplySheet.value = false
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             val state = uiState.value
             val requested = state.selectedForRemoval.mapNotNull { state.allItemsById[it] }
             if (requested.isEmpty()) return@launch
@@ -923,7 +965,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             if (!state.settings.cloudTestWarningShown && state.settings.cloudTestOutcome != CloudTestOutcome.NOT_TESTED) {
-                settingsStore.markCloudWarningShown()
+                runCatching { settingsStore.markCloudWarningShown() }
             }
 
             val label = "Cleanup (${plan.approvedToTrash.size} items)"
@@ -932,17 +974,19 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             if (result.requiresUserConfirmationUris.isNotEmpty()) {
                 val confirmItems = plan.approvedToTrash.filter { it.uri in result.requiresUserConfirmationUris }
                 val senders = trash.createMediaTrashIntentSenders(
-                    uris = confirmItems.map { Uri.parse(it.uri) },
+                    uris = confirmItems.mapNotNull { runCatching { Uri.parse(it.uri) }.getOrNull() },
                     toTrash = true
                 )
-                _events.tryEmit(
-                    UiEvent.LaunchIntentSenders(
-                        senders = senders,
-                        pendingItems = confirmItems,
-                        card = null,
-                        label = label
+                if (senders.isNotEmpty()) {
+                    _events.tryEmit(
+                        UiEvent.LaunchIntentSenders(
+                            senders = senders,
+                            pendingItems = confirmItems,
+                            card = null,
+                            label = label
+                        )
                     )
-                )
+                }
             }
 
             if (result.trashedCount > 0) {
@@ -959,7 +1003,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onMediaTrashConfirmedByUser(items: List<MediaItem>, card: CleanupCard?, label: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             val result = trash.recordUserConfirmedMediaTrash(items, card, label)
             _selectedIds.update { it - items.map { item -> item.id }.toSet() }
             _events.tryEmit(
@@ -972,21 +1016,21 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun undoBatch(batchId: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             val restored = trash.restoreBatch(batchId)
             _events.tryEmit(UiEvent.Snackbar("Restored $restored items"))
         }
     }
 
     fun restoreTrashEntries(entryIds: List<String>) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             val restored = trash.restoreEntries(entryIds)
             _events.tryEmit(UiEvent.Snackbar("Restored $restored items"))
         }
     }
 
     fun emptyTrashEntries(entryIds: List<String>) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             val entries = uiState.value.activeTrash.filter { it.id in entryIds }
             val mediaNeedConfirm = entries.filter { it.isMediaStoreTrash && !trash.hasManageMediaPermission() }
             val directEntries = entries.filter { !it.isMediaStoreTrash || trash.hasManageMediaPermission() }
@@ -996,23 +1040,27 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                 _events.tryEmit(UiEvent.Snackbar("Freed ${Formatters.formatBytes(freed)} permanently"))
             }
             if (mediaNeedConfirm.isNotEmpty()) {
-                val senders = trash.createPermanentDeleteIntentSenders(mediaNeedConfirm.map { Uri.parse(it.uri) })
-                _events.tryEmit(
-                    UiEvent.LaunchIntentSenders(
-                        senders = senders,
-                        pendingItems = emptyList(),
-                        card = null,
-                        label = "Empty trash",
-                        isPermanentDelete = true,
-                        entryIdsForDelete = mediaNeedConfirm.map { it.id }
-                    )
+                val senders = trash.createPermanentDeleteIntentSenders(
+                    mediaNeedConfirm.mapNotNull { runCatching { Uri.parse(it.uri) }.getOrNull() }
                 )
+                if (senders.isNotEmpty()) {
+                    _events.tryEmit(
+                        UiEvent.LaunchIntentSenders(
+                            senders = senders,
+                            pendingItems = emptyList(),
+                            card = null,
+                            label = "Empty trash",
+                            isPermanentDelete = true,
+                            entryIdsForDelete = mediaNeedConfirm.map { it.id }
+                        )
+                    )
+                }
             }
         }
     }
 
     fun onPermanentDeleteConfirmedByUser(entryIds: List<String>) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             val freed = trash.emptyEntries(entryIds)
             _events.tryEmit(UiEvent.Snackbar("Freed ${Formatters.formatBytes(freed)} permanently"))
         }
@@ -1116,7 +1164,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun ensureCompressionLoopRunning() {
         if (compressionLoopJob?.isActive == true) return
-        compressionLoopJob = viewModelScope.launch {
+        compressionLoopJob = viewModelScope.launch(safeCoroutineHandler) {
             var completedAny = false
             while (true) {
                 val next = _compressionQueue.value.firstOrNull { it.status == CompressionJobStatus.QUEUED }
@@ -1129,14 +1177,24 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                 }
 
                 val work = async {
-                    compressor.shrinkVideo(next.item, next.target) { progress ->
-                        _compressionQueue.update { list ->
-                            list.map {
-                                if (it.id == next.id && it.status == CompressionJobStatus.RUNNING) {
-                                    it.copy(progress = progress.coerceIn(0f, 1f))
-                                } else it
+                    try {
+                        compressor.shrinkVideo(next.item, next.target) { progress ->
+                            _compressionQueue.update { list ->
+                                list.map {
+                                    if (it.id == next.id && it.status == CompressionJobStatus.RUNNING) {
+                                        it.copy(progress = progress.coerceIn(0f, 1f))
+                                    } else it
+                                }
                             }
                         }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        com.cleanspace.core.ports.ShrinkResult(
+                            success = false,
+                            originalBytes = next.item.sizeBytes,
+                            errorMessage = t.localizedMessage ?: "Compression failed unexpectedly"
+                        )
                     }
                 }
                 activeCompressWork = work
@@ -1177,12 +1235,19 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                     _compressionQueue.update { list -> list.filterNot { it.id == next.id } }
 
                     // Only after playback + size verification succeeds, move original to 30-day trash
-                    val trashRes = trash.moveToTrash(listOf(next.item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
-                    if (trashRes.requiresUserConfirmationUris.isNotEmpty()) {
-                        val senders = trash.createMediaTrashIntentSenders(listOf(Uri.parse(next.item.uri)), true)
-                        _events.tryEmit(
-                            UiEvent.LaunchIntentSenders(senders, listOf(next.item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
-                        )
+                    runCatching {
+                        val trashRes = trash.moveToTrash(listOf(next.item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
+                        if (trashRes.requiresUserConfirmationUris.isNotEmpty()) {
+                            val senders = trash.createMediaTrashIntentSenders(
+                                listOfNotNull(runCatching { Uri.parse(next.item.uri) }.getOrNull()),
+                                true
+                            )
+                            if (senders.isNotEmpty()) {
+                                _events.tryEmit(
+                                    UiEvent.LaunchIntentSenders(senders, listOf(next.item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
+                                )
+                            }
+                        }
                     }
                     val remaining = _compressionQueue.value.count { it.status == CompressionJobStatus.QUEUED }
                     val remSuffix = if (remaining > 0) " · $remaining more queued" else ""

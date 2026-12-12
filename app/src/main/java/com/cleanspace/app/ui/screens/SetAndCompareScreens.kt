@@ -337,7 +337,7 @@ fun SetReviewScreen(
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    itemsIndexed(group.members, key = { _, m -> m.itemId }) { _, member ->
+                    itemsIndexed(group.members, key = { idx, m -> "dup_${idx}_${m.itemId}" }) { _, member ->
                         val item = state.allItemsById[member.itemId] ?: return@itemsIndexed
                         val isRemoved = member.itemId in removedIds
                         val loc = remember(item.folderPath) { Formatters.friendlyLocation(item.folderPath) }
@@ -656,7 +656,7 @@ fun SetReviewScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    itemsIndexed(group.members, key = { _, m -> m.itemId }) { idx, member ->
+                    itemsIndexed(group.members, key = { idx, m -> "set_${idx}_${m.itemId}" }) { idx, member ->
                         val item = state.allItemsById[member.itemId]
                         val isRemoved = member.itemId in removedIds
                         val isFocused = idx == focusedIndex

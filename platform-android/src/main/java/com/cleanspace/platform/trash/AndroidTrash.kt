@@ -69,14 +69,18 @@ class AndroidTrash(
      * Creates chunked IntentSenders (<= 150 URIs each) when user confirmation is needed.
      */
     fun createMediaTrashIntentSenders(uris: List<Uri>, toTrash: Boolean): List<IntentSender> {
-        return uris.chunked(MEDIA_STORE_CHUNK_SIZE).map { chunk ->
-            MediaStore.createTrashRequest(context.contentResolver, chunk, toTrash).intentSender
+        return uris.chunked(MEDIA_STORE_CHUNK_SIZE).mapNotNull { chunk ->
+            runCatching {
+                MediaStore.createTrashRequest(context.contentResolver, chunk, toTrash).intentSender
+            }.getOrNull()
         }
     }
 
     fun createPermanentDeleteIntentSenders(uris: List<Uri>): List<IntentSender> {
-        return uris.chunked(MEDIA_STORE_CHUNK_SIZE).map { chunk ->
-            MediaStore.createDeleteRequest(context.contentResolver, chunk).intentSender
+        return uris.chunked(MEDIA_STORE_CHUNK_SIZE).mapNotNull { chunk ->
+            runCatching {
+                MediaStore.createDeleteRequest(context.contentResolver, chunk).intentSender
+            }.getOrNull()
         }
     }
 
@@ -228,13 +232,17 @@ class AndroidTrash(
             status = BatchStatus.ACTIVE
         )
         db.batchDao().upsert(batch.toEntity())
-        db.trashEntryDao().upsertAll(entries.map { it.toEntity() })
-        db.mediaItemDao().setTrashed(entries.map { it.itemId }, true)
+        entries.chunked(400).forEach { chunk ->
+            db.trashEntryDao().upsertAll(chunk.map { it.toEntity() })
+            db.mediaItemDao().setTrashed(chunk.map { it.itemId }, true)
+        }
         syncHoldingManifest()
     }
 
     override suspend fun restoreEntries(entryIds: List<String>): Int = withContext(Dispatchers.IO) {
-        val entries = db.trashEntryDao().getByIds(entryIds).map { it.toCore() }
+        val entries = entryIds.chunked(400).flatMap { chunk ->
+            db.trashEntryDao().getByIds(chunk)
+        }.map { it.toCore() }
         val restoredIds = mutableListOf<String>()
         val restoredItemIds = mutableListOf<String>()
         val affectedBatches = mutableSetOf<String>()
@@ -257,8 +265,12 @@ class AndroidTrash(
         }
 
         if (restoredIds.isNotEmpty()) {
-            db.trashEntryDao().markRestored(restoredIds)
-            db.mediaItemDao().setTrashed(restoredItemIds, false)
+            restoredIds.chunked(400).forEach { chunk ->
+                db.trashEntryDao().markRestored(chunk)
+            }
+            restoredItemIds.chunked(400).forEach { chunk ->
+                db.mediaItemDao().setTrashed(chunk, false)
+            }
             refreshBatchStatuses(affectedBatches)
             syncHoldingManifest()
         }
@@ -273,7 +285,9 @@ class AndroidTrash(
     }
 
     override suspend fun emptyEntries(entryIds: List<String>): Long = withContext(Dispatchers.IO) {
-        val entries = db.trashEntryDao().getByIds(entryIds).map { it.toCore() }
+        val entries = entryIds.chunked(400).flatMap { chunk ->
+            db.trashEntryDao().getByIds(chunk)
+        }.map { it.toCore() }
         val deletedIds = mutableListOf<String>()
         val deletedItemIds = mutableListOf<String>()
         val affectedBatches = mutableSetOf<String>()
@@ -298,8 +312,12 @@ class AndroidTrash(
         }
 
         if (deletedIds.isNotEmpty()) {
-            db.trashEntryDao().markPermanentlyDeleted(deletedIds)
-            db.mediaItemDao().deleteByIds(deletedItemIds)
+            deletedIds.chunked(400).forEach { chunk ->
+                db.trashEntryDao().markPermanentlyDeleted(chunk)
+            }
+            deletedItemIds.chunked(400).forEach { chunk ->
+                db.mediaItemDao().deleteByIds(chunk)
+            }
             refreshBatchStatuses(affectedBatches)
             syncHoldingManifest()
         }
@@ -318,7 +336,9 @@ class AndroidTrash(
             deletedIds += entry.id
             affectedBatches += entry.batchId
         }
-        db.trashEntryDao().markPermanentlyDeleted(deletedIds)
+        deletedIds.chunked(400).forEach { chunk ->
+            db.trashEntryDao().markPermanentlyDeleted(chunk)
+        }
         refreshBatchStatuses(affectedBatches)
         syncHoldingManifest()
         deletedIds.size

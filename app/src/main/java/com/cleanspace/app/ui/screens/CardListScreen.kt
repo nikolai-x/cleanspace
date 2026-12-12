@@ -545,7 +545,8 @@ fun CardListScreen(
                     }
 
                     // Video takes section at top of Large Videos card
-                    if (card == CleanupCard.LARGE_VIDEOS && !snap?.videoTakeGroups.isNullOrEmpty()) {
+                    val takeGroups = snap?.videoTakeGroups.orEmpty()
+                    if (card == CleanupCard.LARGE_VIDEOS && takeGroups.isNotEmpty()) {
                         item(key = "takes_hdr") {
                             Text(
                                 "Multiple takes (compare side by side)",
@@ -553,7 +554,7 @@ fun CardListScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        items(snap!!.videoTakeGroups, key = { it.id }) { takeGroup ->
+                        items(takeGroups, key = { "take_${it.id}" }) { takeGroup ->
                             CleanCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -668,7 +669,7 @@ fun CardListScreen(
                                 }
                             }
                         } else {
-                            items(groupItems, key = { it.item.id }) { suggested ->
+                            items(groupItems, key = { "item_${groupName}_${it.item.id}" }) { suggested ->
                                 val item = suggested.item
                                 val isSelected = item.id in state.selectedForRemoval
                                 SuggestedItemCard(

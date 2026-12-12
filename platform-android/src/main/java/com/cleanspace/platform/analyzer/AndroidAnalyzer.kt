@@ -5,11 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.LruCache
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.ports.Analyzer
 import com.cleanspace.core.ports.ImageMetrics
 import com.cleanspace.core.ports.VideoMetrics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -21,6 +24,10 @@ import kotlin.math.max
 import kotlin.math.min
 
 class AndroidAnalyzer(private val context: Context) : Analyzer {
+
+    // Prevent concurrent MediaMetadataRetriever OOM/MediaCodec storms while scrolling Large Videos
+    private val filmstripSemaphore = Semaphore(1)
+    private val filmstripCache = object : LruCache<String, List<Bitmap>>(18) {}
 
     override suspend fun computePartialHash(item: MediaItem): String? = withContext(Dispatchers.IO) {
         runCatching {
@@ -217,34 +224,49 @@ class AndroidAnalyzer(private val context: Context) : Analyzer {
     }
 
     /**
-     * Extracts 4 preview frames for the video filmstrip UI.
+     * Extracts 4 compact preview frames for the video filmstrip UI.
+     * Serialized via semaphore + bounded LRU cache so scrolling through 4K videos never causes OOM or MediaCodec crashes.
      */
-    suspend fun extractFilmstripFrames(item: MediaItem, count: Int = 4): List<Bitmap> =
-        withContext(Dispatchers.IO) {
-            val result = mutableListOf<Bitmap>()
-            val retriever = MediaMetadataRetriever()
-            try {
-                setDataSource(retriever, item)
-                val durationMs = item.durationMillis.takeIf { it > 0L }
-                    ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                    ?: 0L
-                for (i in 0 until count) {
-                    val frac = if (count <= 1) 0.1 else 0.1 + (0.8 * i / (count - 1))
-                    val timeUs = (durationMs * frac * 1000.0).toLong().coerceAtLeast(0L)
-                    retriever.getScaledFrameAtTime(
-                        timeUs,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                        240,
-                        160
-                    )?.let { result += it }
-                }
-            } catch (_: Exception) {
-                // ignore
-            } finally {
-                runCatching { retriever.release() }
-            }
-            result
+    suspend fun extractFilmstripFrames(item: MediaItem, count: Int = 4): List<Bitmap> {
+        synchronized(filmstripCache) {
+            filmstripCache.get(item.id)?.takeIf { frames -> frames.all { !it.isRecycled } }?.let { return it }
         }
+        return withContext(Dispatchers.IO) {
+            filmstripSemaphore.withPermit {
+                synchronized(filmstripCache) {
+                    filmstripCache.get(item.id)?.takeIf { frames -> frames.all { !it.isRecycled } }?.let { return@withPermit it }
+                }
+                val result = mutableListOf<Bitmap>()
+                val retriever = MediaMetadataRetriever()
+                try {
+                    setDataSource(retriever, item)
+                    val durationMs = item.durationMillis.takeIf { it > 0L }
+                        ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                        ?: 0L
+                    for (i in 0 until count) {
+                        val frac = if (count <= 1) 0.1 else 0.1 + (0.8 * i / (count - 1))
+                        val timeUs = (durationMs * frac * 1000.0).toLong().coerceAtLeast(0L)
+                        retriever.getScaledFrameAtTime(
+                            timeUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            180,
+                            120
+                        )?.let { result += it }
+                    }
+                } catch (_: Throwable) {
+                    // ignore corrupt/unreadable video
+                } finally {
+                    runCatching { retriever.release() }
+                }
+                if (result.isNotEmpty()) {
+                    synchronized(filmstripCache) {
+                        filmstripCache.put(item.id, result)
+                    }
+                }
+                result
+            }
+        }
+    }
 
     private data class ComputedBitmapResult(
         val metrics: ImageMetrics,

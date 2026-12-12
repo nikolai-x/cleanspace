@@ -97,6 +97,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -443,9 +444,10 @@ private fun InlinePdfPreviewStage(
     }
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        val currentBmp = pageBitmap
         when {
             loading -> CircularProgressIndicator(color = CleanSpaceTheme.extended.success)
-            failed || pageBitmap == null -> {
+            failed || currentBmp == null -> {
                 FileInfoStage(item = item, onOpenExternally = onOpenExternally)
             }
             else -> {
@@ -463,7 +465,7 @@ private fun InlinePdfPreviewStage(
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        bitmap = pageBitmap!!.asImageBitmap(),
+                        bitmap = currentBmp.asImageBitmap(),
                         contentDescription = "PDF page ${pageIndex + 1}",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
@@ -601,6 +603,7 @@ fun InlineVideoPlayer(
     var isPlaying by remember(uri) { mutableStateOf(true) }
     var isBuffering by remember(uri) { mutableStateOf(true) }
     var isEnded by remember(uri) { mutableStateOf(false) }
+    var playbackError by remember(uri) { mutableStateOf<String?>(null) }
     var isMuted by remember(uri) { mutableStateOf(false) }
     var speedIndex by remember(uri) { mutableIntStateOf(1) } // 0=0.5x, 1=1x, 2=1.5x, 3=2x
     val speeds = remember { listOf(0.5f, 1.0f, 1.5f, 2.0f) }
@@ -625,6 +628,12 @@ fun InlineVideoPlayer(
                 if (isEnded) showCenterControls = true
                 val d = exoPlayer.duration
                 if (d > 0L) durationMs = d
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
+                isPlaying = false
+                playbackError = error.localizedMessage ?: "Cannot play this video inline"
             }
         }
         exoPlayer.addListener(listener)
@@ -707,7 +716,32 @@ fun InlineVideoPlayer(
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (isBuffering) {
+            if (playbackError != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = ext.panelMid.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.45f)),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "Inline playback unavailable",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            playbackError ?: "Use the Open icon above to play in your phone's video app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else if (isBuffering) {
                 CircularProgressIndicator(
                     color = ext.success,
                     strokeWidth = 3.dp,
@@ -716,7 +750,7 @@ fun InlineVideoPlayer(
             }
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = (showCenterControls || !isPlaying || isEnded) && !isBuffering,
+                visible = playbackError == null && (showCenterControls || !isPlaying || isEnded) && !isBuffering,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {

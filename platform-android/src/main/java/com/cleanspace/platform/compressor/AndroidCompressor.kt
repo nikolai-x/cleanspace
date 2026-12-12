@@ -28,6 +28,7 @@ import com.cleanspace.core.ports.Compressor
 import com.cleanspace.core.ports.ShrinkResult
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.VideoCompressionEstimator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -56,73 +57,83 @@ class AndroidCompressor(private val context: Context) : Compressor {
         target: ShrinkTarget,
         onProgress: (Float) -> Unit
     ): ShrinkResult = withContext(Dispatchers.IO) {
-        val srcFile = File(item.path)
-        val outputDir = srcFile.parentFile
-            ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
-        if (!outputDir.exists()) outputDir.mkdirs()
+        try {
+            val srcFile = File(item.path)
+            val outputDir = srcFile.parentFile?.takeIf { it.exists() || it.mkdirs() }
+                ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+            if (!outputDir.exists()) outputDir.mkdirs()
 
-        // 1. Free space check: upper-bound estimated output + 500 MB
-        val est = VideoCompressionEstimator.estimate(item, target)
-        val estimatedOutput = est.maxOutputBytes.coerceAtLeast(10L * 1024L * 1024L)
-        val requiredBytes = estimatedOutput + SAFETY_BUFFER_BYTES
-        val availableBytes = StatFs(outputDir.absolutePath).availableBytes
-        if (availableBytes < requiredBytes) {
-            return@withContext ShrinkResult(
+            // 1. Free space check: upper-bound estimated output + 500 MB
+            val est = VideoCompressionEstimator.estimate(item, target)
+            val estimatedOutput = est.maxOutputBytes.coerceAtLeast(10L * 1024L * 1024L)
+            val requiredBytes = estimatedOutput + SAFETY_BUFFER_BYTES
+            val availableBytes = runCatching { StatFs(outputDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+            if (availableBytes < requiredBytes) {
+                return@withContext ShrinkResult(
+                    success = false,
+                    originalBytes = item.sizeBytes,
+                    errorMessage = "Not enough free space (need ${(requiredBytes / (1024 * 1024))} MB free including 500 MB safety buffer)."
+                )
+            }
+
+            // 2. Inspect HDR & original duration/date
+            val preFlight = inspectVideo(item)
+            val baseName = srcFile.nameWithoutExtension.ifBlank { item.displayName.substringBeforeLast('.') }
+            val outputFile = File(outputDir, "${baseName}_${target.heightPx}p_hevc.mp4")
+            if (outputFile.exists()) outputFile.delete()
+
+            // 3. Run Media3 Transformer on Main Looper
+            val transformError = runTransform(
+                inputUri = Uri.parse(item.uri),
+                outputPath = outputFile.absolutePath,
+                targetHeightPx = target.heightPx,
+                toneMapHdr = preFlight.isHdr,
+                onProgress = onProgress
+            )
+            if (transformError != null) {
+                outputFile.delete()
+                return@withContext ShrinkResult(
+                    success = false,
+                    originalBytes = item.sizeBytes,
+                    errorMessage = transformError
+                )
+            }
+
+            // 4. Verify output plays, duration within +-1s, and meaningful size reduction (<85%)
+            val verification = verifyOutput(outputFile, preFlight.durationMs, item.sizeBytes)
+            if (verification != null) {
+                outputFile.delete()
+                return@withContext ShrinkResult(
+                    success = false,
+                    originalBytes = item.sizeBytes,
+                    errorMessage = verification
+                )
+            }
+
+            // 5. Copy capture date & notify MediaStore
+            val dateToPreserve = item.dateTakenMillis ?: item.dateModifiedMillis
+            if (dateToPreserve > 0L) {
+                outputFile.setLastModified(dateToPreserve)
+            }
+            val scannedUri = scanAndApplyMetadata(outputFile, dateToPreserve)
+
+            ShrinkResult(
+                success = true,
+                outputPath = outputFile.absolutePath,
+                outputUri = scannedUri?.toString() ?: Uri.fromFile(outputFile).toString(),
+                originalBytes = item.sizeBytes,
+                shrunkBytes = outputFile.length(),
+                isHdrToneMapped = preFlight.isHdr
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            ShrinkResult(
                 success = false,
                 originalBytes = item.sizeBytes,
-                errorMessage = "Not enough free space (need ${(requiredBytes / (1024 * 1024))} MB free including 500 MB safety buffer)."
+                errorMessage = t.localizedMessage ?: "Video shrinking failed unexpectedly"
             )
         }
-
-        // 2. Inspect HDR & original duration/date
-        val preFlight = inspectVideo(item)
-        val baseName = srcFile.nameWithoutExtension.ifBlank { item.displayName.substringBeforeLast('.') }
-        val outputFile = File(outputDir, "${baseName}_${target.heightPx}p_hevc.mp4")
-        if (outputFile.exists()) outputFile.delete()
-
-        // 3. Run Media3 Transformer on Main Looper
-        val transformError = runTransform(
-            inputUri = Uri.parse(item.uri),
-            outputPath = outputFile.absolutePath,
-            targetHeightPx = target.heightPx,
-            toneMapHdr = preFlight.isHdr,
-            onProgress = onProgress
-        )
-        if (transformError != null) {
-            outputFile.delete()
-            return@withContext ShrinkResult(
-                success = false,
-                originalBytes = item.sizeBytes,
-                errorMessage = transformError
-            )
-        }
-
-        // 4. Verify output plays, duration within +-1s, and meaningful size reduction (<85%)
-        val verification = verifyOutput(outputFile, preFlight.durationMs, item.sizeBytes)
-        if (verification != null) {
-            outputFile.delete()
-            return@withContext ShrinkResult(
-                success = false,
-                originalBytes = item.sizeBytes,
-                errorMessage = verification
-            )
-        }
-
-        // 5. Copy capture date & notify MediaStore
-        val dateToPreserve = item.dateTakenMillis ?: item.dateModifiedMillis
-        if (dateToPreserve > 0L) {
-            outputFile.setLastModified(dateToPreserve)
-        }
-        val scannedUri = scanAndApplyMetadata(outputFile, dateToPreserve)
-
-        ShrinkResult(
-            success = true,
-            outputPath = outputFile.absolutePath,
-            outputUri = scannedUri?.toString() ?: Uri.fromFile(outputFile).toString(),
-            originalBytes = item.sizeBytes,
-            shrunkBytes = outputFile.length(),
-            isHdrToneMapped = preFlight.isHdr
-        )
     }
 
     private data class VideoPreFlight(val durationMs: Long, val isHdr: Boolean)

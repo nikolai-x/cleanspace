@@ -505,6 +505,12 @@ fun FloatingGlassNavBar(
                 )
             )
             .border(1.dp, ext.glassBorderBright, shape)
+            // Consume stray pointer taps on the floating bar so they never leak to cards underneath
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
     ) {
         val tabWidth = maxWidth / items.size.coerceAtLeast(1)
         val indicatorOffset by animateDpAsState(
