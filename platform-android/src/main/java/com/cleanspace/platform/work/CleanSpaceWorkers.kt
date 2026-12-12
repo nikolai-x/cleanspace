@@ -21,6 +21,12 @@ import com.cleanspace.platform.db.CleanSpaceDatabase
 import com.cleanspace.platform.db.toCore
 import com.cleanspace.platform.db.toEntity
 import com.cleanspace.platform.trash.AndroidTrash
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.TimeUnit
 
 object CleanSpaceWorkScheduler {
@@ -54,7 +60,7 @@ object CleanSpaceWorkScheduler {
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
             "cleanspace_analysis",
-            ExistingWorkPolicy.KEEP,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             request
         )
     }
@@ -136,42 +142,49 @@ class ChargingAnalysisWorker(
             }
         }
 
-        // Step 2: Visual analysis in resumable batches of 80
+        // Step 2: Visual analysis in resumable batches of 60 with bounded concurrency (4 workers)
+        val permits = Semaphore(4)
         while (!isStopped) {
-            val batch = dao.getPendingMediaAnalysis(80).map { it.toCore() }
+            val batch = dao.getPendingMediaAnalysis(60).map { it.toCore() }
             if (batch.isEmpty()) break
 
-            val analyzed = batch.map { item ->
-                when (item.type) {
-                    MediaType.PHOTO -> {
-                        val m = analyzer.analyzePhoto(item)
-                        if (m != null) {
-                            item.copy(
-                                dHash = m.dHash,
-                                sharpness = m.sharpness,
-                                meanBrightness = m.meanBrightness,
-                                brightPixelRatio = m.brightPixelRatio,
-                                edgeDensity = m.edgeDensity
-                            )
-                        } else {
-                            item.copy(analysisFailed = true)
+            val analyzed = coroutineScope {
+                batch.map { item ->
+                    async(Dispatchers.Default) {
+                        permits.withPermit {
+                            when (item.type) {
+                                MediaType.PHOTO -> {
+                                    val m = analyzer.analyzePhoto(item)
+                                    if (m != null) {
+                                        item.copy(
+                                            dHash = m.dHash,
+                                            sharpness = m.sharpness,
+                                            meanBrightness = m.meanBrightness,
+                                            brightPixelRatio = m.brightPixelRatio,
+                                            edgeDensity = m.edgeDensity
+                                        )
+                                    } else {
+                                        item.copy(analysisFailed = true)
+                                    }
+                                }
+                                MediaType.VIDEO -> {
+                                    val v = analyzer.analyzeVideo(item)
+                                    if (v != null) {
+                                        item.copy(
+                                            dHash = v.firstFrameDHash,
+                                            videoDarkOrBlurryFrames = v.darkOrBlurryFrames,
+                                            videoFrameDiffMean = v.frameDiffMean,
+                                            videoIsShaky = v.isShaky
+                                        )
+                                    } else {
+                                        item.copy(analysisFailed = true)
+                                    }
+                                }
+                                MediaType.FILE -> item
+                            }.toEntity()
                         }
                     }
-                    MediaType.VIDEO -> {
-                        val v = analyzer.analyzeVideo(item)
-                        if (v != null) {
-                            item.copy(
-                                dHash = v.firstFrameDHash,
-                                videoDarkOrBlurryFrames = v.darkOrBlurryFrames,
-                                videoFrameDiffMean = v.frameDiffMean,
-                                videoIsShaky = v.isShaky
-                            )
-                        } else {
-                            item.copy(analysisFailed = true)
-                        }
-                    }
-                    MediaType.FILE -> item
-                }.toEntity()
+                }.awaitAll()
             }
             dao.upsertAll(analyzed)
         }

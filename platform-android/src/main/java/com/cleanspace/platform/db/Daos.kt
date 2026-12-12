@@ -29,6 +29,12 @@ interface MediaItemDao {
     @Query("SELECT * FROM media_item WHERE isTrashed = 0 AND dHash IS NULL AND analysisFailed = 0 AND type != 'FILE' LIMIT :limit")
     suspend fun getPendingMediaAnalysis(limit: Int): List<MediaItemEntity>
 
+    @Query("SELECT COUNT(*) FROM media_item WHERE isTrashed = 0 AND dHash IS NULL AND analysisFailed = 0 AND type != 'FILE'")
+    fun observePendingAnalysisCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM media_item WHERE isTrashed = 0 AND type != 'FILE'")
+    fun observeTotalMediaCount(): Flow<Int>
+
     @Query("SELECT sizeBytes FROM media_item WHERE isTrashed = 0 AND sizeBytes > 0 GROUP BY sizeBytes HAVING COUNT(*) > 1")
     suspend fun getDuplicateCandidateSizes(): List<Long>
 

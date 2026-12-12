@@ -21,11 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -37,6 +34,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +50,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
+import com.cleanspace.app.ui.components.CleanCard
+import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.GroupKind
 import com.cleanspace.core.model.GroupMember
@@ -82,9 +83,8 @@ fun MonthViewScreen(
     var showAll by remember { mutableStateOf(false) }
     var showSuggestedList by remember { mutableStateOf(true) }
     var showAllSuggested by remember { mutableStateOf(false) }
+    val ext = CleanSpaceTheme.extended
 
-    // Collect ALL suggested items in this month across EVERY category:
-    // duplicates, large videos, WhatsApp/Telegram/Downloads, screenshots, bursts, blurry/dark/empty/short
     val monthItemIds = remember(month) {
         month?.moments?.flatMap { it.itemIds }?.toSet().orEmpty()
     }
@@ -116,15 +116,20 @@ fun MonthViewScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = {
                     Column {
-                        Text(month?.label ?: monthKey)
+                        Text(month?.label ?: monthKey, style = MaterialTheme.typography.titleLarge)
                         if (month != null) {
                             Text(
                                 "${month.unreviewedItems} left · ${Formatters.formatBytes(month.unreviewedBytes)}",
-                                style = MaterialTheme.typography.bodySmall
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -164,37 +169,36 @@ fun MonthViewScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize().padding(padding)
         ) {
-            // Top "Suggested to review in this month" section (all categories, largest first)
             if (monthSuggestions.isNotEmpty()) {
                 val totalSuggestedBytes = monthSuggestions.sumOf { it.item.sizeBytes }
                 item(key = "suggested_header") {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    CleanCard(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "Suggested in ${month.label}",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        "${monthSuggestions.size} items · ${Formatters.formatBytes(totalSuggestedBytes)} (duplicates, large videos, WhatsApp, screenshots, bursts, blurry) — largest first",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                            }
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Suggested in ${month.label}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "${monthSuggestions.size} items · ${Formatters.formatBytes(totalSuggestedBytes)} across duplicates, videos, messengers, screenshots & blur",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { showSuggestedList = !showSuggestedList }) {
+                                OutlinedButton(
+                                    onClick = { showSuggestedList = !showSuggestedList },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
                                     Text(if (showSuggestedList) "Hide list" else "Show list")
                                 }
-                                Button(onClick = { onSelectAll(monthSuggestions.map { it.item.id }) }) {
+                                Button(
+                                    onClick = { onSelectAll(monthSuggestions.map { it.item.id }) },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
                                     Text("Select all suggested")
                                 }
                             }
@@ -206,12 +210,12 @@ fun MonthViewScreen(
                     val displayedSuggestions = if (showAllSuggested) monthSuggestions else monthSuggestions.take(25)
                     items(displayedSuggestions, key = { "sug_${it.item.id}" }) { sug ->
                         val isSelected = sug.item.id in state.selectedForRemoval
-                        Card(
-                            colors = if (isSelected) {
-                                CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))
-                            } else CardDefaults.cardColors(),
+                        CleanCard(
+                            containerColor = if (isSelected) ext.dangerContainer.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                            borderColor = if (isSelected) ext.danger.copy(alpha = 0.6f) else ext.cardBorder,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
                                 .clickable { onToggleSelect(sug.item.id) }
                         ) {
                             Row(
@@ -223,26 +227,25 @@ fun MonthViewScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(60.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(ext.purpleContainer),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            Icons.Default.Videocam,
-                                            contentDescription = "Video",
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
+                                        Icon(Icons.Outlined.Videocam, contentDescription = "Video", tint = ext.purple)
                                     }
                                 } else {
                                     AsyncImage(
                                         model = Uri.parse(sug.item.uri),
                                         contentDescription = sug.item.displayName,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(60.dp).clip(RoundedCornerShape(8.dp))
+                                        modifier = Modifier
+                                            .size(60.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(sug.item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                    Text(sug.item.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         buildString {
                                             append(Formatters.formatBytes(sug.item.sizeBytes))
@@ -251,10 +254,11 @@ fun MonthViewScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        sug.chips.take(3).forEach { chip ->
-                                            AssistChip(onClick = {}, label = { Text(chip, style = MaterialTheme.typography.labelSmall) })
-                                        }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        sug.chips.take(3).forEach { chip -> CompactTag(text = chip) }
                                     }
                                 }
                                 Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(sug.item.id) })
@@ -275,16 +279,29 @@ fun MonthViewScreen(
             }
 
             item(key = "moments_hdr") {
-                Text("Moments in ${month.label} (biggest first)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Moments in ${month.label}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
             }
 
             items(visibleMoments, key = { it.id }) { moment ->
                 val isBigMoment = moment.itemIds.size >= 6
                 val suggestedInMoment = moment.itemIds.count { it in suggestedById }
-                Card(modifier = Modifier.fillMaxWidth()) {
+                val previewUris = remember(moment.id, state.allItemsById) {
+                    moment.itemIds
+                        .mapNotNull { state.allItemsById[it] }
+                        .filter { it.type == MediaType.PHOTO }
+                        .take(4)
+                        .map { it.uri }
+                }
+
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -302,12 +319,43 @@ fun MonthViewScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (suggestedInMoment > 0) {
-                                    AssistChip(onClick = {}, label = { Text("$suggestedInMoment suggested") })
+                                    CompactTag(
+                                        text = "$suggestedInMoment suggested",
+                                        containerColor = ext.warningContainer,
+                                        contentColor = ext.warning
+                                    )
                                 }
                                 if (moment.hasLargeVideo) {
-                                    AssistChip(onClick = {}, label = { Text("Large video") })
+                                    CompactTag(
+                                        text = "Large video",
+                                        containerColor = ext.purpleContainer,
+                                        contentColor = ext.purple
+                                    )
+                                }
+                            }
+                        }
+
+                        if (previewUris.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                previewUris.forEach { uri ->
+                                    AsyncImage(
+                                        model = Uri.parse(uri),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(58.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    )
+                                }
+                                repeat((4 - previewUris.size).coerceAtLeast(0)) {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -315,6 +363,7 @@ fun MonthViewScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
                                 onClick = { onKeepAllMoment(moment.itemIds) },
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Keep all")
@@ -342,6 +391,7 @@ fun MonthViewScreen(
                                         )
                                     )
                                 },
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(if (isBigMoment) "Review set" else "Inspect")
@@ -352,14 +402,15 @@ fun MonthViewScreen(
             }
 
             item {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Button(
                     onClick = { onMarkMonthDone(month.key) },
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Mark month as done", fontWeight = FontWeight.SemiBold)
+                    Text("Mark ${month.label} as done", fontWeight = FontWeight.SemiBold)
                 }
-                Spacer(Modifier.height(72.dp))
+                Spacer(Modifier.height(84.dp))
             }
         }
     }

@@ -1,10 +1,17 @@
 package com.cleanspace.app.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.first
 import com.cleanspace.app.BuildConfig
 import com.cleanspace.core.model.BackupAnswer
 import com.cleanspace.core.model.Batch
@@ -86,6 +93,19 @@ data class ShrinkProgressState(
     val progress: Float
 )
 
+data class PermissionSnapshot(
+    val hasMediaPermission: Boolean = false,
+    val hasPartialMediaOnly: Boolean = false,
+    val hasAllFilesPermission: Boolean = false,
+    val hasManageMediaPermission: Boolean = false,
+    val hasUsagePermission: Boolean = false,
+    val deviceTotalBytes: Long = 0L,
+    val deviceFreeBytes: Long = 0L
+) {
+    val hasAnyScanPermission: Boolean
+        get() = hasMediaPermission || hasPartialMediaOnly || hasAllFilesPermission
+}
+
 data class CleanSpaceUiState(
     val screen: AppScreen = AppScreen.Home,
     val homeTab: Int = 0, // 0 = By type, 1 = By month
@@ -105,13 +125,42 @@ data class CleanSpaceUiState(
     val cloudTestTrashedBatchId: String? = null,
     val lastCrashLog: String? = null,
     val monthSortNewestFirst: Boolean = false,
-    val hasUsagePermission: Boolean = false
+    val hasUsagePermission: Boolean = false,
+    val hasMediaPermission: Boolean = false,
+    val hasPartialMediaOnly: Boolean = false,
+    val hasAllFilesPermission: Boolean = false,
+    val hasManageMediaPermission: Boolean = false,
+    val deviceTotalBytes: Long = 0L,
+    val deviceFreeBytes: Long = 0L,
+    val pendingAnalysisCount: Int = 0,
+    val totalMediaCount: Int = 0,
+    val lastScanError: String? = null
 ) {
+    val hasAnyScanPermission: Boolean
+        get() = hasMediaPermission || hasPartialMediaOnly || hasAllFilesPermission
+
+    val isAnalyzing: Boolean
+        get() = totalMediaCount > 0 && pendingAnalysisCount > 0
+
+    val analyzedMediaCount: Int
+        get() = (totalMediaCount - pendingAnalysisCount).coerceAtLeast(0)
+
     val inTrashBytes: Long get() = activeTrash.sumOf { it.sizeBytes }
     val selectedBytes: Long get() = selectedForRemoval.sumOf { allItemsById[it]?.sizeBytes ?: 0L }
 
+    val totalReclaimableBytes: Long
+        get() = snapshot?.cardSummaries.orEmpty()
+            .filter { !it.card.isReadOnly }
+            .sumOf { it.reclaimableBytes }
+
+    val totalSuggestedCount: Int
+        get() = snapshot?.cardSummaries.orEmpty()
+            .filter { !it.card.isReadOnly }
+            .sumOf { it.unreviewedItems }
+
     val overallProgressPercent: Int
         get() {
+            if (allItemsById.isEmpty()) return 0
             val cards = snapshot?.cardSummaries.orEmpty().filter { !it.card.isReadOnly }
             if (cards.isEmpty()) return 0
             val done = cards.count { it.isDone }
@@ -120,6 +169,7 @@ data class CleanSpaceUiState(
 
     val allStepsDone: Boolean
         get() {
+            if (allItemsById.isEmpty() || isAnalyzing) return false
             val cards = snapshot?.cardSummaries.orEmpty().filter { !it.card.isReadOnly }
             return cards.isNotEmpty() && cards.all { it.isDone }
         }
@@ -146,8 +196,11 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _cloudTestBatchId = MutableStateFlow<String?>(null)
     private val _appUsage = MutableStateFlow<List<com.cleanspace.core.model.AppUsageInfo>>(emptyList())
     private val _monthSortNewest = MutableStateFlow(false)
+    private val _permissions = MutableStateFlow(readPermissionSnapshot())
+    private val _lastScanError = MutableStateFlow<String?>(null)
     private val _backStack = ArrayDeque<AppScreen>()
     private var preSelectionSeeded = false
+    private var scanPendingFullRescan = false
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
@@ -240,19 +293,35 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         Triple(bundle, bundle.items.associateBy { it.id }, snap)
     }.flowOn(Dispatchers.Default)
 
+    private val extraBundleFlow = combine(
+        _newOnly,
+        _shrinkProgress,
+        _monthSortNewest,
+        db.trashEntryDao().observePermanentlyFreedBytes(),
+        combine(
+            db.mediaItemDao().observePendingAnalysisCount(),
+            db.mediaItemDao().observeTotalMediaCount(),
+            _permissions,
+            _lastScanError
+        ) { pending, total, perms, scanErr ->
+            StatusMeta(pending, total, perms, scanErr)
+        }
+    ) { newOnly, shrink, newest, freed, status ->
+        ExtraBundle(newOnly, shrink, newest, freed, status)
+    }
+
     val uiState: StateFlow<CleanSpaceUiState> = combine(
         analysisFlow,
         settingsStore.settings,
         uiControlsFlow,
-        combine(_newOnly, _shrinkProgress, _monthSortNewest, db.trashEntryDao().observePermanentlyFreedBytes()) { newOnly, shrink, newest, freed ->
-            ExtraBundle(newOnly, shrink, newest, freed)
-        },
+        extraBundleFlow,
         combine(_cloudTestPhoto, _cloudTestBatchId) { p, b -> p to b }
     ) { (bundle, itemsById, snap), settings, controls, extra, (cloudPhoto, cloudBatch) ->
         val resolvedScreen = if (!settings.setupCompleted && controls.screen == AppScreen.Home) {
             AppScreen.Setup
         } else controls.screen
 
+        val perms = extra.status.perms
         CleanSpaceUiState(
             screen = resolvedScreen,
             homeTab = controls.homeTab,
@@ -272,34 +341,122 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             cloudTestTrashedBatchId = cloudBatch,
             lastCrashLog = CrashLogStore.readLastCrash(getApplication()),
             monthSortNewestFirst = extra.monthSortNewest,
-            hasUsagePermission = appStats.hasUsagePermission()
+            hasUsagePermission = perms.hasUsagePermission,
+            hasMediaPermission = perms.hasMediaPermission,
+            hasPartialMediaOnly = perms.hasPartialMediaOnly,
+            hasAllFilesPermission = perms.hasAllFilesPermission,
+            hasManageMediaPermission = perms.hasManageMediaPermission,
+            deviceTotalBytes = perms.deviceTotalBytes,
+            deviceFreeBytes = perms.deviceFreeBytes,
+            pendingAnalysisCount = extra.status.pendingAnalysisCount,
+            totalMediaCount = extra.status.totalMediaCount,
+            lastScanError = extra.status.lastScanError
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanSpaceUiState())
+
+    private data class StatusMeta(
+        val pendingAnalysisCount: Int,
+        val totalMediaCount: Int,
+        val perms: PermissionSnapshot,
+        val lastScanError: String?
+    )
 
     private data class ExtraBundle(
         val newOnly: Boolean,
         val shrink: ShrinkProgressState?,
         val monthSortNewest: Boolean,
-        val freedBytes: Long
+        val freedBytes: Long,
+        val status: StatusMeta
     )
 
     init {
-        quickScan()
+        val perms = readPermissionSnapshot()
+        _permissions.value = perms
+        if (perms.hasAnyScanPermission) {
+            quickScan(forceFull = false)
+        }
+        if (perms.hasUsagePermission) {
+            refreshAppStats()
+        }
     }
 
-    fun quickScan() {
+    private fun readPermissionSnapshot(): PermissionSnapshot {
+        val app = getApplication<Application>()
+        val hasFullMedia = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val img = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+            val vid = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+            img || vid
+        } else {
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+        val hasPartialOnly = !hasFullMedia &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        val hasAllFiles = Environment.isExternalStorageManager()
+        val hasManageMedia = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && MediaStore.canManageMedia(app)
+        val hasUsage = appStats.hasUsagePermission()
+        val (totalBytes, freeBytes) = mediaLibrary.getDeviceStorageStats()
+        return PermissionSnapshot(
+            hasMediaPermission = hasFullMedia,
+            hasPartialMediaOnly = hasPartialOnly,
+            hasAllFilesPermission = hasAllFiles,
+            hasManageMediaPermission = hasManageMedia,
+            hasUsagePermission = hasUsage,
+            deviceTotalBytes = totalBytes,
+            deviceFreeBytes = freeBytes
+        )
+    }
+
+    fun onAppResumed() {
+        val prev = _permissions.value
+        val next = readPermissionSnapshot()
+        _permissions.value = next
+
+        val gainedScanAccess = (!prev.hasMediaPermission && next.hasMediaPermission) ||
+            (!prev.hasPartialMediaOnly && next.hasPartialMediaOnly) ||
+            (!prev.hasAllFilesPermission && next.hasAllFilesPermission)
+
+        if (gainedScanAccess) {
+            quickScan(forceFull = true)
+        } else if (next.hasAnyScanPermission && uiState.value.allItemsById.isEmpty() && !_isScanning.value) {
+            quickScan(forceFull = true)
+        }
+
+        if (next.hasUsagePermission && (!prev.hasUsagePermission || _navScreen.value == AppScreen.BiggestApps || _appUsage.value.isEmpty())) {
+            refreshAppStats()
+        }
+    }
+
+    fun quickScan(forceFull: Boolean = false) {
+        if (_isScanning.value) {
+            if (forceFull) scanPendingFullRescan = true
+            return
+        }
         viewModelScope.launch {
+            val perms = readPermissionSnapshot()
+            _permissions.value = perms
+            if (!perms.hasAnyScanPermission) {
+                return@launch
+            }
+
             _isScanning.value = true
+            _lastScanError.value = null
             runCatching {
-                val settings = uiState.value.settings
+                val settings = settingsStore.settings.first()
+                val existing = db.mediaItemDao().getAll().associateBy { it.id }
+                val doFullScan = forceFull || existing.isEmpty() || settings.lastScanEpochSeconds <= 0L
+                val sinceSec = if (doFullScan) 0L else settings.lastScanEpochSeconds
+                val scanStartedSec = System.currentTimeMillis() / 1000L
+
                 val scanned = mediaLibrary.scanIncremental(
-                    sinceEpochSeconds = settings.lastScanEpochSeconds,
+                    sinceEpochSeconds = sinceSec,
                     includeAllFiles = BuildConfig.IS_FULL_FLAVOR,
                     includeHiddenFolders = settings.includeHiddenFolders
                 )
+                _lastScanError.value = mediaLibrary.lastScanError
+
                 if (scanned.isNotEmpty()) {
                     // Preserve existing computed hashes/metrics when upserting metadata updates
-                    val existing = db.mediaItemDao().getAll().associateBy { it.id }
                     val merged = scanned.map { item ->
                         val prev = existing[item.id]
                         if (prev != null && prev.sizeBytes == item.sizeBytes && prev.dateModifiedMillis == item.dateModifiedMillis) {
@@ -318,14 +475,43 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                             )
                         } else item
                     }
-                    db.mediaItemDao().upsertAll(merged.map { it.toEntity() })
+                    // Upsert in chunks for safety on huge libraries
+                    merged.chunked(500).forEach { chunk ->
+                        db.mediaItemDao().upsertAll(chunk.map { it.toEntity() })
+                    }
+
+                    // On full scan, prune non-trashed DB rows that no longer exist on disk
+                    if (doFullScan) {
+                        val scannedIds = scanned.mapTo(HashSet(scanned.size)) { it.id }
+                        val staleIds = existing.values
+                            .filter { !it.isTrashed && it.id !in scannedIds }
+                            .map { it.id }
+                        staleIds.chunked(500).forEach { chunk ->
+                            db.mediaItemDao().deleteByIds(chunk)
+                        }
+                    }
+
+                    settingsStore.setLastScanEpochSeconds(scanStartedSec)
+                    CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
+                } else if (existing.isNotEmpty()) {
+                    settingsStore.setLastScanEpochSeconds(scanStartedSec)
+                    CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
                 }
-                settingsStore.setLastScanEpochSeconds(System.currentTimeMillis() / 1000L)
-                // Kick off incremental background analysis (runs immediately if small or while charging)
-                CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
+            }.onFailure { err ->
+                _lastScanError.value = err.message ?: err.javaClass.simpleName
             }
+            _permissions.value = readPermissionSnapshot()
             _isScanning.value = false
+
+            if (scanPendingFullRescan) {
+                scanPendingFullRescan = false
+                quickScan(forceFull = true)
+            }
         }
+    }
+
+    fun clearSelection() {
+        _selectedIds.value = emptySet()
     }
 
     fun navigateTo(screen: AppScreen) {
@@ -708,7 +894,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             settingsStore.setSetupCompleted(true)
             _navScreen.value = AppScreen.Home
-            quickScan()
+            quickScan(forceFull = true)
         }
     }
 
@@ -720,7 +906,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     fun setIncludeHiddenFolders(include: Boolean) {
         viewModelScope.launch {
             settingsStore.setIncludeHiddenFolders(include)
-            quickScan()
+            quickScan(forceFull = true)
         }
     }
 

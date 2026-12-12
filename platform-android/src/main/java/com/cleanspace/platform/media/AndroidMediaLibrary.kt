@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.cleanspace.core.model.MediaItem
@@ -18,11 +19,21 @@ import java.io.File
 
 class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
+    @Volatile
+    var lastScanError: String? = null
+        private set
+
+    fun getDeviceStorageStats(): Pair<Long, Long> = runCatching {
+        val stat = StatFs(Environment.getExternalStorageDirectory().path)
+        stat.totalBytes to stat.availableBytes
+    }.getOrDefault(0L to 0L)
+
     override suspend fun scanIncremental(
         sinceEpochSeconds: Long,
         includeAllFiles: Boolean,
         includeHiddenFolders: Boolean
     ): List<MediaItem> = withContext(Dispatchers.IO) {
+        lastScanError = null
         val items = LinkedHashMap<String, MediaItem>()
 
         // 1. MediaStore Photos
@@ -43,7 +54,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         if (includeAllFiles && Environment.isExternalStorageManager()) {
             val root = Environment.getExternalStorageDirectory()
             if (root != null && root.exists()) {
-                val existingPaths = items.values.map { it.path }.toSet()
+                val existingPaths = items.values.mapNotNull { it.path.takeIf(String::isNotBlank) }.toHashSet()
                 scanFilesystem(
                     root = root,
                     existingPaths = existingPaths,
@@ -73,6 +84,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
             MediaStore.MediaColumns.WIDTH,
             MediaStore.MediaColumns.HEIGHT,
             MediaStore.MediaColumns.DATA,
+            MediaStore.MediaColumns.RELATIVE_PATH,
             MediaStore.MediaColumns.IS_FAVORITE,
             MediaStore.MediaColumns.IS_TRASHED
         )
@@ -95,17 +107,19 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                 selectionArgs,
                 "${MediaStore.MediaColumns.SIZE} DESC"
             )?.use { cursor ->
-                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-                val mimeIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
-                val sizeIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-                val takenIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
-                val modIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
-                val widthIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
-                val heightIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
-                val dataIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA)
-                val favIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_FAVORITE)
-                val trashIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_TRASHED)
+                val idIdx = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                if (idIdx < 0) return@use
+                val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val takenIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+                val modIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                val widthIdx = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
+                val heightIdx = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
+                val dataIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                val relPathIdx = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                val favIdx = cursor.getColumnIndex(MediaStore.MediaColumns.IS_FAVORITE)
+                val trashIdx = cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
                 val durIdx = if (type == MediaType.VIDEO) {
                     cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
                 } else -1
@@ -113,20 +127,28 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idIdx)
                     val uri = ContentUris.withAppendedId(collection, mediaId)
-                    val path = cursor.getString(dataIdx) ?: ""
+                    val rawName = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                    val rawData = if (dataIdx >= 0) cursor.getString(dataIdx) else null
+                    val relPath = if (relPathIdx >= 0) cursor.getString(relPathIdx) else null
+                    val path = when {
+                        !rawData.isNullOrBlank() -> rawData
+                        !relPath.isNullOrBlank() -> "/storage/emulated/0/${relPath.trimEnd('/')}/${rawName ?: mediaId}"
+                        else -> ""
+                    }
                     if (path.contains(".CleanSpaceTrash")) continue
-                    val size = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                    val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
                     if (size == 0L) continue
 
-                    val name = cursor.getString(nameIdx) ?: path.substringAfterLast('/')
-                    val mime = cursor.getString(mimeIdx) ?: if (type == MediaType.PHOTO) "image/*" else "video/*"
-                    val taken = cursor.getLong(takenIdx).takeIf { it > 0L }
-                    val modMillis = cursor.getLong(modIdx) * 1000L
-                    val width = cursor.getInt(widthIdx)
-                    val height = cursor.getInt(heightIdx)
+                    val name = rawName ?: path.substringAfterLast('/', "item_$mediaId")
+                    val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null)
+                        ?: if (type == MediaType.PHOTO) "image/*" else "video/*"
+                    val taken = if (takenIdx >= 0) cursor.getLong(takenIdx).takeIf { it > 0L } else null
+                    val modMillis = if (modIdx >= 0) cursor.getLong(modIdx) * 1000L else 0L
+                    val width = if (widthIdx >= 0) cursor.getInt(widthIdx) else 0
+                    val height = if (heightIdx >= 0) cursor.getInt(heightIdx) else 0
                     val duration = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
-                    val isFav = cursor.getInt(favIdx) == 1
-                    val isTrashed = cursor.getInt(trashIdx) == 1
+                    val isFav = favIdx >= 0 && cursor.getInt(favIdx) == 1
+                    val isTrashed = trashIdx >= 0 && cursor.getInt(trashIdx) == 1
 
                     val needsExif = type == MediaType.PHOTO &&
                         !DateAndSourceRules.isInCameraFolder(path) &&
@@ -159,6 +181,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                     )
                 }
             }
+        }.onFailure { err ->
+            lastScanError = err.message ?: err.javaClass.simpleName
         }
         return result
     }

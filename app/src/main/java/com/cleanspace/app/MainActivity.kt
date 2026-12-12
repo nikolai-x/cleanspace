@@ -9,14 +9,30 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -70,7 +86,7 @@ class MainActivity : ComponentActivity() {
     private val mediaPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        viewModel.quickScan()
+        viewModel.quickScan(forceFull = true)
     }
 
     private val intentSenderLauncher = registerForActivityResult(
@@ -122,8 +138,14 @@ class MainActivity : ComponentActivity() {
         intentSenderLauncher.launch(IntentSenderRequest.Builder(sender).build())
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.onAppResumed()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
         setContent {
             CleanSpaceTheme {
@@ -170,23 +192,45 @@ class MainActivity : ComponentActivity() {
                     state.screen !is AppScreen.Compare
 
                 Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         if (showSelectionBar) {
-                            Surface(tonalElevation = 6.dp, shadowElevation = 8.dp) {
-                                Box(
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                tonalElevation = 4.dp,
+                                shadowElevation = 10.dp
+                            ) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .navigationBarsPadding()
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Button(
                                         onClick = { viewModel.openApplySheet() },
-                                        modifier = Modifier.fillMaxWidth()
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = CleanSpaceTheme.extended.danger
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
                                     ) {
-                                        Text(
-                                            "Move ${state.selectedForRemoval.size} items (${Formatters.formatBytes(state.selectedBytes)}) to trash"
+                                        Icon(
+                                            Icons.Outlined.DeleteOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
                                         )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            "Trash ${state.selectedForRemoval.size} (${Formatters.formatBytes(state.selectedBytes)})"
+                                        )
+                                    }
+                                    IconButton(onClick = viewModel::clearSelection) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear selection")
                                     }
                                 }
                             }
@@ -214,12 +258,14 @@ class MainActivity : ComponentActivity() {
                             AppScreen.Home -> HomeScreen(
                                 state = state,
                                 onSelectTab = viewModel::setHomeTab,
-                                onQuickScan = viewModel::quickScan,
+                                onFullRescan = { viewModel.quickScan(forceFull = true) },
                                 onContinueGuided = viewModel::continueGuidedPath,
                                 onOpenCard = viewModel::openCard,
                                 onOpenMonth = { key -> viewModel.navigateTo(AppScreen.MonthDetail(key)) },
                                 onToggleMonthSort = viewModel::toggleMonthSort,
                                 onToggleNewOnly = viewModel::toggleNewSinceLastCleanup,
+                                onRequestMediaPermissions = ::requestMediaPermissions,
+                                onRequestAllFilesAccess = ::openAllFilesSettings,
                                 onNavigate = viewModel::navigateTo
                             )
 
@@ -231,6 +277,7 @@ class MainActivity : ComponentActivity() {
                                 onBack = { viewModel.navigateBack() },
                                 onToggleSelect = viewModel::toggleSelection,
                                 onSelectAll = viewModel::selectAll,
+                                onDeselectAll = viewModel::deselectAll,
                                 onSetDecision = viewModel::setDecision,
                                 onClearDecision = viewModel::clearDecision,
                                 onShrinkVideo = viewModel::shrinkVideo,
@@ -238,11 +285,15 @@ class MainActivity : ComponentActivity() {
                             )
 
                             is AppScreen.SetReview -> {
+                                val groups = viewModel.findGroupsForCard(screen.card)
                                 val group = adHocMomentGroup?.takeIf { it.id == screen.groupId }
-                                    ?: viewModel.findGroupsForCard(screen.card).firstOrNull { it.id == screen.groupId }
+                                    ?: groups.firstOrNull { it.id == screen.groupId }
+                                val idx = groups.indexOfFirst { it.id == screen.groupId }
                                 SetReviewScreen(
                                     card = screen.card,
                                     group = group,
+                                    groupIndex = idx,
+                                    totalGroups = groups.size,
                                     state = state,
                                     onBack = {
                                         adHocMomentGroup = null

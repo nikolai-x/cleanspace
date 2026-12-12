@@ -25,8 +25,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compare
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -34,9 +37,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -58,6 +63,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
+import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.EmptyStateView
+import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.safety.SafetyEngine
@@ -67,15 +75,21 @@ import com.cleanspace.core.safety.SafetyEngine
 fun SetReviewScreen(
     card: CleanupCard,
     group: ItemGroup?,
+    groupIndex: Int,
+    totalGroups: Int,
     state: CleanSpaceUiState,
     onBack: () -> Unit,
     onOpenCompare: (CleanupCard, String) -> Unit,
     onConfirmSet: (ItemGroup, Set<String>) -> Unit
 ) {
+    val ext = CleanSpaceTheme.extended
+
     if (group == null) {
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     title = { Text(card.title) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
@@ -86,13 +100,16 @@ fun SetReviewScreen(
             }
         ) { p ->
             Box(Modifier.fillMaxSize().padding(p), contentAlignment = Alignment.Center) {
-                Text("All sets reviewed!")
+                EmptyStateView(
+                    icon = Icons.Default.CheckCircle,
+                    title = "All sets reviewed",
+                    subtitle = "No remaining sets in ${card.title}."
+                )
             }
         }
         return
     }
 
-    // Track local Remove set for this group, initialized from preSelectedRemove / current selection
     var removedIds by remember(group.id) {
         mutableStateOf(
             group.members
@@ -110,12 +127,24 @@ fun SetReviewScreen(
     val canConfirm = SafetyEngine.canConfirmSet(group, removedIds)
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 title = {
                     Column {
-                        Text("Which do you want to keep?", style = MaterialTheme.typography.titleMedium)
-                        Text(group.title, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            if (totalGroups > 1 && groupIndex >= 0) "Set ${groupIndex + 1} of $totalGroups" else "Pick what to keep",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            group.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 },
                 navigationIcon = {
@@ -129,7 +158,9 @@ fun SetReviewScreen(
                             ?: group.members.first().itemId
                         removedIds = group.members.map { it.itemId }.filter { it != bestId }.toSet()
                     }) {
-                        Text("Keep only ★")
+                        Icon(Icons.Default.Star, contentDescription = null, tint = ext.warning, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Best only")
                     }
                 }
             )
@@ -139,16 +170,16 @@ fun SetReviewScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Large preview of focused item
+            // Large dark-stage preview of focused item
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black.copy(alpha = 0.08f)),
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF0E1412)),
                 contentAlignment = Alignment.Center
             ) {
                 if (focusedItem != null) {
@@ -159,16 +190,67 @@ fun SetReviewScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+
+                // Current item status pill top-right
+                val isFocusedRemoved = focusedMember.itemId in removedIds
+                Surface(
+                    onClick = {
+                        removedIds = if (isFocusedRemoved) removedIds - focusedMember.itemId else removedIds + focusedMember.itemId
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isFocusedRemoved) ext.danger else ext.success,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            if (isFocusedRemoved) Icons.Default.Close else Icons.Default.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            if (isFocusedRemoved) "Remove" else "Keep",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                if (focusedMember.suggestedKeep) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(14.dp))
+                            Text("Recommended", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                        }
+                    }
+                }
             }
 
-            // Focused item metadata & folder path
+            // Focused item metadata
             if (focusedItem != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         "${focusedItem.displayName} · ${Formatters.formatBytes(focusedItem.sizeBytes)}",
+                        style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.SemiBold
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         focusedItem.folderPath,
@@ -177,18 +259,21 @@ fun SetReviewScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        focusedMember.chips.forEach { chip ->
-                            AssistChip(onClick = {}, label = { Text(chip) })
+                    if (focusedMember.chips.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            focusedMember.chips.forEach { chip -> CompactTag(text = chip) }
                         }
                     }
                 }
             }
 
-            // Whole set strip below (tap to focus or flip Keep/Remove)
+            // Filmstrip of all members in set
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 4.dp)
+                contentPadding = PaddingValues(vertical = 2.dp)
             ) {
                 itemsIndexed(group.members, key = { _, m -> m.itemId }) { idx, member ->
                     val item = state.allItemsById[member.itemId]
@@ -198,11 +283,16 @@ fun SetReviewScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .width(84.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
                             .border(
                                 width = if (isFocused) 2.dp else 1.dp,
-                                color = if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                shape = RoundedCornerShape(8.dp)
+                                color = when {
+                                    isFocused -> MaterialTheme.colorScheme.primary
+                                    isRemoved -> ext.danger.copy(alpha = 0.5f)
+                                    else -> ext.cardBorder
+                                },
+                                shape = RoundedCornerShape(12.dp)
                             )
                             .clickable {
                                 if (focusedIndex == idx) {
@@ -211,9 +301,14 @@ fun SetReviewScreen(
                                     focusedIndex = idx
                                 }
                             }
-                            .padding(4.dp)
+                            .padding(5.dp)
                     ) {
-                        Box(modifier = Modifier.size(72.dp).clip(RoundedCornerShape(6.dp))) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        ) {
                             if (item != null) {
                                 AsyncImage(
                                     model = Uri.parse(item.uri),
@@ -223,49 +318,75 @@ fun SetReviewScreen(
                                 )
                             }
                             if (member.suggestedKeep) {
-                                Text(
-                                    "★",
-                                    color = Color(0xFFFFD54F),
-                                    fontWeight = FontWeight.Bold,
+                                Box(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                                        .padding(horizontal = 4.dp)
-                                )
+                                        .padding(4.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.Black.copy(alpha = 0.65f))
+                                        .padding(2.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Star,
+                                        contentDescription = "Best",
+                                        tint = Color(0xFFFBBF24),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (isRemoved) "✗ Remove" else "✓ Keep",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isRemoved) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
+                        Spacer(Modifier.height(5.dp))
+                        Surface(
+                            onClick = {
                                 removedIds = if (isRemoved) removedIds - member.itemId else removedIds + member.itemId
-                            }
-                        )
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isRemoved) ext.dangerContainer else ext.successContainer
+                        ) {
+                            Text(
+                                text = if (isRemoved) "Remove" else "Keep",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isRemoved) ext.danger else ext.success,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // Footer: Keep N · Remove M (size) + Compare + Confirm (disabled if all Remove)
+            // Footer summary + Compare + Confirm
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Keep $keptCount · Remove ${removedIds.size} (${Formatters.formatBytes(removeBytes)})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Keep $keptCount · Remove ${removedIds.size}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (removeBytes > 0L) {
+                        CompactTag(
+                            text = "Save ${Formatters.formatBytes(removeBytes)}",
+                            containerColor = ext.successContainer,
+                            contentColor = ext.success
+                        )
+                    }
+                }
                 if (!canConfirm) {
                     Text(
                         "Safety rule: keep at least one item in this set.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                        color = ext.danger
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = { onOpenCompare(card, group.id) },
-                        modifier = Modifier.weight(1f)
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).height(48.dp)
                     ) {
                         Icon(Icons.Default.Compare, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -274,7 +395,8 @@ fun SetReviewScreen(
                     Button(
                         onClick = { onConfirmSet(group, removedIds) },
                         enabled = canConfirm,
-                        modifier = Modifier.weight(1f)
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).height(48.dp)
                     ) {
                         Text("Confirm")
                     }
@@ -284,12 +406,6 @@ fun SetReviewScreen(
     }
 }
 
-/**
- * Bracket Compare Screen:
- * Two items side by side with synced pinch-zoom & pan.
- * Tap the weaker one to mark it Remove and bring in the next item from the set.
- * A set of 8 takes 7 taps. "Keep both" keeps the pair and moves on.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CompareScreen(
@@ -309,7 +425,6 @@ fun CompareScreen(
     var nextQueueIdx by remember(group.id) { mutableIntStateOf(2) }
     var removedIds by remember(group.id) { mutableStateOf(emptySet<String>()) }
 
-    // Synced zoom & pan state shared by both panes
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
 
@@ -329,9 +444,20 @@ fun CompareScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Tap the weaker one (${(allIds.size - nextQueueIdx + 1).coerceAtLeast(1)} left)") },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = {
+                    Column {
+                        Text("Tap the weaker photo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${(allIds.size - nextQueueIdx + 1).coerceAtLeast(1)} comparisons left · pinch to synced-zoom",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -388,8 +514,9 @@ fun CompareScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = { eliminate(loserIsLeft = true) },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
-                ) { Text("Remove Left") }
+                ) { Text("Drop Left") }
 
                 Button(
                     onClick = {
@@ -400,13 +527,15 @@ fun CompareScreen(
                             onFinishCompare(group, removedIds)
                         }
                     },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 ) { Text("Keep both") }
 
                 OutlinedButton(
                     onClick = { eliminate(loserIsLeft = false) },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
-                ) { Text("Remove Right") }
+                ) { Text("Drop Right") }
             }
         }
     }
@@ -423,8 +552,8 @@ private fun ComparePane(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.Black.copy(alpha = 0.1f))
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0E1412))
             .clickable(onClick = onTapWeaker)
     ) {
         if (uri != null) {
@@ -442,15 +571,19 @@ private fun ComparePane(
                     )
             )
         }
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = Color.Black.copy(alpha = 0.65f),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(6.dp)
-                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                .padding(horizontal = 6.dp, vertical = 2.dp)
-        )
+                .padding(8.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
     }
 }
