@@ -48,9 +48,11 @@ import com.cleanspace.platform.settings.DecisionBackupManager
 import com.cleanspace.platform.settings.SettingsStore
 import com.cleanspace.platform.trash.AndroidTrash
 import com.cleanspace.platform.work.CleanSpaceWorkScheduler
+import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -139,6 +141,7 @@ data class GuidedProgress(
 data class CleanSpaceUiState(
     val screen: AppScreen = AppScreen.Home,
     val settingsLoaded: Boolean = false,
+    val isLibraryLoaded: Boolean = false,
     val homeTab: Int = 0, // 0 = By type, 1 = By month
     val isScanning: Boolean = false,
     val settings: CleanSpaceSettings = CleanSpaceSettings(),
@@ -348,13 +351,21 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     )
 
     private data class AnalysisState(
+        val loaded: Boolean = false,
         val bundle: DbBundle = DbBundle(emptyList(), emptyMap(), emptySet(), emptyList(), emptyList()),
         val itemsById: Map<String, MediaItem> = emptyMap(),
         val snapshot: AnalysisSnapshot? = null
     )
 
+    @Volatile
+    private var lastGoodSnapshot: AnalysisSnapshot? = null
+    @Volatile
+    private var lastAnalysisFinishedAtMs: Long = 0L
+
     // Hot, eagerly shared analysis StateFlow so tab switches, navigation, and clicks NEVER wait
     // for Room queries or DetectionEngine.analyzeLibrary(), even after returning from background.
+    // Includes cooldown throttling during background analysis bursts + never overwrites a valid
+    // snapshot with null (eliminates "everything drops to 0" flicker and reduces heap churn).
     private val analysisState: StateFlow<AnalysisState> = combine(
         dbFlow,
         settingsStore.settings.map {
@@ -363,7 +374,13 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         _appUsage,
         _newOnly
     ) { bundle, key, apps, newOnly ->
-        val snap = runCatching {
+        val elapsedSinceLast = System.currentTimeMillis() - lastAnalysisFinishedAtMs
+        // During rapid background DB writes, coalesce bursts to avoid continuous GC/OOM churn
+        if (lastGoodSnapshot != null && elapsedSinceLast in 0L..2_200L && bundle.items.size > 500) {
+            delay((2_200L - elapsedSinceLast).coerceIn(150L, 2_200L))
+        }
+
+        val computed = try {
             DetectionEngine.analyzeLibrary(
                 allItems = bundle.items,
                 decisions = bundle.decisions,
@@ -375,9 +392,26 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                 nowMillis = System.currentTimeMillis(),
                 onlyNewSinceMillis = if (newOnly) key.lastCleanupCompletedMillis else null
             )
-        }.getOrNull()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
 
-        AnalysisState(bundle, bundle.items.associateBy { it.id }, snap)
+        val safeSnap = if (computed != null) {
+            lastGoodSnapshot = computed
+            computed
+        } else {
+            lastGoodSnapshot
+        }
+        lastAnalysisFinishedAtMs = System.currentTimeMillis()
+
+        AnalysisState(
+            loaded = true,
+            bundle = bundle,
+            itemsById = bundle.items.associateBy { it.id },
+            snapshot = safeSnap
+        )
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, AnalysisState())
@@ -453,6 +487,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         CleanSpaceUiState(
             screen = resolvedScreen,
             settingsLoaded = loaded,
+            isLibraryLoaded = analysis.loaded,
             homeTab = controls.homeTab,
             isScanning = controls.isScanning,
             settings = settings,
@@ -580,7 +615,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
         if (gainedScanAccess) {
             quickScan(forceFull = true)
-        } else if (next.hasAnyScanPermission && uiState.value.allItemsById.isEmpty() && !_isScanning.value) {
+        } else if (next.hasAnyScanPermission && analysisState.value.loaded && analysisState.value.itemsById.isEmpty() && !_isScanning.value) {
             quickScan(forceFull = true)
         }
 
@@ -597,7 +632,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             if (forceFull) scanPendingFullRescan = true
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
             val perms = readPermissionSnapshot()
             _permissions.value = perms
             if (!perms.hasAnyScanPermission) {
@@ -606,67 +641,73 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
             _isScanning.value = true
             _lastScanError.value = null
-            runCatching {
-                val settings = settingsStore.settings.first()
-                val existing = db.mediaItemDao().getAll().associateBy { it.id }
-                val doFullScan = forceFull || existing.isEmpty() || settings.lastScanEpochSeconds <= 0L
-                val sinceSec = if (doFullScan) 0L else settings.lastScanEpochSeconds
-                val scanStartedSec = System.currentTimeMillis() / 1000L
+            try {
+                runCatching {
+                    val settings = settingsStore.settings.first()
+                    val existing = db.mediaItemDao().getAll().associateBy { it.id }
+                    val doFullScan = forceFull || existing.isEmpty() || settings.lastScanEpochSeconds <= 0L
+                    val sinceSec = if (doFullScan) 0L else settings.lastScanEpochSeconds
+                    val scanStartedSec = System.currentTimeMillis() / 1000L
 
-                val scanned = mediaLibrary.scanIncremental(
-                    sinceEpochSeconds = sinceSec,
-                    includeAllFiles = BuildConfig.IS_FULL_FLAVOR,
-                    includeHiddenFolders = settings.includeHiddenFolders
-                )
-                _lastScanError.value = mediaLibrary.lastScanError
+                    val scanned = mediaLibrary.scanIncremental(
+                        sinceEpochSeconds = sinceSec,
+                        includeAllFiles = BuildConfig.IS_FULL_FLAVOR,
+                        includeHiddenFolders = settings.includeHiddenFolders
+                    )
+                    _lastScanError.value = mediaLibrary.lastScanError
 
-                if (scanned.isNotEmpty()) {
-                    // Preserve existing computed hashes/metrics when upserting metadata updates
-                    val merged = scanned.map { item ->
-                        val prev = existing[item.id]
-                        if (prev != null && prev.sizeBytes == item.sizeBytes && prev.dateModifiedMillis == item.dateModifiedMillis) {
-                            item.copy(
-                                partialHash = prev.partialHash,
-                                fullSha256 = prev.fullSha256,
-                                dHash = prev.dHash,
-                                sharpness = prev.sharpness,
-                                meanBrightness = prev.meanBrightness,
-                                brightPixelRatio = prev.brightPixelRatio,
-                                edgeDensity = prev.edgeDensity,
-                                videoDarkOrBlurryFrames = prev.videoDarkOrBlurryFrames,
-                                videoFrameDiffMean = prev.videoFrameDiffMean,
-                                videoIsShaky = prev.videoIsShaky,
-                                analysisFailed = prev.analysisFailed
-                            )
-                        } else item
-                    }
-                    // Upsert in chunks for safety on huge libraries
-                    merged.chunked(500).forEach { chunk ->
-                        db.mediaItemDao().upsertAll(chunk.map { it.toEntity() })
-                    }
-
-                    // On full scan, prune non-trashed DB rows that no longer exist on disk
-                    if (doFullScan) {
-                        val scannedIds = scanned.mapTo(HashSet(scanned.size)) { it.id }
-                        val staleIds = existing.values
-                            .filter { !it.isTrashed && it.id !in scannedIds }
-                            .map { it.id }
-                        staleIds.chunked(500).forEach { chunk ->
-                            db.mediaItemDao().deleteByIds(chunk)
+                    if (scanned.isNotEmpty()) {
+                        // Preserve existing computed hashes/metrics when upserting metadata updates
+                        val merged = scanned.map { item ->
+                            val prev = existing[item.id]
+                            if (prev != null && prev.sizeBytes == item.sizeBytes && prev.dateModifiedMillis == item.dateModifiedMillis) {
+                                item.copy(
+                                    partialHash = prev.partialHash,
+                                    fullSha256 = prev.fullSha256,
+                                    dHash = prev.dHash,
+                                    sharpness = prev.sharpness,
+                                    meanBrightness = prev.meanBrightness,
+                                    brightPixelRatio = prev.brightPixelRatio,
+                                    edgeDensity = prev.edgeDensity,
+                                    videoDarkOrBlurryFrames = prev.videoDarkOrBlurryFrames,
+                                    videoFrameDiffMean = prev.videoFrameDiffMean,
+                                    videoIsShaky = prev.videoIsShaky,
+                                    analysisFailed = prev.analysisFailed
+                                )
+                            } else item
                         }
-                    }
+                        // Commit all scan updates + stale pruning inside ONE single Room transaction
+                        // so observeAll() fires once cleanly instead of 20+ intermediate half-scanned states!
+                        db.withTransaction {
+                            merged.chunked(500).forEach { chunk ->
+                                db.mediaItemDao().upsertAll(chunk.map { it.toEntity() })
+                            }
 
-                    settingsStore.setLastScanEpochSeconds(scanStartedSec)
-                    CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
-                } else if (existing.isNotEmpty()) {
-                    settingsStore.setLastScanEpochSeconds(scanStartedSec)
-                    CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
+                            // Only prune stale rows on a clean full scan (never if scan reported an error)
+                            if (doFullScan && mediaLibrary.lastScanError == null) {
+                                val scannedIds = scanned.mapTo(HashSet(scanned.size)) { it.id }
+                                val staleIds = existing.values
+                                    .filter { !it.isTrashed && it.id !in scannedIds }
+                                    .map { it.id }
+                                staleIds.chunked(400).forEach { chunk ->
+                                    db.mediaItemDao().deleteByIds(chunk)
+                                }
+                            }
+                        }
+
+                        settingsStore.setLastScanEpochSeconds(scanStartedSec)
+                        CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
+                    } else if (existing.isNotEmpty()) {
+                        settingsStore.setLastScanEpochSeconds(scanStartedSec)
+                        CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
+                    }
+                }.onFailure { err ->
+                    _lastScanError.value = err.message ?: err.javaClass.simpleName
                 }
-            }.onFailure { err ->
-                _lastScanError.value = err.message ?: err.javaClass.simpleName
+            } finally {
+                _permissions.value = readPermissionSnapshot()
+                _isScanning.value = false
             }
-            _permissions.value = readPermissionSnapshot()
-            _isScanning.value = false
 
             if (scanPendingFullRescan) {
                 scanPendingFullRescan = false
@@ -1133,11 +1174,11 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     // Setup & Cloud Test
     fun setBackupAnswer(answer: BackupAnswer) {
-        viewModelScope.launch { settingsStore.setBackupAnswer(answer) }
+        viewModelScope.launch(safeCoroutineHandler) { settingsStore.setBackupAnswer(answer) }
     }
 
     fun startCloudTest() {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             // Pick the NEWEST eligible non-favorite photo so it sits right at the top of Google Photos / OneDrive
             val sample = uiState.value.allItemsById.values
                 .filter {
@@ -1164,7 +1205,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun finishCloudTest(outcome: CloudTestOutcome) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             settingsStore.setCloudTestOutcome(outcome)
             val batchId = _cloudTestBatchId.value
             if (batchId != null) {
@@ -1177,7 +1218,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun completeSetup() {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             settingsStore.setSetupCompleted(true)
             _navScreen.value = AppScreen.Home
             quickScan(forceFull = true)
@@ -1186,36 +1227,39 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     // Settings & Utilities
     fun setSensitivity(sensitivity: Sensitivity) {
-        viewModelScope.launch { settingsStore.setSensitivity(sensitivity) }
+        viewModelScope.launch(safeCoroutineHandler) { settingsStore.setSensitivity(sensitivity) }
     }
 
     fun setIncludeHiddenFolders(include: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             settingsStore.setIncludeHiddenFolders(include)
             quickScan(forceFull = true)
         }
     }
 
     fun setMonthlyReminder(enabled: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             settingsStore.setMonthlyReminder(enabled)
             CleanSpaceWorkScheduler.updateMonthlyReminder(getApplication(), enabled)
         }
     }
 
     fun togglePreventClutter(id: String) {
-        viewModelScope.launch { settingsStore.toggleClutterItem(id) }
+        viewModelScope.launch(safeCoroutineHandler) { settingsStore.toggleClutterItem(id) }
     }
 
     fun refreshAppStats() {
         if (_isLoadingApps.value) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
             _isLoadingApps.value = true
-            _permissions.value = readPermissionSnapshot()
-            runCatching {
-                _appUsage.value = appStats.listAppUsage(System.currentTimeMillis())
+            try {
+                _permissions.value = readPermissionSnapshot()
+                runCatching {
+                    _appUsage.value = appStats.listAppUsage(System.currentTimeMillis())
+                }
+            } finally {
+                _isLoadingApps.value = false
             }
-            _isLoadingApps.value = false
         }
     }
 
@@ -1257,7 +1301,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     suspend fun exportDecisionsJson(): String = backupManager.exportJson()
 
     fun importDecisionsJson(raw: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             runCatching { backupManager.importJson(raw) }
                 .onSuccess { count -> _events.tryEmit(UiEvent.Snackbar("Imported $count saved decisions")) }
                 .onFailure { _events.tryEmit(UiEvent.Snackbar("Import failed: invalid file")) }

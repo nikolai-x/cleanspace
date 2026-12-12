@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -380,6 +381,53 @@ private fun ByTypeTab(
             }
         }
 
+        // 2b. 1-tap crash report shortcut if an uncaught crash was captured previously
+        if (state.lastCrashLog != null) {
+            item(key = "crash_log_banner") {
+                CleanCard(
+                    containerColor = ext.warningContainer.copy(alpha = 0.78f),
+                    borderColor = ext.warning.copy(alpha = 0.50f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { onNavigate(AppScreen.CrashLog) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.WarningAmber,
+                            contentDescription = null,
+                            tint = ext.warning,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Crash report captured",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Tap to view & copy the exact error details",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // 3. Luminous Hero Panel with StorageRing + glossy GradientActionButton
         item(key = "hero_dashboard") {
             StorageHeroPanel(
@@ -559,6 +607,7 @@ private fun ByTypeTab(
                 summary = summary,
                 isTopWin = summary.card == topWinCard,
                 isLibraryEmpty = state.allItemsById.isEmpty(),
+                isLibraryLoaded = state.isLibraryLoaded,
                 isDeepAnalyzing = state.isAnalyzing && cardDependsOnDeepAnalysis(summary.card),
                 previewUris = previewUrisByCard[summary.card].orEmpty(),
                 onClick = { onOpenCard(summary.card) }
@@ -884,20 +933,25 @@ private fun StorageHeroPanel(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (state.allItemsById.isEmpty()) "READY TO SCAN" else "POTENTIAL SAVINGS",
+                                text = when {
+                                    !state.isLibraryLoaded -> "LOADING LIBRARY"
+                                    state.allItemsById.isEmpty() -> "READY TO SCAN"
+                                    else -> "POTENTIAL SAVINGS"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ext.success,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Text(
-                            text = Formatters.formatBytes(state.totalReclaimableBytes),
+                            text = if (!state.isLibraryLoaded) "Loading…" else Formatters.formatBytes(state.totalReclaimableBytes),
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = when {
                                 !state.hasAnyScanPermission -> "Grant storage permission to begin"
+                                !state.isLibraryLoaded -> "Restoring your indexed library…"
                                 state.isScanning -> "Scanning your phone storage…"
                                 state.allItemsById.isEmpty() -> "Tap below to scan your library"
                                 state.totalSuggestedCount > 0 -> "${state.totalSuggestedCount} items ready to review"
@@ -1013,7 +1067,7 @@ private fun StorageHeroPanel(
 
         // Primary glossy gradient CTA right below hero panel (matches language-app's signature CTA placement!)
         when {
-            !state.hasAnyScanPermission -> Unit
+            !state.hasAnyScanPermission || !state.isLibraryLoaded -> Unit
             state.allItemsById.isEmpty() && !state.isScanning -> {
                 GradientActionButton(
                     text = "Scan phone storage now",
@@ -1084,13 +1138,14 @@ private fun CleanupCategoryCard(
     summary: CardSummary,
     isTopWin: Boolean,
     isLibraryEmpty: Boolean,
+    isLibraryLoaded: Boolean,
     isDeepAnalyzing: Boolean,
     previewUris: List<String>,
     onClick: () -> Unit
 ) {
     val visual = categoryVisualFor(summary.card)
     val ext = CleanSpaceTheme.extended
-    val isActuallyDone = !isLibraryEmpty && !isDeepAnalyzing && summary.isDone
+    val isActuallyDone = isLibraryLoaded && !isLibraryEmpty && !isDeepAnalyzing && summary.isDone
 
     CleanCard(
         borderColor = if (isTopWin) ext.success.copy(alpha = 0.55f) else ext.cardBorder,
@@ -1150,6 +1205,7 @@ private fun CleanupCategoryCard(
                     )
                     val statusLine = when {
                         summary.card.isReadOnly -> if (summary.totalItems > 0) "${summary.totalItems} apps" else "Tap to inspect app sizes"
+                        !isLibraryLoaded -> "Loading library…"
                         isLibraryEmpty -> "Waiting for scan"
                         isDeepAnalyzing && summary.totalItems == 0 -> "Analyzing photos…"
                         summary.totalItems == 0 -> "Nothing found"
@@ -1231,6 +1287,22 @@ private fun ByMonthTab(
     val ext = CleanSpaceTheme.extended
 
     if (months.isEmpty()) {
+        if (!state.isLibraryLoaded || (state.isScanning && state.hasAnyScanPermission)) {
+            Box(modifier = Modifier.fillMaxSize().padding(bottom = 96.dp), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        if (!state.isLibraryLoaded) "Loading your timeline…" else "Scanning your gallery…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            return
+        }
         Box(modifier = Modifier.fillMaxSize().padding(bottom = 96.dp), contentAlignment = Alignment.Center) {
             EmptyStateView(
                 icon = Icons.Outlined.PhotoLibrary,

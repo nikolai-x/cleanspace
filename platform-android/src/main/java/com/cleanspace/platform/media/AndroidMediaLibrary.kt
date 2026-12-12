@@ -219,16 +219,19 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         sinceEpochMillis: Long,
         out: MutableMap<String, MediaItem>
     ) {
-        val stack = ArrayDeque<Pair<File, Boolean>>()
-        stack.add(root to false)
+        val stack = ArrayDeque<Triple<File, Boolean, Int>>()
+        val visitedDirs = HashSet<String>()
+        stack.add(Triple(root, false, 0))
 
         while (stack.isNotEmpty()) {
-            val (dir, parentHidden) = stack.removeLast()
-            val dirPath = dir.absolutePath
+            val (dir, parentHidden, depth) = stack.removeLast()
+            if (depth > 14) continue
+            val dirPath = runCatching { dir.canonicalPath }.getOrElse { dir.absolutePath }
+            if (!visitedDirs.add(dirPath)) continue
             if (dirPath.contains(".CleanSpaceTrash") || dirPath.endsWith("/Android/data") || dirPath.endsWith("/Android/obb")) {
                 continue
             }
-            val children = dir.listFiles() ?: continue
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
             val hasNoMedia = children.any { it.name == ".nomedia" }
             val isHidden = parentHidden || hasNoMedia || dir.name.startsWith(".")
 
@@ -238,7 +241,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
             for (child in children) {
                 if (child.isDirectory) {
-                    stack.add(child to isHidden)
+                    stack.add(Triple(child, isHidden, depth + 1))
                 } else if (child.isFile) {
                     val abs = child.absolutePath
                     if (abs in existingPaths) continue

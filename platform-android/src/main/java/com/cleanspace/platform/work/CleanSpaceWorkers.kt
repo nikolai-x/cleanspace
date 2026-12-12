@@ -68,7 +68,7 @@ object CleanSpaceWorkScheduler {
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
             "cleanspace_analysis",
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            ExistingWorkPolicy.KEEP,
             request
         )
     }
@@ -119,6 +119,16 @@ class ChargingAnalysisWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        return try {
+            runAnalysis()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            Result.retry()
+        }
+    }
+
+    private suspend fun runAnalysis(): Result {
         CleanSpaceWorkScheduler.ensureChannels(applicationContext)
         runCatching { setForeground(createForegroundInfo("Analyzing media library…")) }
 
@@ -195,14 +205,14 @@ class ChargingAnalysisWorker(
             }
         }
 
-        // Step 2: Visual analysis — separate concurrency pools for fast CPU/IO photos (4-6)
-        // vs hardware-decoder videos (2, prevents MediaCodec contention/software fallback).
-        // Screenshots are skipped in 0 ms since DetectionEngine never uses visual metrics on them.
-        val photoPermits = Semaphore(Runtime.getRuntime().availableProcessors().coerceIn(4, 6))
-        val videoPermits = Semaphore(2)
+        // Step 2: Visual analysis — bounded concurrency (3 photos, 1 video) keeps RAM low
+        // and prevents MediaCodec / OOM crashes on huge phone libraries while staying fast.
+        // Larger steady-state batch size (300) minimizes SQLite invalidation & UI recomposition churn.
+        val photoPermits = Semaphore(3)
+        val videoPermits = Semaphore(1)
         var firstBatch = true
         while (!isStopped) {
-            val batchSize = if (firstBatch) 60 else 200
+            val batchSize = if (firstBatch) 50 else 300
             firstBatch = false
             val batch = dao.getPendingMediaAnalysis(batchSize).map { it.toCore() }
             if (batch.isEmpty()) break
