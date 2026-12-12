@@ -289,7 +289,8 @@ fun CardListScreen(
                 }
             } else if (swipeMode) {
                 SwipeReviewPane(
-                    items = sortedItems,
+                    sessionKey = "${card.name}_${showSkippedOnly}_$sortByDate",
+                    initialItems = sortedItems,
                     onRemove = { item -> onToggleSelect(item.id) },
                     onKeep = { item -> onSetDecision(item, DecisionState.KEEP) },
                     onSkip = { item -> onSetDecision(item, DecisionState.SKIPPED) },
@@ -610,27 +611,37 @@ private fun PhotoGridTile(
                 onLongClick = onLongPress
             )
     ) {
-        if (item.type == MediaType.VIDEO) {
-            Box(
+        AsyncImage(
+            model = Uri.parse(item.uri),
+            contentDescription = item.displayName,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        if (item.type == MediaType.VIDEO && item.durationMillis > 0L) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color.Black.copy(alpha = 0.65f),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                contentAlignment = Alignment.Center
+                    .align(Alignment.Center)
             ) {
-                Icon(
-                    Icons.Outlined.Videocam,
-                    contentDescription = "Video",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        Icons.Outlined.Videocam,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        Formatters.formatDuration(item.durationMillis),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
             }
-        } else {
-            AsyncImage(
-                model = Uri.parse(item.uri),
-                contentDescription = item.displayName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
         }
 
         // Bottom readability scrim with size & first tag
@@ -849,15 +860,18 @@ private fun VideoFilmstripPreview(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SwipeReviewPane(
-    items: List<SuggestedItem>,
+    sessionKey: String,
+    initialItems: List<SuggestedItem>,
     onRemove: (MediaItem) -> Unit,
     onKeep: (MediaItem) -> Unit,
     onSkip: (MediaItem) -> Unit,
     onUndo: (MediaItem) -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
-    var index by remember { mutableIntStateOf(0) }
-    val history = remember { mutableStateListOf<MediaItem>() }
+    // Freeze the queue for this swipe session so reactive DB updates (KEEP/SKIP) never skip the next photo
+    val items = remember(sessionKey) { initialItems }
+    var index by remember(sessionKey) { mutableIntStateOf(0) }
+    val history = remember(sessionKey) { mutableStateListOf<MediaItem>() }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
 

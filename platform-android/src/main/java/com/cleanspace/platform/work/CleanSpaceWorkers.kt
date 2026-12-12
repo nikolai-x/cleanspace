@@ -129,23 +129,30 @@ class ChargingAnalysisWorker(
                     .filterValues { it.size >= 2 }
 
                 val updated = mutableListOf<com.cleanspace.platform.db.MediaItemEntity>()
-                for (item in withPartial) {
+                for (i in candidates.indices) {
+                    val orig = candidates[i]
+                    val item = withPartial[i]
                     val key = "${item.sizeBytes}:${item.partialHash}"
                     val needsFull = item.partialHash != null && key in byPartial && item.fullSha256 == null
                     val finalItem = if (needsFull) {
                         val sha = analyzer.computeFullSha256(item)
                         if (sha != null) item.copy(fullSha256 = sha) else item.copy(analysisFailed = true)
                     } else item
-                    updated += finalItem.toEntity()
+                    if (finalItem != orig) {
+                        updated += finalItem.toEntity()
+                    }
                 }
                 if (updated.isNotEmpty()) dao.upsertAll(updated)
             }
         }
 
-        // Step 2: Visual analysis in resumable batches of 60 with bounded concurrency (4 workers)
+        // Step 2: Visual analysis — small first batch (40) for fast initial results, then 120 to keep UI smooth
         val permits = Semaphore(4)
+        var firstBatch = true
         while (!isStopped) {
-            val batch = dao.getPendingMediaAnalysis(60).map { it.toCore() }
+            val batchSize = if (firstBatch) 40 else 120
+            firstBatch = false
+            val batch = dao.getPendingMediaAnalysis(batchSize).map { it.toCore() }
             if (batch.isEmpty()) break
 
             val analyzed = coroutineScope {

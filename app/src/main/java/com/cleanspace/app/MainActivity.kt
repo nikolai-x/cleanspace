@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -193,6 +194,7 @@ class MainActivity : ComponentActivity() {
 
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         if (showSelectionBar) {
@@ -257,6 +259,7 @@ class MainActivity : ComponentActivity() {
 
                             AppScreen.Home -> HomeScreen(
                                 state = state,
+                                hasSelectionBar = showSelectionBar,
                                 onSelectTab = viewModel::setHomeTab,
                                 onFullRescan = { viewModel.quickScan(forceFull = true) },
                                 onContinueGuided = viewModel::continueGuidedPath,
@@ -298,6 +301,15 @@ class MainActivity : ComponentActivity() {
                                     onBack = {
                                         adHocMomentGroup = null
                                         viewModel.navigateBack()
+                                    },
+                                    onSkipSet = {
+                                        adHocMomentGroup = null
+                                        val next = groups.getOrNull(idx + 1)
+                                        if (next != null) {
+                                            viewModel.replaceSetReview(screen.card, next.id)
+                                        } else {
+                                            viewModel.navigateBack()
+                                        }
                                     },
                                     onOpenCompare = { c, gid -> viewModel.navigateTo(AppScreen.Compare(c, gid)) },
                                     onConfirmSet = { g, rem ->

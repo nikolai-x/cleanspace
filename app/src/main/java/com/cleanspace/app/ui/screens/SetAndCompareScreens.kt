@@ -79,6 +79,7 @@ fun SetReviewScreen(
     totalGroups: Int,
     state: CleanSpaceUiState,
     onBack: () -> Unit,
+    onSkipSet: () -> Unit,
     onOpenCompare: (CleanupCard, String) -> Unit,
     onConfirmSet: (ItemGroup, Set<String>) -> Unit
 ) {
@@ -153,6 +154,11 @@ fun SetReviewScreen(
                     }
                 },
                 actions = {
+                    if (totalGroups > 1 && groupIndex in 0 until totalGroups - 1) {
+                        TextButton(onClick = onSkipSet) {
+                            Text("Skip")
+                        }
+                    }
                     TextButton(onClick = {
                         val bestId = group.members.firstOrNull { it.suggestedKeep }?.itemId
                             ?: group.members.first().itemId
@@ -160,7 +166,7 @@ fun SetReviewScreen(
                     }) {
                         Icon(Icons.Default.Star, contentDescription = null, tint = ext.warning, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Best only")
+                        Text("Best")
                     }
                 }
             )

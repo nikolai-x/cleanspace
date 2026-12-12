@@ -223,26 +223,35 @@ fun MonthViewScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                if (sug.item.type == MediaType.VIDEO) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(60.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(ext.purpleContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Outlined.Videocam, contentDescription = "Video", tint = ext.purple)
-                                    }
-                                } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                ) {
                                     AsyncImage(
                                         model = Uri.parse(sug.item.uri),
                                         contentDescription = sug.item.displayName,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(60.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        modifier = Modifier.fillMaxSize()
                                     )
+                                    if (sug.item.type == MediaType.VIDEO) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(4.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f))
+                                                .padding(2.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.Videocam,
+                                                contentDescription = "Video",
+                                                tint = androidx.compose.ui.graphics.Color.White,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
                                 }
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(sug.item.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -293,7 +302,7 @@ fun MonthViewScreen(
                 val previewUris = remember(moment.id, state.allItemsById) {
                     moment.itemIds
                         .mapNotNull { state.allItemsById[it] }
-                        .filter { it.type == MediaType.PHOTO }
+                        .filter { it.type != MediaType.FILE }
                         .take(4)
                         .map { it.uri }
                 }

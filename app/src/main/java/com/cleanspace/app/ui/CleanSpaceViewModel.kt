@@ -537,6 +537,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         } else false
     }
 
+    fun replaceSetReview(card: CleanupCard, groupId: String) {
+        _navScreen.value = AppScreen.SetReview(card, groupId)
+    }
+
     fun setHomeTab(tab: Int) {
         _homeTab.value = tab
     }

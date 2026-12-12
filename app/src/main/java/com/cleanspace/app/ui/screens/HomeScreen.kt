@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -86,6 +88,7 @@ import com.cleanspace.core.model.MonthSummary
 @Composable
 fun HomeScreen(
     state: CleanSpaceUiState,
+    hasSelectionBar: Boolean,
     onSelectTab: (Int) -> Unit,
     onFullRescan: () -> Unit,
     onContinueGuided: () -> Unit,
@@ -159,7 +162,8 @@ fun HomeScreen(
         bottomBar = {
             NavigationBar(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                tonalElevation = 0.dp
+                tonalElevation = 0.dp,
+                windowInsets = if (hasSelectionBar) WindowInsets(0, 0, 0, 0) else NavigationBarDefaults.windowInsets
             ) {
                 NavigationBarItem(
                     selected = state.homeTab == 0,
@@ -247,23 +251,26 @@ private fun ByTypeTab(
         mapOf(
             CleanupCard.EXACT_DUPLICATES to snap.exactDuplicateGroups
                 .flatMap { g -> g.members.take(1).mapNotNull { state.allItemsById[it.itemId] } }
-                .filter { it.type == MediaType.PHOTO }
+                .filter { it.type != MediaType.FILE }
                 .take(4)
                 .map { it.uri },
+            CleanupCard.LARGE_VIDEOS to snap.largeVideos
+                .take(4)
+                .map { it.item.uri },
             CleanupCard.SIMILAR_SETS to snap.similarSetGroups
                 .flatMap { g -> g.members.take(1).mapNotNull { state.allItemsById[it.itemId] } }
-                .filter { it.type == MediaType.PHOTO }
+                .filter { it.type != MediaType.FILE }
                 .take(4)
                 .map { it.uri },
             CleanupCard.NOT_FROM_CAMERA to snap.notFromCameraItems
-                .filter { it.item.type == MediaType.PHOTO }
+                .filter { it.item.type != MediaType.FILE }
                 .take(4)
                 .map { it.item.uri },
             CleanupCard.SCREENSHOTS to snap.screenshotItems
                 .take(4)
                 .map { it.item.uri },
             CleanupCard.PROBABLY_NOT_KEEPERS to snap.probablyNotKeeperItems
-                .filter { it.item.type == MediaType.PHOTO }
+                .filter { it.item.type != MediaType.FILE }
                 .take(4)
                 .map { it.item.uri }
         )

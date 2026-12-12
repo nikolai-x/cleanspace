@@ -1,10 +1,13 @@
 package com.cleanspace.app
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.decode.VideoFrameDecoder
 import com.cleanspace.platform.crash.CrashLogStore
 import com.cleanspace.platform.work.CleanSpaceWorkScheduler
 
-class CleanSpaceApp : Application() {
+class CleanSpaceApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         CrashLogStore.install(
@@ -15,4 +18,11 @@ class CleanSpaceApp : Application() {
         CleanSpaceWorkScheduler.ensureChannels(this)
         CleanSpaceWorkScheduler.scheduleDailyTrashMaintenance(this)
     }
+
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .components {
+            add(VideoFrameDecoder.Factory())
+        }
+        .crossfade(true)
+        .build()
 }
