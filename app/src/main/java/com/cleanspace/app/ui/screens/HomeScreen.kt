@@ -60,7 +60,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -249,6 +252,21 @@ private fun ByTypeTab(
     val cards = state.snapshot?.cardSummaries.orEmpty()
     val skippedCount = state.snapshot?.skippedItemIds?.size ?: 0
     val ext = CleanSpaceTheme.extended
+    var sortCardsByImpact by remember { mutableStateOf(true) }
+
+    val orderedCards = remember(cards, sortCardsByImpact) {
+        if (!sortCardsByImpact) {
+            cards
+        } else {
+            cards.sortedWith(
+                compareByDescending<CardSummary> { !it.card.isReadOnly && it.reclaimableBytes >= 1024L * 1024L }
+                    .thenByDescending { !it.card.isReadOnly && it.unreviewedItems > 0 }
+                    .thenByDescending { if (it.card.isReadOnly) -1L else it.reclaimableBytes }
+                    .thenBy { it.card.orderIndex }
+            )
+        }
+    }
+    val topWinCard = state.nextGuidedSummary?.takeIf { it.reclaimableBytes >= 1024L * 1024L }?.card
 
     val previewUrisByCard = remember(state.snapshot, state.allItemsById) {
         val snap = state.snapshot ?: return@remember emptyMap()
@@ -490,20 +508,19 @@ private fun ByTypeTab(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                if (state.totalSuggestedCount > 0) {
-                    CompactTag(
-                        text = "${state.totalSuggestedCount} items",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
+                FilterChip(
+                    selected = sortCardsByImpact,
+                    onClick = { sortCardsByImpact = !sortCardsByImpact },
+                    label = { Text(if (sortCardsByImpact) "Biggest savings" else "Default order") }
+                )
             }
         }
 
         // 6. Cleanup category cards
-        items(cards, key = { it.card.name }) { summary ->
+        items(orderedCards, key = { it.card.name }) { summary ->
             CleanupCategoryCard(
                 summary = summary,
+                isTopWin = summary.card == topWinCard,
                 isLibraryEmpty = state.allItemsById.isEmpty(),
                 isDeepAnalyzing = state.isAnalyzing && cardDependsOnDeepAnalysis(summary.card),
                 previewUris = previewUrisByCard[summary.card].orEmpty(),
@@ -751,17 +768,23 @@ private fun StorageHeroCard(
                     }
                 }
                 state.totalSuggestedCount > 0 -> {
+                    val nextWin = state.nextGuidedSummary
+                    val ctaLabel = if (nextWin != null && nextWin.reclaimableBytes > 0L) {
+                        "Start biggest win · ${nextWin.card.title} (${Formatters.formatBytes(nextWin.reclaimableBytes)})"
+                    } else {
+                        "Start guided cleanup"
+                    }
                     Button(
                         onClick = onContinueGuided,
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(vertical = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Start guided cleanup")
+                        Text(ctaLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -845,6 +868,7 @@ private fun StorageHeroCard(
 @Composable
 private fun CleanupCategoryCard(
     summary: CardSummary,
+    isTopWin: Boolean,
     isLibraryEmpty: Boolean,
     isDeepAnalyzing: Boolean,
     previewUris: List<String>,
@@ -855,6 +879,7 @@ private fun CleanupCategoryCard(
     val isActuallyDone = !isLibraryEmpty && !isDeepAnalyzing && summary.isDone
 
     CleanCard(
+        borderColor = if (isTopWin) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else ext.cardBorder,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -887,7 +912,13 @@ private fun CleanupCategoryCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (isActuallyDone && !summary.card.isReadOnly) {
+                        if (isTopWin) {
+                            CompactTag(
+                                text = "Biggest win",
+                                containerColor = ext.successContainer,
+                                contentColor = ext.success
+                            )
+                        } else if (isActuallyDone && !summary.card.isReadOnly) {
                             Icon(
                                 Icons.Default.CheckCircle,
                                 contentDescription = "Clean",

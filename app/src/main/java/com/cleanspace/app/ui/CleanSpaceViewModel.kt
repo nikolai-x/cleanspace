@@ -161,6 +161,31 @@ data class CleanSpaceUiState(
             .filter { !it.card.isReadOnly }
             .sumOf { it.unreviewedItems }
 
+    /**
+     * Picks the highest-impact unreviewed cleanup category first (biggest reclaimable bytes),
+     * preferring categories with meaningful savings (>= 1 MB) before tiny KB leftovers.
+     */
+    val nextGuidedSummary: com.cleanspace.core.model.CardSummary?
+        get() {
+            val actionable = snapshot?.cardSummaries.orEmpty()
+                .filter { !it.isDone && !it.card.isReadOnly && it.unreviewedItems > 0 }
+            if (actionable.isEmpty()) return null
+            val meaningful = actionable.filter { it.reclaimableBytes >= 1024L * 1024L }
+            val pool = meaningful.ifEmpty { actionable }
+            return pool.maxByOrNull { it.reclaimableBytes }
+        }
+
+    fun nextBiggestOtherCard(excluding: CleanupCard): com.cleanspace.core.model.CardSummary? {
+        return snapshot?.cardSummaries.orEmpty()
+            .filter {
+                it.card != excluding &&
+                    !it.isDone &&
+                    !it.card.isReadOnly &&
+                    it.reclaimableBytes >= 1024L * 1024L
+            }
+            .maxByOrNull { it.reclaimableBytes }
+    }
+
     val overallProgressPercent: Int
         get() {
             if (allItemsById.isEmpty()) return 0
@@ -572,15 +597,23 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun continueGuidedPath() {
-        val snap = uiState.value.snapshot ?: return
-        val nextCard = snap.cardSummaries.firstOrNull { !it.isDone && !it.card.isReadOnly }?.card
+        val state = uiState.value
+        val nextCard = state.nextGuidedSummary?.card
         if (nextCard != null) {
             openCard(nextCard)
         } else {
-            val nextMonth = snap.monthSummaries.firstOrNull { !it.isDone }
+            val nextMonth = state.snapshot?.monthSummaries
+                ?.filter { !it.isDone }
+                ?.maxByOrNull { it.unreviewedBytes }
             if (nextMonth != null) navigateTo(AppScreen.MonthDetail(nextMonth.key))
             else navigateTo(AppScreen.PreventClutter)
         }
+    }
+
+    fun jumpToCardFromCurrent(card: CleanupCard) {
+        _navScreen.value = AppScreen.Home
+        _backStack.clear()
+        openCard(card)
     }
 
     fun toggleNewSinceLastCleanup(enabled: Boolean) {

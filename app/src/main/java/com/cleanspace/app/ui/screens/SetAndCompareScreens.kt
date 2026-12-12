@@ -99,6 +99,7 @@ fun SetReviewScreen(
     state: CleanSpaceUiState,
     onBack: () -> Unit,
     onSkipSet: () -> Unit,
+    onJumpToCard: (CleanupCard) -> Unit,
     onOpenCompare: (CleanupCard, String) -> Unit,
     onConfirmSet: (ItemGroup, Set<String>) -> Unit
 ) {
@@ -147,6 +148,9 @@ fun SetReviewScreen(
     val keptCount = group.members.size - removedIds.size
     val removeBytes = removedIds.sumOf { state.allItemsById[it]?.sizeBytes ?: 0L }
     val canConfirm = SafetyEngine.canConfirmSet(group, removedIds)
+    val nextBiggerCard = remember(state.snapshot, card, group.totalReclaimableBytes) {
+        if (group.totalReclaimableBytes < 1024L * 1024L) state.nextBiggestOtherCard(card) else null
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -427,6 +431,36 @@ fun SetReviewScreen(
 
                 // Footer
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (nextBiggerCard != null) {
+                        CleanCard(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Only tiny savings (< 1 MB) left here",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "${nextBiggerCard.card.title} can save ${Formatters.formatBytes(nextBiggerCard.reclaimableBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(onClick = { onJumpToCard(nextBiggerCard.card) }) {
+                                    Text("Jump →")
+                                }
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -674,6 +708,36 @@ fun SetReviewScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (nextBiggerCard != null) {
+                        CleanCard(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Only tiny savings (< 1 MB) left here",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "${nextBiggerCard.card.title} can save ${Formatters.formatBytes(nextBiggerCard.reclaimableBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(onClick = { onJumpToCard(nextBiggerCard.card) }) {
+                                    Text("Jump →")
+                                }
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

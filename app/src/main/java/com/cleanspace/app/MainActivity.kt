@@ -312,6 +312,10 @@ class MainActivity : ComponentActivity() {
                                             viewModel.navigateBack()
                                         }
                                     },
+                                    onJumpToCard = { targetCard ->
+                                        adHocMomentGroup = null
+                                        viewModel.jumpToCardFromCurrent(targetCard)
+                                    },
                                     onOpenCompare = { c, gid -> viewModel.navigateTo(AppScreen.Compare(c, gid)) },
                                     onConfirmSet = { g, rem ->
                                         adHocMomentGroup = null

@@ -135,6 +135,7 @@ fun CardListScreen(
     var sortMode by remember(card) { mutableIntStateOf(if (card == CleanupCard.SCREENSHOTS) 1 else 0) } // 0=Largest, 1=Oldest, 2=Newest
     var mediaTypeFilter by remember(card) { mutableStateOf<MediaType?>(null) }
     var chipFilter by remember(card) { mutableStateOf<String?>(null) }
+    var hideTinyItems by remember(card) { mutableStateOf(false) }
     var showSearch by remember(card) { mutableStateOf(false) }
     var searchQuery by remember(card) { mutableStateOf("") }
     var gridMode by remember { mutableStateOf(supportsPhotoGrid && !showSkippedOnly) }
@@ -165,6 +166,10 @@ fun CardListScreen(
     val videoCount = remember(rawItems) { rawItems.count { it.item.type == MediaType.VIDEO } }
     val photoCount = remember(rawItems) { rawItems.count { it.item.type == MediaType.PHOTO } }
     val showMediaTypeFilter = videoCount > 0 && photoCount > 0
+    val hasTinyAndBigMix = remember(rawItems) {
+        val mb = 1024L * 1024L
+        rawItems.any { it.item.sizeBytes >= mb } && rawItems.any { it.item.sizeBytes < mb }
+    }
 
     val quickChips: List<String> = remember(rawItems, card) {
         when (card) {
@@ -177,13 +182,14 @@ fun CardListScreen(
         }
     }
 
-    val filteredItems = remember(rawItems, mediaTypeFilter, chipFilter, searchQuery, card) {
+    val filteredItems = remember(rawItems, mediaTypeFilter, chipFilter, hideTinyItems, searchQuery, card) {
         val q = searchQuery.trim().lowercase()
         val now = System.currentTimeMillis()
         val mb = 1024L * 1024L
         val dayMs = 86_400_000L
         rawItems.filter { s ->
             if (mediaTypeFilter != null && s.item.type != mediaTypeFilter) return@filter false
+            if (hideTinyItems && s.item.sizeBytes < mb) return@filter false
             if (q.isNotEmpty() &&
                 !s.item.displayName.lowercase().contains(q) &&
                 !s.item.path.lowercase().contains(q)
@@ -322,7 +328,7 @@ fun CardListScreen(
                 )
             }
 
-            if (rawItems.isNotEmpty() && (showMediaTypeFilter || quickChips.isNotEmpty())) {
+            if (rawItems.isNotEmpty() && (showMediaTypeFilter || hasTinyAndBigMix || quickChips.isNotEmpty())) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -331,13 +337,21 @@ fun CardListScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
-                        selected = mediaTypeFilter == null && chipFilter == null,
+                        selected = mediaTypeFilter == null && chipFilter == null && !hideTinyItems,
                         onClick = {
                             mediaTypeFilter = null
                             chipFilter = null
+                            hideTinyItems = false
                         },
                         label = { Text("All (${rawItems.size})") }
                     )
+                    if (hasTinyAndBigMix) {
+                        FilterChip(
+                            selected = hideTinyItems,
+                            onClick = { hideTinyItems = !hideTinyItems },
+                            label = { Text("> 1 MB") }
+                        )
+                    }
                     if (showMediaTypeFilter) {
                         FilterChip(
                             selected = mediaTypeFilter == MediaType.VIDEO,
