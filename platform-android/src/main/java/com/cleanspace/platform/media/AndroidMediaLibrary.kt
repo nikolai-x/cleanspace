@@ -128,7 +128,10 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                     val isFav = cursor.getInt(favIdx) == 1
                     val isTrashed = cursor.getInt(trashIdx) == 1
 
-                    val (make, model) = if (type == MediaType.PHOTO && !DateAndSourceRules.isInCameraFolder(path)) {
+                    val needsExif = type == MediaType.PHOTO &&
+                        !DateAndSourceRules.isInCameraFolder(path) &&
+                        !isKnownFolderPath(path)
+                    val (make, model) = if (needsExif) {
                         readExifCamera(uri)
                     } else {
                         null to null
@@ -158,6 +161,19 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
             }
         }
         return result
+    }
+
+    private fun isKnownFolderPath(path: String): Boolean {
+        val lower = path.replace('\\', '/').lowercase()
+        return lower.contains("screenshots") ||
+            lower.contains("whatsapp") ||
+            lower.contains("telegram") ||
+            lower.contains("instagram") ||
+            lower.contains("/download/") ||
+            lower.contains("/downloads/") ||
+            lower.contains("reddit") ||
+            lower.contains("messenger") ||
+            lower.contains("viber")
     }
 
     private fun readExifCamera(uri: Uri): Pair<String?, String?> {

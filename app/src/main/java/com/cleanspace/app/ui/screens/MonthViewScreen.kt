@@ -1,6 +1,7 @@
 package com.cleanspace.app.ui.screens
 
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -55,6 +57,7 @@ import com.cleanspace.core.model.GroupKind
 import com.cleanspace.core.model.GroupMember
 import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.model.MediaItem
+import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.safety.SafetyEngine
 
 private data class MonthSuggestion(
@@ -78,6 +81,7 @@ fun MonthViewScreen(
     val month = snap?.monthSummaries?.firstOrNull { it.key == monthKey }
     var showAll by remember { mutableStateOf(false) }
     var showSuggestedList by remember { mutableStateOf(true) }
+    var showAllSuggested by remember { mutableStateOf(false) }
 
     // Collect ALL suggested items in this month across EVERY category:
     // duplicates, large videos, WhatsApp/Telegram/Downloads, screenshots, bursts, blurry/dark/empty/short
@@ -199,7 +203,8 @@ fun MonthViewScreen(
                 }
 
                 if (showSuggestedList) {
-                    items(monthSuggestions.take(25), key = { "sug_${it.item.id}" }) { sug ->
+                    val displayedSuggestions = if (showAllSuggested) monthSuggestions else monthSuggestions.take(25)
+                    items(displayedSuggestions, key = { "sug_${it.item.id}" }) { sug ->
                         val isSelected = sug.item.id in state.selectedForRemoval
                         Card(
                             colors = if (isSelected) {
@@ -214,16 +219,35 @@ fun MonthViewScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                AsyncImage(
-                                    model = Uri.parse(sug.item.uri),
-                                    contentDescription = sug.item.displayName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(60.dp).clip(RoundedCornerShape(8.dp))
-                                )
+                                if (sug.item.type == MediaType.VIDEO) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(60.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Videocam,
+                                            contentDescription = "Video",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                } else {
+                                    AsyncImage(
+                                        model = Uri.parse(sug.item.uri),
+                                        contentDescription = sug.item.displayName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(60.dp).clip(RoundedCornerShape(8.dp))
+                                    )
+                                }
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(sug.item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                                     Text(
-                                        Formatters.formatBytes(sug.item.sizeBytes),
+                                        buildString {
+                                            append(Formatters.formatBytes(sug.item.sizeBytes))
+                                            if (sug.item.durationMillis > 0L) append(" · ${Formatters.formatDuration(sug.item.durationMillis)}")
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -234,6 +258,16 @@ fun MonthViewScreen(
                                     }
                                 }
                                 Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(sug.item.id) })
+                            }
+                        }
+                    }
+                    if (!showAllSuggested && monthSuggestions.size > 25) {
+                        item(key = "show_more_sug") {
+                            TextButton(
+                                onClick = { showAllSuggested = true },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Show all ${monthSuggestions.size} suggested items")
                             }
                         }
                     }

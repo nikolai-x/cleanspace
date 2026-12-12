@@ -535,10 +535,20 @@ object DetectionEngine {
             }
         }
 
-        // Camera photo timestamps for "Only photo from this moment" (within 30 min)
-        val cameraPhotoTimes = allVisibleItems
+        // Camera photo timestamps sorted ascending for O(N log N) "Only photo from this moment" check
+        val sortedCameraPhotos = allVisibleItems
             .filter { it.type == MediaType.PHOTO && DateAndSourceRules.isInCameraFolder(it.path) }
             .map { it.id to DateAndSourceRules.effectiveDateMillis(it) }
+            .sortedBy { it.second }
+        val onlyPhotoIds = HashSet<String>()
+        for (i in sortedCameraPhotos.indices) {
+            val (id, tMs) = sortedCameraPhotos[i]
+            val prevClose = i > 0 && (tMs - sortedCameraPhotos[i - 1].second) <= thresholds.onlyPhotoWindowMillis
+            val nextClose = i < sortedCameraPhotos.lastIndex && (sortedCameraPhotos[i + 1].second - tMs) <= thresholds.onlyPhotoWindowMillis
+            if (!prevClose && !nextClose) {
+                onlyPhotoIds += id
+            }
+        }
 
         val suggestions = mutableListOf<SuggestedItem>()
 
@@ -616,14 +626,8 @@ object DetectionEngine {
             }
 
             if (strong >= 1 || weak >= 2) {
-                if (item.type == MediaType.PHOTO && DateAndSourceRules.isInCameraFolder(item.path)) {
-                    val myTime = DateAndSourceRules.effectiveDateMillis(item)
-                    val hasNeighbor = cameraPhotoTimes.any { (otherId, otherTime) ->
-                        otherId != item.id && abs(otherTime - myTime) <= thresholds.onlyPhotoWindowMillis
-                    }
-                    if (!hasNeighbor) {
-                        chips += "Only photo from this moment"
-                    }
+                if (item.id in onlyPhotoIds) {
+                    chips += "Only photo from this moment"
                 }
                 suggestions += SuggestedItem(
                     item = item,

@@ -46,6 +46,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -191,25 +194,30 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val showApplySheet: Boolean
     )
 
-    val uiState: StateFlow<CleanSpaceUiState> = combine(
+    private data class AnalysisKey(
+        val sensitivity: Sensitivity,
+        val includeHiddenFolders: Boolean,
+        val lastCleanupCompletedMillis: Long?
+    )
+
+    private val analysisFlow = combine(
         dbFlow,
-        settingsStore.settings,
-        uiControlsFlow,
-        combine(_appUsage, _newOnly, _shrinkProgress, _monthSortNewest, db.trashEntryDao().observePermanentlyFreedBytes()) { apps, newOnly, shrink, newest, freed ->
-            ExtraBundle(apps, newOnly, shrink, newest, freed)
-        },
-        combine(_cloudTestPhoto, _cloudTestBatchId) { p, b -> p to b }
-    ) { bundle, settings, controls, extra, (cloudPhoto, cloudBatch) ->
+        settingsStore.settings.map {
+            AnalysisKey(it.sensitivity, it.includeHiddenFolders, it.lastCleanupCompletedMillis)
+        }.distinctUntilChanged(),
+        _appUsage,
+        _newOnly
+    ) { bundle, key, apps, newOnly ->
         val snap = DetectionEngine.analyzeLibrary(
             allItems = bundle.items,
             decisions = bundle.decisions,
             doneMonths = bundle.doneMonths,
-            appUsage = extra.apps,
-            sensitivity = settings.sensitivity,
+            appUsage = apps,
+            sensitivity = key.sensitivity,
             isFullFlavor = BuildConfig.IS_FULL_FLAVOR,
-            includeHiddenFolders = settings.includeHiddenFolders,
+            includeHiddenFolders = key.includeHiddenFolders,
             nowMillis = System.currentTimeMillis(),
-            onlyNewSinceMillis = if (extra.newOnly) settings.lastCleanupCompletedMillis else null
+            onlyNewSinceMillis = if (newOnly) key.lastCleanupCompletedMillis else null
         )
 
         // Seed pre-selections ONCE from the only 2 allowed categories:
@@ -229,6 +237,18 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        Triple(bundle, bundle.items.associateBy { it.id }, snap)
+    }.flowOn(Dispatchers.Default)
+
+    val uiState: StateFlow<CleanSpaceUiState> = combine(
+        analysisFlow,
+        settingsStore.settings,
+        uiControlsFlow,
+        combine(_newOnly, _shrinkProgress, _monthSortNewest, db.trashEntryDao().observePermanentlyFreedBytes()) { newOnly, shrink, newest, freed ->
+            ExtraBundle(newOnly, shrink, newest, freed)
+        },
+        combine(_cloudTestPhoto, _cloudTestBatchId) { p, b -> p to b }
+    ) { (bundle, itemsById, snap), settings, controls, extra, (cloudPhoto, cloudBatch) ->
         val resolvedScreen = if (!settings.setupCompleted && controls.screen == AppScreen.Home) {
             AppScreen.Setup
         } else controls.screen
@@ -238,10 +258,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             homeTab = controls.homeTab,
             isScanning = controls.isScanning,
             settings = settings,
-            allItemsById = bundle.items.associateBy { it.id },
+            allItemsById = itemsById,
             decisions = bundle.decisions,
             snapshot = snap,
-            selectedForRemoval = controls.selected.filter { it in bundle.items.associateBy { item -> item.id } }.toSet(),
+            selectedForRemoval = controls.selected.filter { it in itemsById }.toSet(),
             activeTrash = bundle.activeTrash,
             batches = bundle.batches,
             permanentlyFreedBytes = extra.freedBytes,
@@ -257,7 +277,6 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanSpaceUiState())
 
     private data class ExtraBundle(
-        val apps: List<com.cleanspace.core.model.AppUsageInfo>,
         val newOnly: Boolean,
         val shrink: ShrinkProgressState?,
         val monthSortNewest: Boolean,
