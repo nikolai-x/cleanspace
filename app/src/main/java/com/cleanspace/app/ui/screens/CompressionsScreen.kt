@@ -308,7 +308,7 @@ fun CompressionsScreen(
         MediaPreviewDialog(
             item = item,
             isSelected = false,
-            onToggleSelect = {},
+            onToggleSelect = null,
             onDismiss = { previewItem = null },
             onShrinkVideo = null
         )

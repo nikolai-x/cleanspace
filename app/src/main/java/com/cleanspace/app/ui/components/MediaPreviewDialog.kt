@@ -9,12 +9,21 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,11 +39,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
@@ -48,6 +64,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +74,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,7 +97,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.cleanspace.app.ui.Formatters
@@ -88,6 +110,7 @@ import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.VideoCompressionEstimator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -114,7 +137,7 @@ fun MediaPreviewDialog(
     item: MediaItem,
     isSelected: Boolean,
     onDismiss: () -> Unit,
-    onToggleSelect: () -> Unit,
+    onToggleSelect: (() -> Unit)? = null,
     onProtect: (() -> Unit)? = null,
     onShrinkVideo: (() -> Unit)? = null
 ) {
@@ -126,36 +149,39 @@ fun MediaPreviewDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
             dismissOnBackPress = true,
             dismissOnClickOutside = false
         )
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF090D0C)
+            color = Color(0xFF071014),
+            contentColor = MaterialTheme.colorScheme.onBackground
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
             ) {
-                // Top bar
+                // Sleek frosted top bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
+                    FrostedIconButton(
+                        icon = Icons.Default.Close,
+                        contentDescription = "Close",
+                        onClick = onDismiss
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = item.displayName,
                             style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -167,21 +193,29 @@ fun MediaPreviewDialog(
                                 append(" · ${Formatters.formatShortDate(DateAndSourceRules.effectiveDateMillis(item))}")
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = { openItemExternally(context, item) }) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.OpenInNew,
-                            contentDescription = "Open in external app",
-                            tint = Color.White
+                    if (onProtect != null) {
+                        FrostedIconButton(
+                            icon = Icons.Default.Lock,
+                            contentDescription = "Protect forever",
+                            onClick = {
+                                onProtect()
+                                onDismiss()
+                            }
                         )
                     }
+                    FrostedIconButton(
+                        icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = "Open in external app",
+                        onClick = { openItemExternally(context, item) }
+                    )
                 }
 
-                // Main media stage
+                // Main media stage (video includes its own clean custom controls above the bottom dock)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -192,6 +226,7 @@ fun MediaPreviewDialog(
                         item.type == MediaType.VIDEO -> {
                             InlineVideoPlayer(
                                 uri = item.uri,
+                                fallbackDurationMs = item.durationMillis,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -218,89 +253,133 @@ fun MediaPreviewDialog(
                     }
                 }
 
-                // Bottom metadata & actions
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF111816))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                // Clean frosted bottom dock (at most 2 well-spaced, single-line buttons — never cramped!)
+                Surface(
+                    color = ext.panelMid.copy(alpha = 0.96f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    border = BorderStroke(1.dp, ext.glassBorderBright),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (item.folderPath.isNotBlank()) {
-                        val loc = Formatters.friendlyLocation(item.folderPath)
-                        Text(
-                            text = "${loc.title} · ${loc.breadcrumb}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (onProtect != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    onProtect()
-                                    onDismiss()
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
-                            ) {
-                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Protect")
-                            }
-                        }
-                        if (item.type == MediaType.VIDEO && onShrinkVideo != null) {
-                            val quickEst = remember(item.id) {
-                                VideoCompressionEstimator.estimate(item, VideoCompressionEstimator.recommendedTarget(item))
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    onDismiss()
-                                    onShrinkVideo()
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
-                            ) {
-                                Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
-                                    else "Shrink"
-                                )
-                            }
-                        } else if (item.type == MediaType.FILE) {
-                            OutlinedButton(
-                                onClick = { openItemExternally(context, item) },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
-                            ) {
-                                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Open")
-                            }
-                        }
-                        Button(
-                            onClick = onToggleSelect,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isSelected) ext.success else ext.danger,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                if (isSelected) Icons.Default.Check else Icons.Outlined.DeleteOutline,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                        if (item.folderPath.isNotBlank()) {
+                            val loc = remember(item.folderPath) { Formatters.friendlyLocation(item.folderPath) }
+                            Text(
+                                text = "${loc.title} · ${loc.breadcrumb}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isSelected) "Selected for trash" else "Select for trash")
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (item.type == MediaType.VIDEO && onShrinkVideo != null) {
+                                val quickEst = remember(item.id) {
+                                    VideoCompressionEstimator.estimate(
+                                        item,
+                                        VideoCompressionEstimator.recommendedTarget(item)
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onShrinkVideo()
+                                    },
+                                    shape = RoundedCornerShape(15.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1.15f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (quickEst.likelyWorthwhile) {
+                                            "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
+                                        } else {
+                                            "Shrink"
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            } else if (item.type == MediaType.FILE) {
+                                OutlinedButton(
+                                    onClick = { openItemExternally(context, item) },
+                                    shape = RoundedCornerShape(15.dp),
+                                    border = BorderStroke(1.dp, ext.glassBorderBright),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Open", maxLines = 1, softWrap = false)
+                                }
+                            }
+
+                            if (onToggleSelect != null) {
+                                Button(
+                                    onClick = onToggleSelect,
+                                    shape = RoundedCornerShape(15.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isSelected) Color(0xFF2B7A72) else Color(0xFFA94D58),
+                                        contentColor = Color(0xFFF6FFFD)
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(
+                                        if (isSelected) Icons.Default.Check else Icons.Outlined.DeleteOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isSelected) "In trash" else "Trash",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            } else if (item.type == MediaType.VIDEO && onShrinkVideo == null) {
+                                OutlinedButton(
+                                    onClick = { openItemExternally(context, item) },
+                                    shape = RoundedCornerShape(15.dp),
+                                    border = BorderStroke(1.dp, ext.glassBorderBright),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Open in external player", maxLines = 1, softWrap = false)
+                                }
+                            }
                         }
                     }
                 }
@@ -365,7 +444,7 @@ private fun InlinePdfPreviewStage(
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         when {
-            loading -> CircularProgressIndicator(color = Color.White)
+            loading -> CircularProgressIndicator(color = CleanSpaceTheme.extended.success)
             failed || pageBitmap == null -> {
                 FileInfoStage(item = item, onOpenExternally = onOpenExternally)
             }
@@ -389,7 +468,7 @@ private fun InlinePdfPreviewStage(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .graphicsLayer(
                                 scaleX = scale,
                                 scaleY = scale,
@@ -402,7 +481,8 @@ private fun InlinePdfPreviewStage(
                 if (pageCount > 1) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = Color.Black.copy(alpha = 0.74f),
+                        color = CleanSpaceTheme.extended.panelMid.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, CleanSpaceTheme.extended.glassBorderBright),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 14.dp)
@@ -467,26 +547,27 @@ private fun FileInfoStage(
             modifier = Modifier
                 .size(72.dp)
                 .clip(RoundedCornerShape(20.dp))
-                .background(Color.White.copy(alpha = 0.1f)),
+                .background(CleanSpaceTheme.extended.panelTop)
+                .border(1.dp, CleanSpaceTheme.extended.glassBorderBright, RoundedCornerShape(20.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
+            Icon(icon, contentDescription = null, tint = CleanSpaceTheme.extended.success, modifier = Modifier.size(36.dp))
         }
         Text(
             text = item.displayName,
             style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
         )
         Text(
             text = "${Formatters.formatBytes(item.sizeBytes)} · ${Formatters.friendlyLocation(item.folderPath).breadcrumb}",
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.72f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
         Button(
             onClick = onOpenExternally,
-            shape = RoundedCornerShape(12.dp)
+            shape = RoundedCornerShape(14.dp)
         ) {
             Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
@@ -495,12 +576,20 @@ private fun FileInfoStage(
     }
 }
 
+/**
+ * Custom Compose-native video player powered by ExoPlayer with frosted sea-glass controls
+ * (replaces Media3's clunky XML controller so layout never clips or looks broken).
+ */
+@OptIn(UnstableApi::class)
 @Composable
 fun InlineVideoPlayer(
     uri: String,
+    fallbackDurationMs: Long = 0L,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val ext = CleanSpaceTheme.extended
+
     val exoPlayer = remember(uri) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(ExoMediaItem.fromUri(Uri.parse(uri)))
@@ -509,30 +598,321 @@ fun InlineVideoPlayer(
         }
     }
 
+    var isPlaying by remember(uri) { mutableStateOf(true) }
+    var isBuffering by remember(uri) { mutableStateOf(true) }
+    var isEnded by remember(uri) { mutableStateOf(false) }
+    var isMuted by remember(uri) { mutableStateOf(false) }
+    var speedIndex by remember(uri) { mutableIntStateOf(1) } // 0=0.5x, 1=1x, 2=1.5x, 3=2x
+    val speeds = remember { listOf(0.5f, 1.0f, 1.5f, 2.0f) }
+    val speedLabels = remember { listOf("0.5×", "1×", "1.5×", "2×") }
+
+    var durationMs by remember(uri) { mutableLongStateOf(fallbackDurationMs.coerceAtLeast(0L)) }
+    var positionMs by remember(uri) { mutableLongStateOf(0L) }
+    var isScrubbing by remember(uri) { mutableStateOf(false) }
+    var scrubFraction by remember(uri) { mutableFloatStateOf(0f) }
+    var showCenterControls by remember(uri) { mutableStateOf(false) }
+
     DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                if (!playing) showCenterControls = true
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                isEnded = playbackState == Player.STATE_ENDED
+                if (isEnded) showCenterControls = true
+                val d = exoPlayer.duration
+                if (d > 0L) durationMs = d
+            }
+        }
+        exoPlayer.addListener(listener)
         onDispose {
+            exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
     }
 
-    AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                player = exoPlayer
-                useController = true
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
+    // Smooth 200ms progress polling while playing
+    LaunchedEffect(exoPlayer, isScrubbing) {
+        while (true) {
+            if (!isScrubbing) {
+                val d = exoPlayer.duration
+                if (d > 0L) durationMs = d
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            }
+            delay(200L)
+        }
+    }
+
+    // Auto-hide center overlay controls 2.8s after tapping while playing
+    LaunchedEffect(showCenterControls, isPlaying, isEnded) {
+        if (showCenterControls && isPlaying && !isEnded) {
+            delay(2800L)
+            showCenterControls = false
+        }
+    }
+
+    fun togglePlayPause() {
+        if (isEnded) {
+            exoPlayer.seekTo(0L)
+            exoPlayer.playWhenReady = true
+            exoPlayer.play()
+        } else if (exoPlayer.isPlaying) {
+            exoPlayer.pause()
+        } else {
+            exoPlayer.play()
+        }
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
+        exoPlayer.seekTo(target)
+        positionMs = target
+    }
+
+    Column(modifier = modifier) {
+        // Pure video canvas + floating center play/pause/skip overlay
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    showCenterControls = !showCenterControls
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = exoPlayer
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { view ->
+                    if (view.player !== exoPlayer) {
+                        view.player = exoPlayer
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    color = ext.success,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(44.dp)
                 )
             }
-        },
-        update = { view ->
-            if (view.player !== exoPlayer) {
-                view.player = exoPlayer
+
+            AnimatedVisibility(
+                visible = (showCenterControls || !isPlaying || isEnded) && !isBuffering,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(22.dp)
+                ) {
+                    Surface(
+                        onClick = { seekBy(-5_000L) },
+                        shape = CircleShape,
+                        color = ext.panelMid.copy(alpha = 0.80f),
+                        border = BorderStroke(1.dp, ext.glassBorderBright),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.Replay5,
+                                contentDescription = "Rewind 5 seconds",
+                                tint = Color(0xFFF3FCFA),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { togglePlayPause() },
+                        shape = CircleShape,
+                        color = ext.panelTop.copy(alpha = 0.88f),
+                        border = BorderStroke(1.5.dp, ext.success.copy(alpha = 0.65f)),
+                        modifier = Modifier.size(68.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = when {
+                                    isEnded -> Icons.Default.Replay
+                                    isPlaying -> Icons.Default.Pause
+                                    else -> Icons.Default.PlayArrow
+                                },
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = Color(0xFFF5FFFD),
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { seekBy(5_000L) },
+                        shape = CircleShape,
+                        color = ext.panelMid.copy(alpha = 0.80f),
+                        border = BorderStroke(1.dp, ext.glassBorderBright),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.Forward5,
+                                contentDescription = "Forward 5 seconds",
+                                tint = Color(0xFFF3FCFA),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                }
             }
-        },
-        modifier = modifier
-    )
+        }
+
+        // Sleek frosted sea-glass scrub & playback bar sitting cleanly above the bottom dock
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = ext.panelMid.copy(alpha = 0.88f),
+            border = BorderStroke(1.dp, ext.glassBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val displayPosMs = if (isScrubbing) (scrubFraction * durationMs).toLong() else positionMs
+                val sliderValue = if (isScrubbing) {
+                    scrubFraction
+                } else if (durationMs > 0L) {
+                    (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = formatPlayerClock(displayPosMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Slider(
+                        value = sliderValue,
+                        onValueChange = { frac ->
+                            isScrubbing = true
+                            scrubFraction = frac
+                        },
+                        onValueChangeFinished = {
+                            val target = (scrubFraction * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+                            exoPlayer.seekTo(target)
+                            positionMs = target
+                            isScrubbing = false
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = ext.success,
+                            activeTrackColor = ext.success,
+                            inactiveTrackColor = Color(0xFF28424A)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = formatPlayerClock(durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IconButton(
+                            onClick = { togglePlayPause() },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    isEnded -> Icons.Default.Replay
+                                    isPlaying -> Icons.Default.Pause
+                                    else -> Icons.Default.PlayArrow
+                                },
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = ext.success,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                isMuted = !isMuted
+                                exoPlayer.volume = if (isMuted) 0f else 1f
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute" else "Mute",
+                                tint = if (isMuted) ext.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = {
+                            speedIndex = (speedIndex + 1) % speeds.size
+                            exoPlayer.setPlaybackSpeed(speeds[speedIndex])
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (speedIndex == 1) Color(0xFF0E1D22).copy(alpha = 0.7f) else ext.successContainer,
+                        border = BorderStroke(
+                            1.dp,
+                            if (speedIndex == 1) ext.glassBorder else ext.success.copy(alpha = 0.45f)
+                        )
+                    ) {
+                        Text(
+                            text = speedLabels[speedIndex],
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (speedIndex == 1) MaterialTheme.colorScheme.onSurfaceVariant else ext.success,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatPlayerClock(millis: Long): String {
+    val totalSec = (millis / 1000L).coerceAtLeast(0L)
+    val hrs = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return if (hrs > 0L) "%d:%02d:%02d".format(hrs, mins, secs) else "%d:%02d".format(mins, secs)
 }
 
 @Composable
@@ -574,7 +954,8 @@ private fun ZoomablePhotoStage(
                     offset = Offset.Zero
                 },
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.65f),
+                color = CleanSpaceTheme.extended.panelMid.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, CleanSpaceTheme.extended.glassBorderBright),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(14.dp)
