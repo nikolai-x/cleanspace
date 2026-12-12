@@ -2,6 +2,7 @@ package com.cleanspace.app.ui.screens
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,8 +15,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +61,8 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.GradientActionButton
+import com.cleanspace.app.ui.components.LuminousPanel
 import com.cleanspace.app.ui.components.StatusPill
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.BackupAnswer
@@ -80,17 +86,20 @@ fun SetupScreen(
     var showCloudSection by remember { mutableStateOf(state.cloudTestPhoto != null) }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         bottomBar = {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shadowElevation = 6.dp
+                color = ext.panelMid.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                border = BorderStroke(1.dp, ext.glassBorder),
+                shadowElevation = 10.dp
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (!state.hasAnyScanPermission) {
                         Text(
@@ -99,19 +108,13 @@ fun SetupScreen(
                             color = ext.warning
                         )
                     }
-                    Button(
+                    GradientActionButton(
+                        text = if (state.hasAnyScanPermission) "Scan & Start CleanSpace" else "Grant permission to continue",
                         onClick = onFinishSetup,
                         enabled = state.hasAnyScanPermission,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                    ) {
-                        Text(
-                            if (state.hasAnyScanPermission) "Scan & Start CleanSpace" else "Grant permission to continue",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
+                        showTrailingArrow = state.hasAnyScanPermission,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -119,20 +122,21 @@ fun SetupScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // Welcome hero
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .size(58.dp)
+                        .clip(RoundedCornerShape(18.dp))
                         .background(
                             Brush.linearGradient(
-                                listOf(MaterialTheme.colorScheme.primary, ext.teal)
+                                listOf(ext.actionStart, ext.actionMid, ext.actionEnd)
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -140,13 +144,13 @@ fun SetupScreen(
                     Icon(
                         imageVector = Icons.Outlined.AutoAwesome,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(28.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
                 Text(
-                    "Free up space safely",
-                    style = MaterialTheme.typography.headlineMedium
+                    "Free up space calmly",
+                    style = MaterialTheme.typography.headlineLarge
                 )
                 Text(
                     "CleanSpace finds duplicates, huge videos, blurry shots, and old clutter — and lets you review everything fast.",
@@ -176,9 +180,9 @@ fun SetupScreen(
             }
 
             // Step 1: Permissions with live status pills
-            CleanCard(modifier = Modifier.fillMaxWidth()) {
+            LuminousPanel(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Text(

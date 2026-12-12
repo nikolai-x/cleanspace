@@ -7,12 +7,14 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -48,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -55,6 +58,7 @@ import com.cleanspace.app.ui.AppScreen
 import com.cleanspace.app.ui.CleanSpaceViewModel
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.UiEvent
+import com.cleanspace.app.ui.components.CalmBackdrop
 import com.cleanspace.app.ui.screens.ApplyConfirmationSheet
 import com.cleanspace.app.ui.screens.BiggestAppsScreen
 import com.cleanspace.app.ui.screens.BrowseMediaScreen
@@ -147,7 +151,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
 
         setContent {
             CleanSpaceTheme {
@@ -193,53 +200,57 @@ class MainActivity : ComponentActivity() {
                     state.screen !is AppScreen.Trash &&
                     state.screen !is AppScreen.Compare
 
-                Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    bottomBar = {
-                        if (showSelectionBar) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                tonalElevation = 4.dp,
-                                shadowElevation = 10.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .navigationBarsPadding()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CalmBackdrop()
+                    Scaffold(
+                        containerColor = Color.Transparent,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        bottomBar = {
+                            if (showSelectionBar) {
+                                Surface(
+                                    color = CleanSpaceTheme.extended.panelMid.copy(alpha = 0.96f),
+                                    border = BorderStroke(1.dp, CleanSpaceTheme.extended.glassBorderBright),
+                                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                                    shadowElevation = 12.dp
                                 ) {
-                                    Button(
-                                        onClick = { viewModel.openApplySheet() },
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = CleanSpaceTheme.extended.danger
-                                        ),
+                                    Row(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
+                                            .fillMaxWidth()
+                                            .navigationBarsPadding()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            Icons.Outlined.DeleteOutline,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            "Trash ${state.selectedForRemoval.size} (${Formatters.formatBytes(state.selectedBytes)})"
-                                        )
-                                    }
-                                    IconButton(onClick = viewModel::clearSelection) {
-                                        Icon(Icons.Default.Close, contentDescription = "Clear selection")
+                                        Button(
+                                            onClick = { viewModel.openApplySheet() },
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFFA94D58),
+                                                contentColor = Color(0xFFFFF5F6)
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(50.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.DeleteOutline,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "Trash ${state.selectedForRemoval.size} (${Formatters.formatBytes(state.selectedBytes)})"
+                                            )
+                                        }
+                                        IconButton(onClick = viewModel::clearSelection) {
+                                            Icon(Icons.Default.Close, contentDescription = "Clear selection", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                ) { outerPadding ->
+                    ) { outerPadding ->
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -427,6 +438,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
                 }
             }
         }

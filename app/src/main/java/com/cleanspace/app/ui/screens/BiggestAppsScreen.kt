@@ -158,10 +158,10 @@ fun BiggestAppsScreen(
     val hasExactStats = remember(allApps) { allApps.any { it.hasExactStorageStats } }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = {
                     Column {
                         Text("Biggest apps", style = MaterialTheme.typography.titleLarge)

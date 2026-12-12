@@ -1,14 +1,26 @@
 package com.cleanspace.app.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +42,8 @@ import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Screenshot
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,15 +54,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
 
@@ -57,6 +81,513 @@ data class CategoryVisual(
     val accent: Color,
     val container: Color
 )
+
+data class NavTabItem(
+    val label: String,
+    val icon: ImageVector,
+    val badgeCount: Int = 0
+)
+
+/**
+ * Calm atmospheric backdrop inspired by StudyBackdrop:
+ * deep twilight sea-slate gradient + 3 soft radial mist auras + 2 delicate silk light ribbons.
+ */
+@Composable
+fun CalmBackdrop(modifier: Modifier = Modifier) {
+    val ext = CleanSpaceTheme.extended
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+
+        // Base twilight sea-slate gradient
+        drawRect(
+            brush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to ext.bgTop,
+                    0.38f to ext.bgMid,
+                    1.0f to ext.bgDeep
+                )
+            )
+        )
+
+        // Top-left soft sage mist aura
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF56B89E).copy(alpha = 0.16f),
+                    Color(0xFF2D6E64).copy(alpha = 0.05f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.18f, h * 0.07f),
+                radius = w * 0.72f
+            ),
+            radius = w * 0.72f,
+            center = Offset(w * 0.18f, h * 0.07f)
+        )
+
+        // Upper-right calm misty sky aura
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF66B2D1).copy(alpha = 0.13f),
+                    Color(0xFF2E5E76).copy(alpha = 0.04f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.86f, h * 0.19f),
+                radius = w * 0.62f
+            ),
+            radius = w * 0.62f,
+            center = Offset(w * 0.86f, h * 0.19f)
+        )
+
+        // Bottom gentle seafoam aura
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF4CA998).copy(alpha = 0.11f),
+                    Color(0xFF234F4E).copy(alpha = 0.03f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.50f, h * 0.94f),
+                radius = w * 0.78f
+            ),
+            radius = w * 0.78f,
+            center = Offset(w * 0.50f, h * 0.94f)
+        )
+
+        // Whisper-soft top silk light ribbon
+        val topRibbon = Path().apply {
+            moveTo(w * 0.34f, h * 0.19f)
+            cubicTo(w * 0.56f, h * 0.13f, w * 0.76f, h * 0.17f, w * 1.04f, h * 0.09f)
+        }
+        val topBrush = Brush.horizontalGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color(0xFF7AD2BC).copy(alpha = 0.14f),
+                Color(0xFF9AD2EA).copy(alpha = 0.12f),
+                Color.Transparent
+            )
+        )
+        drawPath(topRibbon, brush = topBrush, style = Stroke(width = 22.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(
+            topRibbon,
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color(0xFF9CE3CF).copy(alpha = 0.24f),
+                    Color(0xFFB4E1F4).copy(alpha = 0.20f),
+                    Color.Transparent
+                )
+            ),
+            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+        )
+
+        // Whisper-soft lower silk wave
+        val bottomRibbon = Path().apply {
+            moveTo(-w * 0.05f, h * 0.93f)
+            cubicTo(w * 0.25f, h * 0.86f, w * 0.62f, h * 0.95f, w * 1.06f, h * 0.83f)
+        }
+        drawPath(
+            bottomRibbon,
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color(0xFF69C3B0).copy(alpha = 0.11f),
+                    Color(0xFF8CCAE2).copy(alpha = 0.10f),
+                    Color.Transparent
+                )
+            ),
+            style = Stroke(width = 24.dp.toPx(), cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+fun LuminousPanel(
+    modifier: Modifier = Modifier,
+    cornerRadiusDp: Int = 26,
+    borderColor: Color = CleanSpaceTheme.extended.glassBorderBright,
+    content: @Composable () -> Unit
+) {
+    val ext = CleanSpaceTheme.extended
+    val shape = RoundedCornerShape(cornerRadiusDp.dp)
+    Box(
+        modifier = modifier
+            .shadow(elevation = 10.dp, shape = shape, ambientColor = Color(0xFF040A0C), spotColor = Color(0xFF040A0C))
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(ext.panelTop, ext.panelMid, ext.panelBottom),
+                    start = Offset(0f, 0f),
+                    end = Offset(800f, 900f)
+                )
+            )
+            .border(1.dp, borderColor, shape)
+    ) {
+        content()
+    }
+}
+
+@Composable
+fun GradientActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
+    showTrailingArrow: Boolean = true
+) {
+    val ext = CleanSpaceTheme.extended
+    val shape = RoundedCornerShape(18.dp)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .shadow(
+                elevation = if (enabled) 8.dp else 0.dp,
+                shape = shape,
+                ambientColor = Color(0xFF071A19),
+                spotColor = Color(0xFF071A19)
+            )
+            .clip(shape)
+            .background(
+                if (enabled) {
+                    Brush.horizontalGradient(
+                        colors = listOf(ext.actionStart, ext.actionMid, ext.actionEnd)
+                    )
+                } else {
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.surfaceContainerHigh,
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        )
+                    )
+                }
+            )
+            .border(
+                width = 1.dp,
+                color = if (enabled) Color.White.copy(alpha = 0.22f) else ext.glassBorder,
+                shape = shape
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        if (enabled) {
+            // Soft glossy top sheen
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.52f)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.20f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = if (enabled) Color(0xFFF3FCFA) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                fontSize = 15.sp,
+                color = if (enabled) Color(0xFFF3FCFA) else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (showTrailingArrow && enabled) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = Color(0xFFF3FCFA),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Circular storage gauge inspired by language-app's SessionRing.
+ */
+@Composable
+fun StorageRing(
+    usedFraction: Float,
+    reclaimableFraction: Float,
+    centerValue: String,
+    centerCaption: String,
+    modifier: Modifier = Modifier,
+    sizeDp: Int = 82
+) {
+    val ext = CleanSpaceTheme.extended
+    val animUsed by animateFloatAsState(
+        targetValue = usedFraction.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "storageRingUsed"
+    )
+    val ringColor = when {
+        usedFraction > 0.90f -> ext.danger
+        usedFraction > 0.78f -> ext.warning
+        else -> ext.blue
+    }
+
+    Box(
+        modifier = modifier.size(sizeDp.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val stroke = 7.dp.toPx()
+            val inset = stroke / 2f
+            val arcSize = Size(size.width - stroke, size.height - stroke)
+            val topLeft = Offset(inset, inset)
+
+            // Soft inner backdrop
+            drawCircle(
+                color = Color(0xFF0E1C21).copy(alpha = 0.65f),
+                radius = (size.minDimension / 2f) - stroke
+            )
+
+            // Track
+            drawArc(
+                color = Color(0xFF28424A),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = stroke, cap = StrokeCap.Round)
+            )
+
+            // Used arc
+            if (animUsed > 0.01f) {
+                drawArc(
+                    color = ringColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * animUsed,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                )
+            }
+
+            // Reclaimable sage highlight segment at end of used arc
+            val recSweep = (360f * reclaimableFraction.coerceIn(0f, animUsed)).coerceAtLeast(
+                if (reclaimableFraction > 0.005f) 10f else 0f
+            )
+            if (recSweep > 0f) {
+                drawArc(
+                    color = ext.success,
+                    startAngle = -90f + (360f * animUsed) - recSweep,
+                    sweepAngle = recSweep,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = centerValue,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = centerCaption,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun FrostedIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val ext = CleanSpaceTheme.extended
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = ext.glassSurface,
+        border = BorderStroke(1.dp, ext.glassBorder),
+        modifier = modifier.size(42.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Floating frosted sea-glass pill tab bar inspired by language-app's TabGlass.
+ */
+@Composable
+fun FloatingGlassNavBar(
+    items: List<NavTabItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = CleanSpaceTheme.extended
+    val shape = RoundedCornerShape(28.dp)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .height(66.dp)
+            .shadow(
+                elevation = 14.dp,
+                shape = shape,
+                ambientColor = Color(0xFF030A0C),
+                spotColor = Color(0xFF030A0C)
+            )
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xF51F373E),
+                        Color(0xF5132429),
+                        Color(0xF51A2F36)
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(700f, 220f)
+                )
+            )
+            .border(1.dp, ext.glassBorderBright, shape)
+    ) {
+        val tabWidth = maxWidth / items.size.coerceAtLeast(1)
+        val indicatorOffset by animateDpAsState(
+            targetValue = tabWidth * selectedIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0)),
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "navTabSlide"
+        )
+
+        // Sliding calm sage radial glow + luminous bottom pill indicator
+        if (selectedIndex in items.indices) {
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(tabWidth)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                ext.success.copy(alpha = 0.28f),
+                                ext.teal.copy(alpha = 0.10f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width / 2f, size.height * 0.72f),
+                            radius = size.width * 0.56f
+                        ),
+                        radius = size.width * 0.56f,
+                        center = Offset(size.width / 2f, size.height * 0.72f)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 3.dp)
+                        .width(30.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(ext.success)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEachIndexed { index, item ->
+                val isSelected = index == selectedIndex
+                val tint = if (isSelected) Color(0xFFF3FCFA) else Color(0xFFA8C1C3)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelect(index) }
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    if (item.badgeCount > 0) {
+                        BadgedBox(
+                            badge = {
+                                Badge(
+                                    containerColor = ext.danger,
+                                    contentColor = Color(0xFF280B10)
+                                ) {
+                                    Text("${item.badgeCount}")
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = item.label,
+                                tint = tint,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = tint,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = tint,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun categoryVisualFor(card: CleanupCard): CategoryVisual {
@@ -84,13 +615,13 @@ fun cardDependsOnDeepAnalysis(card: CleanupCard): Boolean = when (card) {
 @Composable
 fun CleanCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    containerColor: Color = CleanSpaceTheme.extended.glassSurface,
     borderColor: Color = CleanSpaceTheme.extended.cardBorder,
     content: @Composable () -> Unit
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor),
         border = BorderStroke(1.dp, borderColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -103,21 +634,22 @@ fun CleanCard(
 fun CategoryIconTile(
     card: CleanupCard,
     modifier: Modifier = Modifier,
-    sizeDp: Int = 44
+    sizeDp: Int = 46
 ) {
     val visual = categoryVisualFor(card)
     Box(
         modifier = modifier
             .size(sizeDp.dp)
-            .clip(RoundedCornerShape(13.dp))
-            .background(visual.container),
+            .clip(RoundedCornerShape(14.dp))
+            .background(visual.container)
+            .border(1.dp, visual.accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = visual.icon,
             contentDescription = null,
             tint = visual.accent,
-            modifier = Modifier.size((sizeDp * 0.52f).dp)
+            modifier = Modifier.size((sizeDp * 0.50f).dp)
         )
     }
 }
@@ -139,7 +671,7 @@ fun CompactTag(
             style = MaterialTheme.typography.labelSmall,
             color = contentColor,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.5.dp)
         )
     }
 }
@@ -156,7 +688,8 @@ fun StatusPill(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = bg
+        color = bg,
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.3f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -200,8 +733,8 @@ fun LiveAnalysisBanner(
 
     CleanCard(
         modifier = modifier.fillMaxWidth(),
-        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        containerColor = ext.successContainer.copy(alpha = 0.65f),
+        borderColor = ext.success.copy(alpha = 0.35f)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -214,7 +747,7 @@ fun LiveAnalysisBanner(
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.2.dp,
-                    color = MaterialTheme.colorScheme.primary
+                    color = ext.success
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -226,7 +759,7 @@ fun LiveAnalysisBanner(
                         text = if (isScanning) {
                             "Indexing photos, videos, and files"
                         } else {
-                            "Checking duplicates, blur & bursts ($analyzedCount of $totalMediaCount) — results update live"
+                            "Checking duplicates, blur & bursts ($analyzedCount of $totalMediaCount) — updating live"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -246,6 +779,8 @@ fun LiveAnalysisBanner(
                         .fillMaxWidth()
                         .height(5.dp)
                         .clip(RoundedCornerShape(999.dp)),
+                    color = ext.success,
+                    trackColor = Color(0xFF213C37),
                     strokeCap = StrokeCap.Round
                 )
             } else {
@@ -255,6 +790,8 @@ fun LiveAnalysisBanner(
                         .fillMaxWidth()
                         .height(5.dp)
                         .clip(RoundedCornerShape(999.dp)),
+                    color = ext.success,
+                    trackColor = Color(0xFF213C37),
                     strokeCap = StrokeCap.Round
                 )
             }
@@ -270,6 +807,7 @@ fun EmptyStateView(
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null
 ) {
+    val ext = CleanSpaceTheme.extended
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -279,15 +817,16 @@ fun EmptyStateView(
     ) {
         Box(
             modifier = Modifier
-                .size(64.dp)
+                .size(68.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .background(ext.panelTop)
+                .border(1.dp, ext.glassBorderBright, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = ext.success,
                 modifier = Modifier.size(30.dp)
             )
         }
@@ -331,11 +870,12 @@ fun FileTypeIconTile(
     Box(
         modifier = modifier
             .size(sizeDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(container),
+            .clip(RoundedCornerShape(14.dp))
+            .background(container)
+            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size((sizeDp * 0.52f).dp))
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size((sizeDp * 0.50f).dp))
     }
 }
 
@@ -347,15 +887,16 @@ fun GuidedStepBanner(
     onNextStep: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ext = CleanSpaceTheme.extended
     CleanCard(
-        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+        containerColor = ext.panelTop.copy(alpha = 0.9f),
+        borderColor = ext.success.copy(alpha = 0.4f),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -364,19 +905,20 @@ fun GuidedStepBanner(
                     text = "Guided cleanup · Step $stepNumber of $totalSteps",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                    color = ext.success
                 )
                 Text(
                     text = nextLabel?.let { "Next up: $it" } ?: "Final step in this guided pass",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             TextButton(onClick = onNextStep) {
-                Text(if (nextLabel != null) "Next" else "Done")
+                Text(if (nextLabel != null) "Next" else "Done", color = ext.success)
                 Spacer(Modifier.width(3.dp))
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ext.success, modifier = Modifier.size(16.dp))
             }
         }
     }

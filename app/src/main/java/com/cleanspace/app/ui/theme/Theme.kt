@@ -1,10 +1,8 @@
 package com.cleanspace.app.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -16,6 +14,18 @@ import androidx.compose.ui.unit.sp
 
 @Immutable
 data class CleanSpaceExtendedColors(
+    val bgTop: Color,
+    val bgMid: Color,
+    val bgDeep: Color,
+    val panelTop: Color,
+    val panelMid: Color,
+    val panelBottom: Color,
+    val glassSurface: Color,
+    val glassBorder: Color,
+    val glassBorderBright: Color,
+    val actionStart: Color,
+    val actionMid: Color,
+    val actionEnd: Color,
     val success: Color,
     val successContainer: Color,
     val warning: Color,
@@ -35,144 +45,108 @@ data class CleanSpaceExtendedColors(
     val cardBorder: Color
 )
 
-private val LightExtended = CleanSpaceExtendedColors(
-    success = Color(0xFF0F8A62),
-    successContainer = Color(0xFFDFF6EC),
-    warning = Color(0xFFD97706),
-    warningContainer = Color(0xFFFEF3C7),
-    danger = Color(0xFFDC2626),
-    dangerContainer = Color(0xFFFEE2E2),
-    purple = Color(0xFF7C3AED),
-    purpleContainer = Color(0xFFEDE9FE),
-    blue = Color(0xFF2563EB),
-    blueContainer = Color(0xFFDBEAFE),
-    cyan = Color(0xFF0891B2),
-    cyanContainer = Color(0xFFCFFAFE),
-    teal = Color(0xFF0D9488),
-    tealContainer = Color(0xFFCCFBF1),
-    slate = Color(0xFF475569),
-    slateContainer = Color(0xFFE2E8F0),
-    cardBorder = Color(0xFFE2E8EC)
+/**
+ * Calm Nordic Sea-Mist & Deep Twilight Slate palette —
+ * inspired by luminous atmospheric dark-glass craft, tuned to soothing, low-glare tones.
+ */
+private val CalmSeaMistExtended = CleanSpaceExtendedColors(
+    bgTop = Color(0xFF14242A),
+    bgMid = Color(0xFF0E1B20),
+    bgDeep = Color(0xFF091216),
+    panelTop = Color(0xFF1D333A),
+    panelMid = Color(0xFF14242A),
+    panelBottom = Color(0xFF192D34),
+    glassSurface = Color(0xEB15252B),
+    glassBorder = Color(0xFF2B444D),
+    glassBorderBright = Color(0xFF3E606B),
+    actionStart = Color(0xFF2B7A72),
+    actionMid = Color(0xFF3A8F84),
+    actionEnd = Color(0xFF56A99C),
+    success = Color(0xFF8CD5B8),
+    successContainer = Color(0xFF1B3630),
+    warning = Color(0xFFE7C691),
+    warningContainer = Color(0xFF312A1F),
+    danger = Color(0xFFE8989B),
+    dangerContainer = Color(0xFF372026),
+    purple = Color(0xFFB3BAE8),
+    purpleContainer = Color(0xFF22273D),
+    blue = Color(0xFF8EC7E2),
+    blueContainer = Color(0xFF172F3C),
+    cyan = Color(0xFF8BD6DB),
+    cyanContainer = Color(0xFF163338),
+    teal = Color(0xFF82CFC2),
+    tealContainer = Color(0xFF173432),
+    slate = Color(0xFFA7BEC2),
+    slateContainer = Color(0xFF1F2F35),
+    cardBorder = Color(0xFF2B444D)
 )
 
-private val DarkExtended = CleanSpaceExtendedColors(
-    success = Color(0xFF34D399),
-    successContainer = Color(0xFF0E2F25),
-    warning = Color(0xFFFBBF24),
-    warningContainer = Color(0xFF33260C),
-    danger = Color(0xFFFB7185),
-    dangerContainer = Color(0xFF3A151E),
-    purple = Color(0xFFA78BFA),
-    purpleContainer = Color(0xFF241B3E),
-    blue = Color(0xFF60A5FA),
-    blueContainer = Color(0xFF132540),
-    cyan = Color(0xFF22D3EE),
-    cyanContainer = Color(0xFF0E2B35),
-    teal = Color(0xFF2DD4BF),
-    tealContainer = Color(0xFF0E2E2B),
-    slate = Color(0xFF94A3B8),
-    slateContainer = Color(0xFF1E293B),
-    cardBorder = Color(0xFF22302C)
-)
+val LocalCleanSpaceColors = staticCompositionLocalOf { CalmSeaMistExtended }
 
-val LocalCleanSpaceColors = staticCompositionLocalOf { LightExtended }
-
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF0D7A5F),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD2F4E7),
-    onPrimaryContainer = Color(0xFF05291F),
-    secondary = Color(0xFF3A5C52),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFDCEEE7),
-    onSecondaryContainer = Color(0xFF102A22),
-    tertiary = Color(0xFF2E5E7E),
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFD6EBF9),
-    onTertiaryContainer = Color(0xFF0B2538),
-    background = Color(0xFFF3F6F5),
-    onBackground = Color(0xFF0F171A),
-    surface = Color(0xFFF3F6F5),
-    onSurface = Color(0xFF0F171A),
-    surfaceVariant = Color(0xFFE4ECE9),
-    onSurfaceVariant = Color(0xFF4B5C57),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFFFFFF),
-    surfaceContainer = Color(0xFFF8FAFA),
-    surfaceContainerHigh = Color(0xFFEDF2F0),
-    surfaceContainerHighest = Color(0xFFE3EBE8),
-    outline = Color(0xFF9FB0AA),
-    outlineVariant = Color(0xFFDCE5E2),
-    error = Color(0xFFDC2626),
-    onError = Color.White,
-    errorContainer = Color(0xFFFEE2E2),
-    onErrorContainer = Color(0xFF7F1D1D)
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF34D399),
-    onPrimary = Color(0xFF03291E),
-    primaryContainer = Color(0xFF0F3D30),
-    onPrimaryContainer = Color(0xFFB7F7DF),
-    secondary = Color(0xFF9AC2B5),
-    onSecondary = Color(0xFF132D25),
-    secondaryContainer = Color(0xFF1C352E),
-    onSecondaryContainer = Color(0xFFD2ECE3),
-    tertiary = Color(0xFF7DD3FC),
-    onTertiary = Color(0xFF082738),
-    tertiaryContainer = Color(0xFF13364B),
-    onTertiaryContainer = Color(0xFFCDEEFF),
-    background = Color(0xFF0B1110),
-    onBackground = Color(0xFFEDF4F1),
-    surface = Color(0xFF0B1110),
-    onSurface = Color(0xFFEDF4F1),
-    surfaceVariant = Color(0xFF1A2522),
-    onSurfaceVariant = Color(0xFF97ACA5),
-    surfaceContainerLowest = Color(0xFF090E0D),
-    surfaceContainerLow = Color(0xFF121B19),
-    surfaceContainer = Color(0xFF16211F),
-    surfaceContainerHigh = Color(0xFF1C2A27),
-    surfaceContainerHighest = Color(0xFF23332F),
-    outline = Color(0xFF4E635D),
-    outlineVariant = Color(0xFF243430),
-    error = Color(0xFFFB7185),
-    onError = Color(0xFF3B0912),
-    errorContainer = Color(0xFF441621),
-    onErrorContainer = Color(0xFFFFD6DC)
+private val CalmDarkScheme = darkColorScheme(
+    primary = Color(0xFF8CD5B8),
+    onPrimary = Color(0xFF07261E),
+    primaryContainer = Color(0xFF1A3A35),
+    onPrimaryContainer = Color(0xFFD6F5E8),
+    secondary = Color(0xFF9AC5CE),
+    onSecondary = Color(0xFF0D252C),
+    secondaryContainer = Color(0xFF1B323A),
+    onSecondaryContainer = Color(0xFFD5ECF1),
+    tertiary = Color(0xFFB3BAE8),
+    onTertiary = Color(0xFF161A36),
+    tertiaryContainer = Color(0xFF232842),
+    onTertiaryContainer = Color(0xFFDCE0FA),
+    background = Color(0xFF091216),
+    onBackground = Color(0xFFF0F7F6),
+    surface = Color(0xFF0E1B20),
+    onSurface = Color(0xFFF0F7F6),
+    surfaceVariant = Color(0xFF1B2E35),
+    onSurfaceVariant = Color(0xFFB3C8CA),
+    surfaceContainerLowest = Color(0xFF081014),
+    surfaceContainerLow = Color(0xEB15252B),
+    surfaceContainer = Color(0xFF192B32),
+    surfaceContainerHigh = Color(0xFF21363E),
+    surfaceContainerHighest = Color(0xFF2A424B),
+    outline = Color(0xFF4C6A73),
+    outlineVariant = Color(0xFF2B444D),
+    error = Color(0xFFE8989B),
+    onError = Color(0xFF3A1217),
+    errorContainer = Color(0xFF3E2228),
+    onErrorContainer = Color(0xFFFFD9DB)
 )
 
 private val CleanSpaceTypography = Typography(
     headlineLarge = TextStyle(
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.5).sp
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 31.sp,
+        lineHeight = 37.sp,
+        letterSpacing = (-0.6).sp
     ),
     headlineMedium = TextStyle(
-        fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 25.sp,
+        lineHeight = 31.sp,
+        letterSpacing = (-0.4).sp
     ),
     headlineSmall = TextStyle(
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = (-0.2).sp
     ),
     titleLarge = TextStyle(
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp
+        fontWeight = FontWeight.Bold,
+        fontSize = 19.sp,
+        lineHeight = 25.sp
     ),
     titleMedium = TextStyle(
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 16.sp,
         lineHeight = 22.sp
     ),
     titleSmall = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
+        fontSize = 14.5.sp,
         lineHeight = 20.sp
     ),
     bodyLarge = TextStyle(
@@ -187,21 +161,21 @@ private val CleanSpaceTypography = Typography(
     ),
     bodySmall = TextStyle(
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
+        fontSize = 12.5.sp,
         lineHeight = 17.sp
     ),
     labelLarge = TextStyle(
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 14.sp,
         lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp
     )
@@ -214,13 +188,11 @@ object CleanSpaceTheme {
 
 @Composable
 fun CleanSpaceTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val extended = if (darkTheme) DarkExtended else LightExtended
-    CompositionLocalProvider(LocalCleanSpaceColors provides extended) {
+    CompositionLocalProvider(LocalCleanSpaceColors provides CalmSeaMistExtended) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
+            colorScheme = CalmDarkScheme,
             typography = CleanSpaceTypography,
             content = content
         )
