@@ -131,10 +131,11 @@ fun BiggestAppsScreen(
                 !app.packageName.lowercase().contains(q)
             ) return@filter false
 
+            val lastOpened = app.lastOpenedMillis
             when (filterMode) {
                 AppFilterMode.ALL -> true
                 AppFilterMode.BIG_CACHE -> app.cacheBytes >= 100L * mb
-                AppFilterMode.UNUSED_90D -> app.lastOpenedMillis != null && app.lastOpenedMillis < unusedCutoff
+                AppFilterMode.UNUSED_90D -> lastOpened != null && lastOpened < unusedCutoff
                 AppFilterMode.LARGE_500MB -> app.totalBytes >= 500L * mb
             }
         }
@@ -152,7 +153,7 @@ fun BiggestAppsScreen(
     val totalFilteredBytes = remember(filteredApps) { filteredApps.sumOf { it.totalBytes } }
     val totalCacheBytes = remember(filteredApps) { filteredApps.sumOf { it.cacheBytes } }
     val unusedCount = remember(filteredApps) {
-        filteredApps.count { it.lastOpenedMillis != null && it.lastOpenedMillis < unusedCutoff }
+        filteredApps.count { it.lastOpenedMillis?.let { ts -> ts < unusedCutoff } == true }
     }
     val hasExactStats = remember(allApps) { allApps.any { it.hasExactStorageStats } }
 
@@ -445,11 +446,12 @@ private fun AppStorageCard(
     }
 
     val lastOpenedText = remember(app.lastOpenedMillis, nowMillis, app.hasExactStorageStats) {
+        val lastOpened = app.lastOpenedMillis
         when {
             !app.hasExactStorageStats -> "Base APK only · grant Usage Access for data & cache"
-            app.lastOpenedMillis == null -> "Not opened recently"
+            lastOpened == null -> "Not opened recently"
             else -> {
-                val days = ((nowMillis - app.lastOpenedMillis) / 86_400_000L).coerceAtLeast(0L)
+                val days = ((nowMillis - lastOpened) / 86_400_000L).coerceAtLeast(0L)
                 when {
                     days == 0L -> "Opened today"
                     days == 1L -> "Opened yesterday"
