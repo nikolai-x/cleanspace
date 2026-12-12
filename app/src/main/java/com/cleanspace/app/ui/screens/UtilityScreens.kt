@@ -1,5 +1,9 @@
 package com.cleanspace.app.ui.screens
 
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,25 +12,37 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,78 +56,327 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.cleanspace.app.BuildConfig
 import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
+import com.cleanspace.app.ui.components.FileTypeIconTile
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.BatchStatus
 import com.cleanspace.core.model.CloudTestOutcome
+import com.cleanspace.core.model.MediaItem
+import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.model.Sensitivity
+import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.PreventClutterDefaults
+
+private data class ReviewBreakdownBucket(
+    val key: String,
+    val label: String,
+    val icon: ImageVector,
+    val accent: Color,
+    val items: List<MediaItem>
+) {
+    val totalBytes: Long get() = items.sumOf { it.sizeBytes }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ApplyConfirmationSheet(
     state: CleanSpaceUiState,
     onDismiss: () -> Unit,
+    onDeselectItems: (Collection<String>) -> Unit,
+    onClearAll: () -> Unit,
     onConfirmMoveToTrash: () -> Unit
 ) {
-    val selectedItems = state.selectedForRemoval.mapNotNull { state.allItemsById[it] }
-    val totalBytes = selectedItems.sumOf { it.sizeBytes }
+    val selectedItems = remember(state.selectedForRemoval, state.allItemsById) {
+        state.selectedForRemoval
+            .mapNotNull { state.allItemsById[it] }
+            .sortedByDescending { it.sizeBytes }
+    }
+    val totalBytes = remember(selectedItems) { selectedItems.sumOf { it.sizeBytes } }
     val ext = CleanSpaceTheme.extended
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = By category, 1 = By size, 2 = All items
+    var expandedBucketKey by remember { mutableStateOf<String?>(null) }
+
+    val categoryBuckets = remember(selectedItems) {
+        val grouped = linkedMapOf<String, MutableList<MediaItem>>()
+        selectedItems.forEach { item ->
+            val key = when {
+                item.type == MediaType.VIDEO -> "videos"
+                item.type == MediaType.FILE -> "files"
+                DateAndSourceRules.isScreenshot(item) -> "screenshots"
+                DateAndSourceRules.isKnownMessengerFolder(item.path) -> "messengers"
+                DateAndSourceRules.isInCameraFolder(item.path) -> "camera"
+                else -> "saved"
+            }
+            grouped.getOrPut(key) { mutableListOf() }.add(item)
+        }
+        grouped.map { (key, list) ->
+            when (key) {
+                "videos" -> ReviewBreakdownBucket(key, "Videos", Icons.Outlined.Movie, ext.purple, list)
+                "files" -> ReviewBreakdownBucket(key, "PDFs & Files", Icons.Outlined.FolderOpen, ext.slate, list)
+                "screenshots" -> ReviewBreakdownBucket(key, "Screenshots", Icons.Outlined.Screenshot, ext.cyan, list)
+                "messengers" -> ReviewBreakdownBucket(key, "WhatsApp & Messengers", Icons.Outlined.Forum, ext.teal, list)
+                "camera" -> ReviewBreakdownBucket(key, "Camera Photos", Icons.Outlined.CameraAlt, ext.blue, list)
+                else -> ReviewBreakdownBucket(key, "Saved & Other Photos", Icons.Outlined.PhotoLibrary, ext.warning, list)
+            }
+        }.sortedByDescending { it.totalBytes }
+    }
+
+    val sizeBuckets = remember(selectedItems) {
+        val mb = 1024L * 1024L
+        val huge = selectedItems.filter { it.sizeBytes >= 100L * mb }
+        val large = selectedItems.filter { it.sizeBytes in (10L * mb) until (100L * mb) }
+        val medium = selectedItems.filter { it.sizeBytes in mb until (10L * mb) }
+        val small = selectedItems.filter { it.sizeBytes < mb }
+        listOf(
+            ReviewBreakdownBucket("huge", "Huge (> 100 MB)", Icons.Outlined.Movie, ext.danger, huge),
+            ReviewBreakdownBucket("large", "Large (10–100 MB)", Icons.Outlined.PhotoLibrary, ext.warning, large),
+            ReviewBreakdownBucket("medium", "Medium (1–10 MB)", Icons.Outlined.CameraAlt, ext.blue, medium),
+            ReviewBreakdownBucket("small", "Small (< 1 MB)", Icons.Outlined.FolderOpen, ext.slate, small)
+        ).filter { it.items.isNotEmpty() }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = ext.panelMid,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 18.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Move to 30-day trash?", style = MaterialTheme.typography.headlineSmall)
-            Text(
-                "${selectedItems.size} items · ${Formatters.formatBytes(totalBytes)}",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                "Items go to trash first so you can restore anything within 30 days. Nothing is permanently deleted until you empty the trash.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Review before trashing", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "${selectedItems.size} items · ${Formatters.formatBytes(totalBytes)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ext.success,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (selectedItems.isNotEmpty()) {
+                    TextButton(onClick = onClearAll) {
+                        Text("Clear all", color = ext.warning)
+                    }
+                }
+            }
+
+            // Segmented breakdown tabs
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF0E1C21).copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, ext.glassBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("By category", "By size", "All (${selectedItems.size})").forEachIndexed { idx, label ->
+                        val isSelected = activeTab == idx
+                        Surface(
+                            onClick = {
+                                activeTab = idx
+                                expandedBucketKey = null
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) ext.successContainer else Color.Transparent,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) ext.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Visual stacked storage bar for active breakdown
+            val activeBuckets = if (activeTab == 0) categoryBuckets else sizeBuckets
+            if (activeTab != 2 && activeBuckets.isNotEmpty() && totalBytes > 0L) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF0D1A1F)),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    activeBuckets.forEach { bucket ->
+                        val frac = (bucket.totalBytes.toFloat() / totalBytes.toFloat()).coerceAtLeast(0.03f)
+                        Box(
+                            modifier = Modifier
+                                .weight(frac)
+                                .fillMaxHeight()
+                                .background(bucket.accent)
+                        )
+                    }
+                }
+            }
+
+            // Breakdown list or individual items
+            if (selectedItems.isEmpty()) {
+                Text(
+                    "No items selected anymore.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 18.dp)
+                )
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                ) {
+                    if (activeTab == 0 || activeTab == 1) {
+                        items(activeBuckets, key = { "${activeTab}_${it.key}" }) { bucket ->
+                            val isExpanded = expandedBucketKey == bucket.key
+                            val pct = if (totalBytes > 0L) ((bucket.totalBytes * 100L) / totalBytes).toInt() else 0
+                            CleanCard(
+                                containerColor = Color(0xFF102026).copy(alpha = 0.92f),
+                                borderColor = if (isExpanded) bucket.accent.copy(alpha = 0.55f) else ext.glassBorder,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                expandedBucketKey = if (isExpanded) null else bucket.key
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(bucket.accent.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(bucket.icon, contentDescription = null, tint = bucket.accent, modifier = Modifier.size(19.dp))
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(bucket.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                            Text(
+                                                "${bucket.items.size} item${if (bucket.items.size == 1) "" else "s"} · ${Formatters.formatBytes(bucket.totalBytes)} ($pct%)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = "Inspect",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        IconButton(
+                                            onClick = { onDeselectItems(bucket.items.map { it.id }) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Keep this group",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    if (isExpanded) {
+                                        HorizontalDivider(color = ext.glassBorder)
+                                        bucket.items.take(30).forEach { item ->
+                                            ReviewSelectedItemRow(
+                                                item = item,
+                                                onKeep = { onDeselectItems(listOf(item.id)) }
+                                            )
+                                        }
+                                        if (bucket.items.size > 30) {
+                                            Text(
+                                                "+${bucket.items.size - 30} more items in this group (switch to All tab to see all)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(selectedItems, key = { "rev_${it.id}" }) { item ->
+                            CleanCard(
+                                containerColor = Color(0xFF102026).copy(alpha = 0.9f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(modifier = Modifier.padding(10.dp)) {
+                                    ReviewSelectedItemRow(
+                                        item = item,
+                                        onKeep = { onDeselectItems(listOf(item.id)) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             if (!state.settings.cloudTestWarningShown && state.settings.cloudTestOutcome != CloudTestOutcome.NOT_TESTED) {
                 val msg = when (state.settings.cloudTestOutcome) {
                     CloudTestOutcome.DELETES_CLOUD_TOO ->
-                        "Cloud reminder: your setup test showed deleting on this phone also removes cloud copies."
+                        "Cloud reminder: deleting on this phone also removes cloud copies."
                     CloudTestOutcome.PHONE_ONLY ->
-                        "Cloud reminder: your setup test showed deleting on this phone keeps cloud copies."
+                        "Cloud reminder: deleting on this phone keeps cloud copies."
                     else -> null
                 }
                 if (msg != null) {
@@ -119,29 +384,95 @@ fun ApplyConfirmationSheet(
                         containerColor = ext.warningContainer.copy(alpha = 0.55f),
                         borderColor = ext.warning.copy(alpha = 0.35f)
                     ) {
-                        Text(msg, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                        Text(msg, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
+
+            Text(
+                "Moves to 30-day reversible trash first — nothing is permanently deleted until you empty the trash.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(48.dp)
+                    modifier = Modifier.weight(0.85f).height(48.dp)
                 ) {
                     Text("Cancel")
                 }
                 Button(
                     onClick = onConfirmMoveToTrash,
                     enabled = selectedItems.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFA94D58),
+                        contentColor = Color(0xFFFFF5F6)
+                    ),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(48.dp)
+                    modifier = Modifier.weight(1.3f).height(48.dp)
                 ) {
-                    Text("Move to trash")
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (selectedItems.isEmpty()) "Nothing selected"
+                        else "Move ${selectedItems.size} to trash",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun ReviewSelectedItemRow(
+    item: MediaItem,
+    onKeep: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (item.type == MediaType.FILE) {
+            FileTypeIconTile(fileName = item.displayName, sizeDp = 40)
+        } else {
+            AsyncImage(
+                model = Uri.parse(item.uri),
+                contentDescription = item.displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                item.displayName,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val loc = remember(item.folderPath) { Formatters.friendlyLocation(item.folderPath) }
+            Text(
+                "${Formatters.formatBytes(item.sizeBytes)} · ${loc.title}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        TextButton(
+            onClick = onKeep,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+        ) {
+            Text("Keep", style = MaterialTheme.typography.labelSmall, color = CleanSpaceTheme.extended.success)
         }
     }
 }

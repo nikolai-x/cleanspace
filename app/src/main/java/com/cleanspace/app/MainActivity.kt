@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -288,21 +289,21 @@ class MainActivity : ComponentActivity() {
                                             onClick = { viewModel.openApplySheet() },
                                             shape = RoundedCornerShape(16.dp),
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = Color(0xFFA94D58),
-                                                contentColor = Color(0xFFFFF5F6)
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(50.dp)
                                         ) {
                                             Icon(
-                                                Icons.Outlined.DeleteOutline,
+                                                Icons.Outlined.Checklist,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Spacer(Modifier.width(6.dp))
                                             Text(
-                                                "Trash ${state.selectedForRemoval.size} (${Formatters.formatBytes(state.selectedBytes)})"
+                                                "Review ${state.selectedForRemoval.size} selected (${Formatters.formatBytes(state.selectedBytes)})"
                                             )
                                         }
                                         IconButton(onClick = viewModel::clearSelection) {
@@ -508,13 +509,19 @@ class MainActivity : ComponentActivity() {
                                     }
 
                                     composable(
-                                        route = "browse/{initialType}",
-                                        arguments = listOf(navArgument("initialType") { type = NavType.StringType })
+                                        route = "browse/{initialType}/{sizeTier}",
+                                        arguments = listOf(
+                                            navArgument("initialType") { type = NavType.StringType },
+                                            navArgument("sizeTier") { type = NavType.StringType }
+                                        )
                                     ) { entry ->
                                         val raw = entry.arguments?.getString("initialType").orEmpty()
+                                        val rawTier = entry.arguments?.getString("sizeTier").orEmpty()
                                         val initialType = MediaType.entries.firstOrNull { it.name == raw }
+                                        val initialSizeTier = rawTier.takeIf { it.isNotBlank() && it != "NONE" }
                                         BrowseMediaScreen(
                                             initialType = initialType,
+                                            initialSizeTier = initialSizeTier,
                                             state = state,
                                             onBack = { navController.popBackStack() },
                                             onToggleSelect = viewModel::toggleSelection,
@@ -607,6 +614,11 @@ class MainActivity : ComponentActivity() {
                                 ApplyConfirmationSheet(
                                     state = state,
                                     onDismiss = viewModel::closeApplySheet,
+                                    onDeselectItems = viewModel::deselectAll,
+                                    onClearAll = {
+                                        viewModel.clearSelection()
+                                        viewModel.closeApplySheet()
+                                    },
                                     onConfirmMoveToTrash = viewModel::applySelectedToTrash
                                 )
                             }
@@ -625,7 +637,7 @@ class MainActivity : ComponentActivity() {
         is AppScreen.SetReview -> "set/${card.name}/${Uri.encode(groupId)}"
         is AppScreen.Compare -> "compare/${card.name}/${Uri.encode(groupId)}"
         is AppScreen.MonthDetail -> "month/${Uri.encode(monthKey)}"
-        is AppScreen.BrowseMedia -> "browse/${initialType?.name ?: "ALL"}"
+        is AppScreen.BrowseMedia -> "browse/${initialType?.name ?: "ALL"}/${initialSizeTier ?: "NONE"}"
         AppScreen.Compressions -> "compressions"
         AppScreen.Trash -> "trash"
         AppScreen.History -> "history"

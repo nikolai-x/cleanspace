@@ -99,8 +99,11 @@ private enum class BrowseSort(val label: String) {
 
 private enum class BrowseSubFilter(val label: String) {
     ALL("All"),
-    OVER_50MB("> 50 MB"),
     OVER_100MB("> 100 MB"),
+    LARGE_10_100MB("10–100 MB"),
+    MEDIUM_1_10MB("1–10 MB"),
+    SMALL_UNDER_1MB("< 1 MB"),
+    OVER_50MB("> 50 MB"),
     FOUR_K("4K"),
     SHORT_VIDEO("Short <15s"),
     CAMERA("Camera"),
@@ -119,6 +122,7 @@ private enum class BrowseSubFilter(val label: String) {
 @Composable
 fun BrowseMediaScreen(
     initialType: MediaType?,
+    initialSizeTier: String? = null,
     state: CleanSpaceUiState,
     onBack: () -> Unit,
     onToggleSelect: (String) -> Unit,
@@ -129,8 +133,17 @@ fun BrowseMediaScreen(
     onShrinkVideosBatch: (List<MediaItem>, ShrinkTarget?) -> Unit,
     onOpenCompressions: () -> Unit
 ) {
+    val startSubFilter = remember(initialSizeTier) {
+        when (initialSizeTier) {
+            "HUGE" -> BrowseSubFilter.OVER_100MB
+            "LARGE" -> BrowseSubFilter.LARGE_10_100MB
+            "MEDIUM" -> BrowseSubFilter.MEDIUM_1_10MB
+            "SMALL" -> BrowseSubFilter.SMALL_UNDER_1MB
+            else -> BrowseSubFilter.ALL
+        }
+    }
     var selectedType by remember(initialType) { mutableStateOf(initialType) }
-    var subFilter by remember(initialType) { mutableStateOf(BrowseSubFilter.ALL) }
+    var subFilter by remember(initialType, initialSizeTier) { mutableStateOf(startSubFilter) }
     var sortMode by remember { mutableStateOf(BrowseSort.LARGEST) }
     var gridMode by remember(initialType) { mutableStateOf(initialType != MediaType.FILE) }
     var showSearch by remember { mutableStateOf(false) }
@@ -186,7 +199,10 @@ fun BrowseMediaScreen(
             )
             null -> listOf(
                 BrowseSubFilter.ALL,
-                BrowseSubFilter.OVER_50MB,
+                BrowseSubFilter.OVER_100MB,
+                BrowseSubFilter.LARGE_10_100MB,
+                BrowseSubFilter.MEDIUM_1_10MB,
+                BrowseSubFilter.SMALL_UNDER_1MB,
                 BrowseSubFilter.CAMERA,
                 BrowseSubFilter.SCREENSHOTS,
                 BrowseSubFilter.WHATSAPP,
@@ -209,6 +225,9 @@ fun BrowseMediaScreen(
                 BrowseSubFilter.ALL -> true
                 BrowseSubFilter.OVER_50MB -> item.sizeBytes >= 50L * mb
                 BrowseSubFilter.OVER_100MB -> item.sizeBytes >= 100L * mb
+                BrowseSubFilter.LARGE_10_100MB -> item.sizeBytes in (10L * mb) until (100L * mb)
+                BrowseSubFilter.MEDIUM_1_10MB -> item.sizeBytes in mb until (10L * mb)
+                BrowseSubFilter.SMALL_UNDER_1MB -> item.sizeBytes < mb
                 BrowseSubFilter.OVER_5MB -> item.sizeBytes >= 5L * mb
                 BrowseSubFilter.FOUR_K -> item.width >= 3840 || item.height >= 3840
                 BrowseSubFilter.SHORT_VIDEO -> item.type == MediaType.VIDEO && item.durationMillis in 1L..15_000L

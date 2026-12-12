@@ -77,7 +77,7 @@ sealed interface AppScreen {
     data class SetReview(val card: CleanupCard, val groupId: String) : AppScreen
     data class Compare(val card: CleanupCard, val groupId: String) : AppScreen
     data class MonthDetail(val monthKey: String) : AppScreen
-    data class BrowseMedia(val initialType: MediaType? = null) : AppScreen
+    data class BrowseMedia(val initialType: MediaType? = null, val initialSizeTier: String? = null) : AppScreen
     data object Compressions : AppScreen
     data object Trash : AppScreen
     data object History : AppScreen
@@ -280,7 +280,6 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _permissions = MutableStateFlow(readPermissionSnapshot())
     private val _lastScanError = MutableStateFlow<String?>(null)
     private val _lastCrashLog = MutableStateFlow(CrashLogStore.readLastCrash(application))
-    private var preSelectionSeeded = false
     private var scanPendingFullRescan = false
     private var lastKnownHistorySize = compressionStore.history.value.size
 
@@ -371,23 +370,6 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                 onlyNewSinceMillis = if (newOnly) key.lastCleanupCompletedMillis else null
             )
         }.getOrNull()
-
-        // Seed pre-selections ONCE from the only 2 allowed categories:
-        // Exact duplicates extras & near-identical similar sets extras
-        if (!preSelectionSeeded && snap != null && bundle.items.isNotEmpty()) {
-            val initialPreSelected = buildSet {
-                snap.exactDuplicateGroups.forEach { g ->
-                    g.members.filter { it.preSelectedRemove }.forEach { add(it.itemId) }
-                }
-                snap.similarSetGroups.forEach { g ->
-                    g.members.filter { it.preSelectedRemove }.forEach { add(it.itemId) }
-                }
-            }
-            if (initialPreSelected.isNotEmpty()) {
-                preSelectionSeeded = true
-                _selectedIds.update { it + initialPreSelected }
-            }
-        }
 
         AnalysisState(bundle, bundle.items.associateBy { it.id }, snap)
     }

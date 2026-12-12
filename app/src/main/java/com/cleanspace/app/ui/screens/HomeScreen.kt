@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -59,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -488,6 +491,19 @@ private fun ByTypeTab(
             }
         }
 
+        // 4c. Visual breakdown card: inspect storage By Category or By Size
+        if (state.allItemsById.isNotEmpty()) {
+            item(key = "storage_breakdown_card") {
+                StorageBreakdownCard(
+                    state = state,
+                    onOpenCard = onOpenCard,
+                    onOpenSizeTier = { tier ->
+                        onNavigate(AppScreen.BrowseMedia(initialType = null, initialSizeTier = tier))
+                    }
+                )
+            }
+        }
+
         // 5. Section header
         item(key = "categories_header") {
             Row(
@@ -557,6 +573,196 @@ private fun ByTypeTab(
                             )
                         }
                         TextButton(onClick = onRequestAllFilesAccess) { Text("Enable") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class BreakdownSlice(
+    val id: String,
+    val label: String,
+    val count: Int,
+    val bytes: Long,
+    val accent: Color,
+    val card: CleanupCard? = null,
+    val sizeTier: String? = null
+)
+
+@Composable
+private fun StorageBreakdownCard(
+    state: CleanSpaceUiState,
+    onOpenCard: (CleanupCard) -> Unit,
+    onOpenSizeTier: (String) -> Unit
+) {
+    val ext = CleanSpaceTheme.extended
+    var mode by remember { mutableIntStateOf(0) } // 0 = By category, 1 = By size
+
+    val categorySlices = remember(state.snapshot, ext) {
+        state.snapshot?.cardSummaries.orEmpty()
+            .filter { !it.card.isReadOnly && it.reclaimableBytes > 0L }
+            .sortedByDescending { it.reclaimableBytes }
+            .take(5)
+            .map { s ->
+                val accent = when (s.card) {
+                    CleanupCard.LARGE_VIDEOS -> ext.purple
+                    CleanupCard.EXACT_DUPLICATES -> ext.warning
+                    CleanupCard.NOT_FROM_CAMERA -> ext.teal
+                    CleanupCard.SCREENSHOTS -> ext.cyan
+                    CleanupCard.PROBABLY_NOT_KEEPERS -> ext.danger
+                    CleanupCard.SIMILAR_SETS -> ext.success
+                    else -> ext.slate
+                }
+                BreakdownSlice(
+                    id = s.card.name,
+                    label = s.card.title,
+                    count = s.unreviewedItems,
+                    bytes = s.reclaimableBytes,
+                    accent = accent,
+                    card = s.card
+                )
+            }
+    }
+
+    val sizeSlices = remember(state.allItemsById, ext) {
+        val mb = 1024L * 1024L
+        var hugeCount = 0; var hugeBytes = 0L
+        var largeCount = 0; var largeBytes = 0L
+        var medCount = 0; var medBytes = 0L
+        var smallCount = 0; var smallBytes = 0L
+        state.allItemsById.values.forEach { item ->
+            if (item.isTrashed) return@forEach
+            val b = item.sizeBytes
+            when {
+                b >= 100L * mb -> { hugeCount++; hugeBytes += b }
+                b >= 10L * mb -> { largeCount++; largeBytes += b }
+                b >= mb -> { medCount++; medBytes += b }
+                else -> { smallCount++; smallBytes += b }
+            }
+        }
+        listOf(
+            BreakdownSlice("HUGE", "Huge (> 100 MB)", hugeCount, hugeBytes, ext.danger, sizeTier = "HUGE"),
+            BreakdownSlice("LARGE", "Large (10–100 MB)", largeCount, largeBytes, ext.warning, sizeTier = "LARGE"),
+            BreakdownSlice("MEDIUM", "Medium (1–10 MB)", medCount, medBytes, ext.blue, sizeTier = "MEDIUM"),
+            BreakdownSlice("SMALL", "Small (< 1 MB)", smallCount, smallBytes, ext.slate, sizeTier = "SMALL")
+        ).filter { it.count > 0 }
+    }
+
+    val activeSlices = if (mode == 0 && categorySlices.isNotEmpty()) categorySlices else sizeSlices
+    if (activeSlices.isEmpty()) return
+    val totalBytes = activeSlices.sumOf { it.bytes }.coerceAtLeast(1L)
+
+    CleanCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Storage breakdown",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (mode == 0 && categorySlices.isNotEmpty()) "Tap a category to review"
+                        else "Tap a size tier to inspect files",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (categorySlices.isNotEmpty()) {
+                        FilterChip(
+                            selected = mode == 0,
+                            onClick = { mode = 0 },
+                            colors = calmFilterChipColors(),
+                            border = calmFilterChipBorder(mode == 0),
+                            label = { Text("Category", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                    FilterChip(
+                        selected = mode == 1 || categorySlices.isEmpty(),
+                        onClick = { mode = 1 },
+                        colors = calmFilterChipColors(),
+                        border = calmFilterChipBorder(mode == 1 || categorySlices.isEmpty()),
+                        label = { Text("Size", style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
+            // Stacked horizontal bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF0C181C)),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                activeSlices.forEach { slice ->
+                    val frac = (slice.bytes.toFloat() / totalBytes.toFloat()).coerceAtLeast(0.03f)
+                    Box(
+                        modifier = Modifier
+                            .weight(frac)
+                            .fillMaxHeight()
+                            .background(slice.accent)
+                    )
+                }
+            }
+
+            // Interactive rows
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                activeSlices.forEach { slice ->
+                    val pct = ((slice.bytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                slice.card?.let(onOpenCard)
+                                slice.sizeTier?.let(onOpenSizeTier)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(slice.accent)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                slice.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${slice.count} item${if (slice.count == 1) "" else "s"} · $pct%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            Formatters.formatBytes(slice.bytes),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -923,7 +1129,7 @@ private fun CleanupCategoryCard(
                         isDeepAnalyzing && summary.totalItems == 0 -> "Analyzing photos…"
                         summary.totalItems == 0 -> "Nothing found"
                         summary.preSelectedCount > 0 ->
-                            "${summary.unreviewedItems} items · ${summary.preSelectedCount} ready (${Formatters.formatBytes(summary.preSelectedBytes)})"
+                            "${summary.unreviewedItems} items · ${summary.preSelectedCount} suggested to review"
                         else -> "${summary.unreviewedItems} items to review"
                     }
                     Text(
