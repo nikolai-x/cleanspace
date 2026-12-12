@@ -3,6 +3,7 @@ package com.cleanspace.app.ui.screens
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -52,6 +56,7 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.GroupKind
@@ -83,6 +88,9 @@ fun MonthViewScreen(
     var showAll by remember { mutableStateOf(false) }
     var showSuggestedList by remember { mutableStateOf(true) }
     var showAllSuggested by remember { mutableStateOf(false) }
+    var mediaFilter by remember { mutableStateOf<MediaType?>(null) }
+    var largeOnly by remember { mutableStateOf(false) }
+    var previewItem by remember { mutableStateOf<MediaItem?>(null) }
     val ext = CleanSpaceTheme.extended
 
     val monthItemIds = remember(month) {
@@ -108,9 +116,12 @@ fun MonthViewScreen(
         chipMap
     }
 
-    val monthSuggestions = remember(suggestedById, state.allItemsById) {
+    val monthSuggestions = remember(suggestedById, state.allItemsById, mediaFilter, largeOnly) {
+        val mb20 = 20L * 1024L * 1024L
         suggestedById.mapNotNull { (id, chips) ->
             val item = state.allItemsById[id] ?: return@mapNotNull null
+            if (mediaFilter != null && item.type != mediaFilter) return@mapNotNull null
+            if (largeOnly && item.sizeBytes < mb20) return@mapNotNull null
             MonthSuggestion(item = item, chips = chips.toList())
         }.sortedByDescending { it.item.sizeBytes }
     }
@@ -157,11 +168,14 @@ fun MonthViewScreen(
         }
 
         val visibleMoments = month.moments.filter { moment ->
-            if (showAll) true
-            else moment.itemIds.any { id ->
+            val matchesFilter = moment.itemIds.any { id ->
                 val item = state.allItemsById[id] ?: return@any false
-                SafetyEngine.isEligibleForSuggestion(item, state.decisions[id])
+                val typeOk = mediaFilter == null || item.type == mediaFilter
+                val sizeOk = !largeOnly || item.sizeBytes >= 20L * 1024L * 1024L
+                val revOk = showAll || SafetyEngine.isEligibleForSuggestion(item, state.decisions[id])
+                typeOk && sizeOk && revOk
             }
+            matchesFilter
         }
 
         LazyColumn(
@@ -169,6 +183,35 @@ fun MonthViewScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize().padding(padding)
         ) {
+            item(key = "month_filters") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = mediaFilter == null && !largeOnly,
+                        onClick = { mediaFilter = null; largeOnly = false },
+                        label = { Text("All") }
+                    )
+                    FilterChip(
+                        selected = mediaFilter == MediaType.VIDEO,
+                        onClick = { mediaFilter = if (mediaFilter == MediaType.VIDEO) null else MediaType.VIDEO },
+                        label = { Text("Videos") }
+                    )
+                    FilterChip(
+                        selected = mediaFilter == MediaType.PHOTO,
+                        onClick = { mediaFilter = if (mediaFilter == MediaType.PHOTO) null else MediaType.PHOTO },
+                        label = { Text("Photos") }
+                    )
+                    FilterChip(
+                        selected = largeOnly,
+                        onClick = { largeOnly = !largeOnly },
+                        label = { Text("> 20 MB") }
+                    )
+                }
+            }
             if (monthSuggestions.isNotEmpty()) {
                 val totalSuggestedBytes = monthSuggestions.sumOf { it.item.sizeBytes }
                 item(key = "suggested_header") {
@@ -228,6 +271,8 @@ fun MonthViewScreen(
                                         .size(60.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .clickable { previewItem = sug.item },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     AsyncImage(
                                         model = Uri.parse(sug.item.uri),
@@ -238,17 +283,16 @@ fun MonthViewScreen(
                                     if (sug.item.type == MediaType.VIDEO) {
                                         Box(
                                             modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(4.dp)
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f))
-                                                .padding(2.dp)
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f)),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                Icons.Outlined.Videocam,
-                                                contentDescription = "Video",
+                                                Icons.Default.PlayArrow,
+                                                contentDescription = "Watch video",
                                                 tint = androidx.compose.ui.graphics.Color.White,
-                                                modifier = Modifier.size(12.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
@@ -422,5 +466,14 @@ fun MonthViewScreen(
                 Spacer(Modifier.height(84.dp))
             }
         }
+    }
+
+    previewItem?.let { item ->
+        MediaPreviewDialog(
+            item = item,
+            isSelected = item.id in state.selectedForRemoval,
+            onDismiss = { previewItem = null },
+            onToggleSelect = { onToggleSelect(item.id) }
+        )
     }
 }

@@ -3,6 +3,7 @@ package com.cleanspace.app.ui.screens
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +33,8 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
@@ -410,6 +414,68 @@ private fun ByTypeTab(
             }
         }
 
+        // 4b. Quick browse & filter shortcuts (All Videos, All Photos, All Files)
+        if (state.allItemsById.isNotEmpty()) {
+            item(key = "quick_browse_row") {
+                val mediaStats = remember(state.allItemsById) {
+                    var vidCount = 0; var vidBytes = 0L
+                    var picCount = 0; var picBytes = 0L
+                    var fileCount = 0; var fileBytes = 0L
+                    state.allItemsById.values.forEach { item ->
+                        if (item.isTrashed) return@forEach
+                        when (item.type) {
+                            MediaType.VIDEO -> { vidCount++; vidBytes += item.sizeBytes }
+                            MediaType.PHOTO -> { picCount++; picBytes += item.sizeBytes }
+                            MediaType.FILE -> { fileCount++; fileBytes += item.sizeBytes }
+                        }
+                    }
+                    Triple(vidCount to vidBytes, picCount to picBytes, fileCount to fileBytes)
+                }
+                val (vids, pics, files) = mediaStats
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Browse & filter",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickBrowseCard(
+                            icon = Icons.Outlined.Movie,
+                            accent = ext.purple,
+                            container = ext.purpleContainer,
+                            title = "Videos",
+                            subtitle = "${vids.first} · ${Formatters.formatBytes(vids.second)}",
+                            onClick = { onNavigate(AppScreen.BrowseMedia(MediaType.VIDEO)) }
+                        )
+                        QuickBrowseCard(
+                            icon = Icons.Outlined.PhotoLibrary,
+                            accent = ext.cyan,
+                            container = ext.cyanContainer,
+                            title = "Photos",
+                            subtitle = "${pics.first} · ${Formatters.formatBytes(pics.second)}",
+                            onClick = { onNavigate(AppScreen.BrowseMedia(MediaType.PHOTO)) }
+                        )
+                        if (files.first > 0) {
+                            QuickBrowseCard(
+                                icon = Icons.Outlined.InsertDriveFile,
+                                accent = ext.slate,
+                                container = ext.slateContainer,
+                                title = "Files",
+                                subtitle = "${files.first} · ${Formatters.formatBytes(files.second)}",
+                                onClick = { onNavigate(AppScreen.BrowseMedia(MediaType.FILE)) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 5. Section header
         item(key = "categories_header") {
             Row(
@@ -485,6 +551,49 @@ private fun ByTypeTab(
         }
 
         item { Spacer(Modifier.height(84.dp)) }
+    }
+}
+
+@Composable
+private fun QuickBrowseCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    container: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    CleanCard(
+        modifier = Modifier
+            .width(148.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(container),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 

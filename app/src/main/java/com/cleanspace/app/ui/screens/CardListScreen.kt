@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,12 +39,14 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Swipe
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.ZoomIn
@@ -58,6 +62,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -92,6 +97,7 @@ import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.LiveAnalysisBanner
+import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.components.cardDependsOnDeepAnalysis
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
@@ -123,7 +129,11 @@ fun CardListScreen(
     val supportsPhotoGrid = card == CleanupCard.SCREENSHOTS ||
         card == CleanupCard.NOT_FROM_CAMERA ||
         card == CleanupCard.PROBABLY_NOT_KEEPERS
-    var sortByDate by remember { mutableStateOf(card == CleanupCard.SCREENSHOTS) }
+    var sortMode by remember(card) { mutableIntStateOf(if (card == CleanupCard.SCREENSHOTS) 1 else 0) } // 0=Largest, 1=Oldest, 2=Newest
+    var mediaTypeFilter by remember(card) { mutableStateOf<MediaType?>(null) }
+    var chipFilter by remember(card) { mutableStateOf<String?>(null) }
+    var showSearch by remember(card) { mutableStateOf(false) }
+    var searchQuery by remember(card) { mutableStateOf("") }
     var gridMode by remember { mutableStateOf(supportsPhotoGrid && !showSkippedOnly) }
     var swipeMode by remember { mutableStateOf(false) }
     var protectDialogItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -149,9 +159,80 @@ fun CardListScreen(
         }
     }
 
-    val sortedItems = remember(rawItems, sortByDate) {
-        if (sortByDate) rawItems.sortedBy { DateAndSourceRules.effectiveDateMillis(it.item) }
-        else rawItems.sortedByDescending { it.item.sizeBytes }
+    val videoCount = remember(rawItems) { rawItems.count { it.item.type == MediaType.VIDEO } }
+    val photoCount = remember(rawItems) { rawItems.count { it.item.type == MediaType.PHOTO } }
+    val showMediaTypeFilter = videoCount > 0 && photoCount > 0
+
+    val quickChips: List<String> = remember(rawItems, card) {
+        when (card) {
+            CleanupCard.NOT_FROM_CAMERA -> rawItems.map { it.subGroup }.filter { it.isNotBlank() }.distinct()
+            CleanupCard.LARGE_VIDEOS -> listOf("4K", "> 100 MB", "> 250 MB")
+            CleanupCard.PROBABLY_NOT_KEEPERS -> listOf("Blurry", "Dark", "Short video", "Tiny")
+            CleanupCard.FILES -> listOf("APK", "> 50 MB", "PDF", "Archive")
+            CleanupCard.SCREENSHOTS -> listOf("> 30 days", "> 6 months", "> 1 year")
+            else -> emptyList()
+        }
+    }
+
+    val filteredItems = remember(rawItems, mediaTypeFilter, chipFilter, searchQuery, card) {
+        val q = searchQuery.trim().lowercase()
+        val now = System.currentTimeMillis()
+        val mb = 1024L * 1024L
+        val dayMs = 86_400_000L
+        rawItems.filter { s ->
+            if (mediaTypeFilter != null && s.item.type != mediaTypeFilter) return@filter false
+            if (q.isNotEmpty() &&
+                !s.item.displayName.lowercase().contains(q) &&
+                !s.item.path.lowercase().contains(q)
+            ) return@filter false
+            val cf = chipFilter ?: return@filter true
+            when (card) {
+                CleanupCard.NOT_FROM_CAMERA -> s.subGroup == cf
+                CleanupCard.LARGE_VIDEOS -> when (cf) {
+                    "4K" -> s.item.width >= 3840 || s.item.height >= 3840
+                    "> 100 MB" -> s.item.sizeBytes >= 100L * mb
+                    "> 250 MB" -> s.item.sizeBytes >= 250L * mb
+                    else -> true
+                }
+                CleanupCard.PROBABLY_NOT_KEEPERS -> when (cf) {
+                    "Blurry" -> s.chips.any { it.contains("blurry", ignoreCase = true) }
+                    "Dark" -> s.chips.any { it.contains("dark", ignoreCase = true) }
+                    "Short video" -> s.item.type == MediaType.VIDEO
+                    "Tiny" -> s.chips.any { it.contains("tiny", ignoreCase = true) }
+                    else -> true
+                }
+                CleanupCard.FILES -> when (cf) {
+                    "APK" -> s.item.displayName.lowercase().endsWith(".apk")
+                    "> 50 MB" -> s.item.sizeBytes >= 50L * mb
+                    "PDF" -> s.item.displayName.lowercase().endsWith(".pdf")
+                    "Archive" -> s.item.displayName.lowercase().let { it.endsWith(".zip") || it.endsWith(".rar") || it.endsWith(".7z") }
+                    else -> true
+                }
+                CleanupCard.SCREENSHOTS -> {
+                    val age = now - DateAndSourceRules.effectiveDateMillis(s.item)
+                    when (cf) {
+                        "> 30 days" -> age >= 30L * dayMs
+                        "> 6 months" -> age >= 180L * dayMs
+                        "> 1 year" -> age >= 365L * dayMs
+                        else -> true
+                    }
+                }
+                else -> true
+            }
+        }
+    }
+
+    val sortedItems = remember(filteredItems, sortMode) {
+        when (sortMode) {
+            1 -> filteredItems.sortedBy { DateAndSourceRules.effectiveDateMillis(it.item) }
+            2 -> filteredItems.sortedByDescending { DateAndSourceRules.effectiveDateMillis(it.item) }
+            else -> filteredItems.sortedByDescending { it.item.sizeBytes }
+        }
+    }
+    val sortLabel = when (sortMode) {
+        1 -> "Oldest"
+        2 -> "Newest"
+        else -> "Largest"
     }
 
     val totalBytes = remember(sortedItems) { sortedItems.sumOf { it.item.sizeBytes } }
@@ -188,12 +269,18 @@ fun CardListScreen(
                     }
                 },
                 actions = {
-                    if (sortedItems.isNotEmpty()) {
+                    if (rawItems.isNotEmpty()) {
                         FilterChip(
-                            selected = sortByDate,
-                            onClick = { sortByDate = !sortByDate },
-                            label = { Text(if (sortByDate) "Oldest" else "Largest") }
+                            selected = sortMode != 0,
+                            onClick = { sortMode = (sortMode + 1) % 3 },
+                            label = { Text(sortLabel) }
                         )
+                        IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
+                            Icon(
+                                if (showSearch) Icons.Default.Close else Icons.Outlined.Search,
+                                contentDescription = "Search"
+                            )
+                        }
                         if (supportsPhotoGrid && !swipeMode) {
                             IconButton(onClick = { gridMode = !gridMode }) {
                                 Icon(
@@ -219,6 +306,63 @@ fun CardListScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (showSearch) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search filename or folder…") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+
+            if (rawItems.isNotEmpty() && (showMediaTypeFilter || quickChips.isNotEmpty())) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = mediaTypeFilter == null && chipFilter == null,
+                        onClick = {
+                            mediaTypeFilter = null
+                            chipFilter = null
+                        },
+                        label = { Text("All (${rawItems.size})") }
+                    )
+                    if (showMediaTypeFilter) {
+                        FilterChip(
+                            selected = mediaTypeFilter == MediaType.VIDEO,
+                            onClick = {
+                                mediaTypeFilter = if (mediaTypeFilter == MediaType.VIDEO) null else MediaType.VIDEO
+                            },
+                            label = { Text("Videos ($videoCount)") }
+                        )
+                        FilterChip(
+                            selected = mediaTypeFilter == MediaType.PHOTO,
+                            onClick = {
+                                mediaTypeFilter = if (mediaTypeFilter == MediaType.PHOTO) null else MediaType.PHOTO
+                            },
+                            label = { Text("Photos ($photoCount)") }
+                        )
+                    }
+                    quickChips.forEach { label ->
+                        FilterChip(
+                            selected = chipFilter == label,
+                            onClick = {
+                                chipFilter = if (chipFilter == label) null else label
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+
             // Shrink progress banner
             state.shrinkProgress?.let { sp ->
                 CleanCard(
@@ -289,7 +433,7 @@ fun CardListScreen(
                 }
             } else if (swipeMode) {
                 SwipeReviewPane(
-                    sessionKey = "${card.name}_${showSkippedOnly}_$sortByDate",
+                    sessionKey = "${card.name}_${showSkippedOnly}_${sortMode}_${mediaTypeFilter}_${chipFilter}_$searchQuery",
                     initialItems = sortedItems,
                     onRemove = { item -> onToggleSelect(item.id) },
                     onKeep = { item -> onSetDecision(item, DecisionState.KEEP) },
@@ -297,7 +441,8 @@ fun CardListScreen(
                     onUndo = { item ->
                         onClearDecision(item.id)
                         if (item.id in state.selectedForRemoval) onToggleSelect(item.id)
-                    }
+                    },
+                    onPlayVideo = { item -> fullScreenItem = item }
                 )
             } else {
                 val grouped = remember(sortedItems) {
@@ -477,53 +622,15 @@ fun CardListScreen(
         )
     }
 
-    // Full-screen preview dialog
+    // Full-screen video player & zoomable photo preview modal
     fullScreenItem?.let { item ->
-        val isSelected = item.id in state.selectedForRemoval
-        AlertDialog(
-            onDismissRequest = { fullScreenItem = null },
-            title = { Text(item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (item.type != MediaType.FILE) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(300.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF0E1412)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AsyncImage(
-                                model = Uri.parse(item.uri),
-                                contentDescription = item.displayName,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-                    Text(
-                        "${Formatters.formatBytes(item.sizeBytes)} · ${Formatters.formatShortDate(DateAndSourceRules.effectiveDateMillis(item))}",
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        item.folderPath,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onToggleSelect(item.id)
-                    fullScreenItem = null
-                }) {
-                    Text(if (isSelected) "Unselect" else "Select for trash")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { fullScreenItem = null }) { Text("Close") }
-            }
+        MediaPreviewDialog(
+            item = item,
+            isSelected = item.id in state.selectedForRemoval,
+            onDismiss = { fullScreenItem = null },
+            onToggleSelect = { onToggleSelect(item.id) },
+            onProtect = { onSetDecision(item, DecisionState.PROTECTED) },
+            onShrinkVideo = if (item.type == MediaType.VIDEO) { { shrinkDialogItem = item } } else null
         )
     }
 
@@ -617,30 +724,22 @@ private fun PhotoGridTile(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
-        if (item.type == MediaType.VIDEO && item.durationMillis > 0L) {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = Color.Black.copy(alpha = 0.65f),
+        if (item.type == MediaType.VIDEO) {
+            Box(
                 modifier = Modifier
                     .align(Alignment.Center)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .combinedClickable(onClick = onTapPreview, onLongClick = onLongPress),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        Icons.Outlined.Videocam,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        Formatters.formatDuration(item.durationMillis),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
-                    )
-                }
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = "Watch video",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
 
@@ -809,14 +908,35 @@ private fun SuggestedItemCard(
                 Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect() })
             }
             if (showShrinkAction) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onTapPreview,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Watch")
+                    }
+                    OutlinedButton(
+                        onClick = onShrink,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Shrink")
+                    }
+                }
+            } else if (item.type == MediaType.VIDEO) {
                 OutlinedButton(
-                    onClick = onShrink,
+                    onClick = onTapPreview,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Shrink video (1080p / 720p / 480p)")
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Watch video")
                 }
             }
         }
@@ -835,22 +955,41 @@ private fun VideoFilmstripPreview(
         frames = analyzer.extractFilmstripFrames(item, count = 4)
     }
     if (frames.isNotEmpty()) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(74.dp)
+                .height(78.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .combinedClickable(onClick = onClick),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            contentAlignment = Alignment.Center
         ) {
-            frames.forEach { bmp ->
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                frames.forEach { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.62f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = "Watch video",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }
@@ -865,7 +1004,8 @@ private fun SwipeReviewPane(
     onRemove: (MediaItem) -> Unit,
     onKeep: (MediaItem) -> Unit,
     onSkip: (MediaItem) -> Unit,
-    onUndo: (MediaItem) -> Unit
+    onUndo: (MediaItem) -> Unit,
+    onPlayVideo: (MediaItem) -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
     // Freeze the queue for this swipe session so reactive DB updates (KEEP/SKIP) never skip the next photo
@@ -988,6 +1128,22 @@ private fun SwipeReviewPane(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
+                    if (current.item.type == MediaType.VIDEO) {
+                        Surface(
+                            onClick = { onPlayVideo(current.item) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.72f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Watch", tint = Color.White)
+                                Text("Watch video", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                     if (swipeStamp != null) {
                         val (label, color, alpha) = swipeStamp
                         Surface(

@@ -21,6 +21,7 @@ import com.cleanspace.core.model.Decision
 import com.cleanspace.core.model.DecisionState
 import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.model.MediaItem
+import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.model.MonthSummary
 import com.cleanspace.core.model.Sensitivity
 import com.cleanspace.core.model.TrashEntry
@@ -67,6 +68,7 @@ sealed interface AppScreen {
     data class SetReview(val card: CleanupCard, val groupId: String) : AppScreen
     data class Compare(val card: CleanupCard, val groupId: String) : AppScreen
     data class MonthDetail(val monthKey: String) : AppScreen
+    data class BrowseMedia(val initialType: MediaType? = null) : AppScreen
     data object Trash : AppScreen
     data object History : AppScreen
     data object BiggestApps : AppScreen

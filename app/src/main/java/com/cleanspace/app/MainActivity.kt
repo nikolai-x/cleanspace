@@ -57,6 +57,7 @@ import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.UiEvent
 import com.cleanspace.app.ui.screens.ApplyConfirmationSheet
 import com.cleanspace.app.ui.screens.BiggestAppsScreen
+import com.cleanspace.app.ui.screens.BrowseMediaScreen
 import com.cleanspace.app.ui.screens.CardListScreen
 import com.cleanspace.app.ui.screens.CompareScreen
 import com.cleanspace.app.ui.screens.CrashLogScreen
@@ -345,6 +346,17 @@ class MainActivity : ComponentActivity() {
                                     viewModel.navigateTo(AppScreen.SetReview(CleanupCard.SIMILAR_SETS, momentGroup.id))
                                 },
                                 onMarkMonthDone = viewModel::markMonthDone
+                            )
+
+                            is AppScreen.BrowseMedia -> BrowseMediaScreen(
+                                initialType = screen.initialType,
+                                state = state,
+                                onBack = { viewModel.navigateBack() },
+                                onToggleSelect = viewModel::toggleSelection,
+                                onSelectAll = viewModel::selectAll,
+                                onDeselectAll = viewModel::deselectAll,
+                                onSetDecision = viewModel::setDecision,
+                                onShrinkVideo = viewModel::shrinkVideo
                             )
 
                             AppScreen.Trash -> TrashScreen(

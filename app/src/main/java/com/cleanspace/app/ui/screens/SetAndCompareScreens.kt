@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,9 +66,12 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
+import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.ItemGroup
+import com.cleanspace.core.model.MediaItem
+import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.safety.SafetyEngine
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -120,6 +124,7 @@ fun SetReviewScreen(
         )
     }
     var focusedIndex by remember(group.id) { mutableIntStateOf(0) }
+    var playingVideoItem by remember(group.id) { mutableStateOf<MediaItem?>(null) }
 
     val focusedMember = group.members.getOrNull(focusedIndex) ?: group.members.first()
     val focusedItem = state.allItemsById[focusedMember.itemId]
@@ -195,6 +200,22 @@ fun SetReviewScreen(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
+                    if (focusedItem.type == MediaType.VIDEO) {
+                        Surface(
+                            onClick = { playingVideoItem = focusedItem },
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.72f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Watch video", tint = Color.White)
+                                Text("Watch video", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
 
                 // Current item status pill top-right
@@ -409,6 +430,18 @@ fun SetReviewScreen(
                 }
             }
         }
+    }
+
+    playingVideoItem?.let { video ->
+        val isRem = video.id in removedIds
+        MediaPreviewDialog(
+            item = video,
+            isSelected = isRem,
+            onDismiss = { playingVideoItem = null },
+            onToggleSelect = {
+                removedIds = if (isRem) removedIds - video.id else removedIds + video.id
+            }
+        )
     }
 }
 
