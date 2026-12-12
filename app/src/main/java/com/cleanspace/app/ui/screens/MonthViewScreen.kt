@@ -62,6 +62,7 @@ import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.MediaPreviewDialog
+import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.GroupKind
@@ -136,11 +137,10 @@ fun MonthViewScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent
-                ),
+                colors = calmTopAppBarColors(),
                 title = {
                     Column {
                         Text(month?.label ?: monthKey, style = MaterialTheme.typography.titleLarge)

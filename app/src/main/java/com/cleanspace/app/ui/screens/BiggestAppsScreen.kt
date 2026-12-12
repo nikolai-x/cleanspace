@@ -73,6 +73,7 @@ import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
+import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.AppUsageInfo
 
@@ -159,9 +160,10 @@ fun BiggestAppsScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors = calmTopAppBarColors(),
                 title = {
                     Column {
                         Text("Biggest apps", style = MaterialTheme.typography.titleLarge)

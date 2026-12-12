@@ -1,5 +1,6 @@
 package com.cleanspace.app.ui.theme
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -9,8 +10,26 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.cleanspace.app.R
+
+val DisplayFontFamily = FontFamily(
+    Font(R.font.sofia_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.sofia_sans_bold, FontWeight.Bold),
+    Font(R.font.sofia_sans_extrabold, FontWeight.ExtraBold),
+    Font(R.font.sofia_sans_black, FontWeight.Black)
+)
+
+val BodyFontFamily = FontFamily(
+    Font(R.font.nunito_regular, FontWeight.Normal),
+    Font(R.font.nunito_semibold, FontWeight.Medium),
+    Font(R.font.nunito_semibold, FontWeight.SemiBold),
+    Font(R.font.nunito_bold, FontWeight.Bold),
+    Font(R.font.nunito_extrabold, FontWeight.ExtraBold)
+)
 
 @Immutable
 data class CleanSpaceExtendedColors(
@@ -47,7 +66,8 @@ data class CleanSpaceExtendedColors(
 
 /**
  * Calm Nordic Sea-Mist & Deep Twilight Slate palette —
- * inspired by luminous atmospheric dark-glass craft, tuned to soothing, low-glare tones.
+ * inspired by luminous atmospheric dark-glass craft, tuned to soothing, low-glare tones
+ * with crisp luminous frost-white typography throughout (never black text on dark surfaces).
  */
 private val CalmSeaMistExtended = CleanSpaceExtendedColors(
     bgTop = Color(0xFF14242A),
@@ -84,24 +104,24 @@ private val CalmSeaMistExtended = CleanSpaceExtendedColors(
 val LocalCleanSpaceColors = staticCompositionLocalOf { CalmSeaMistExtended }
 
 private val CalmDarkScheme = darkColorScheme(
-    primary = Color(0xFF8CD5B8),
-    onPrimary = Color(0xFF07261E),
-    primaryContainer = Color(0xFF1A3A35),
-    onPrimaryContainer = Color(0xFFD6F5E8),
-    secondary = Color(0xFF9AC5CE),
-    onSecondary = Color(0xFF0D252C),
+    primary = Color(0xFF389186),
+    onPrimary = Color(0xFFF5FFFD),
+    primaryContainer = Color(0xFF1C3E39),
+    onPrimaryContainer = Color(0xFFD9F7EB),
+    secondary = Color(0xFF3A7385),
+    onSecondary = Color(0xFFF2FAF9),
     secondaryContainer = Color(0xFF1B323A),
-    onSecondaryContainer = Color(0xFFD5ECF1),
-    tertiary = Color(0xFFB3BAE8),
-    onTertiary = Color(0xFF161A36),
+    onSecondaryContainer = Color(0xFFD8EFF4),
+    tertiary = Color(0xFF5A679C),
+    onTertiary = Color(0xFFF3F5FF),
     tertiaryContainer = Color(0xFF232842),
-    onTertiaryContainer = Color(0xFFDCE0FA),
+    onTertiaryContainer = Color(0xFFE0E4FB),
     background = Color(0xFF091216),
-    onBackground = Color(0xFFF0F7F6),
+    onBackground = Color(0xFFF2FAF9),
     surface = Color(0xFF0E1B20),
-    onSurface = Color(0xFFF0F7F6),
+    onSurface = Color(0xFFF2FAF9),
     surfaceVariant = Color(0xFF1B2E35),
-    onSurfaceVariant = Color(0xFFB3C8CA),
+    onSurfaceVariant = Color(0xFFAAC4C8),
     surfaceContainerLowest = Color(0xFF081014),
     surfaceContainerLow = Color(0xEB15252B),
     surfaceContainer = Color(0xFF192B32),
@@ -109,72 +129,91 @@ private val CalmDarkScheme = darkColorScheme(
     surfaceContainerHighest = Color(0xFF2A424B),
     outline = Color(0xFF4C6A73),
     outlineVariant = Color(0xFF2B444D),
-    error = Color(0xFFE8989B),
-    onError = Color(0xFF3A1217),
+    error = Color(0xFFB3535F),
+    onError = Color(0xFFFFF5F6),
     errorContainer = Color(0xFF3E2228),
     onErrorContainer = Color(0xFFFFD9DB)
 )
 
 private val CleanSpaceTypography = Typography(
+    displaySmall = TextStyle(
+        fontFamily = DisplayFontFamily,
+        fontWeight = FontWeight.Black,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.5).sp
+    ),
     headlineLarge = TextStyle(
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 31.sp,
-        lineHeight = 37.sp,
-        letterSpacing = (-0.6).sp
+        fontFamily = DisplayFontFamily,
+        fontWeight = FontWeight.Black,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.5).sp
     ),
     headlineMedium = TextStyle(
+        fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 25.sp,
-        lineHeight = 31.sp,
-        letterSpacing = (-0.4).sp
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.3).sp
     ),
     headlineSmall = TextStyle(
+        fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
+        fontSize = 21.sp,
+        lineHeight = 27.sp,
         letterSpacing = (-0.2).sp
     ),
     titleLarge = TextStyle(
+        fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 19.sp,
-        lineHeight = 25.sp
+        fontSize = 20.sp,
+        lineHeight = 26.sp
     ),
     titleMedium = TextStyle(
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 16.sp,
         lineHeight = 22.sp
     ),
     titleSmall = TextStyle(
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = BodyFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 14.5.sp,
         lineHeight = 20.sp
     ),
     bodyLarge = TextStyle(
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp
     ),
     bodyMedium = TextStyle(
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
     bodySmall = TextStyle(
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.5.sp,
-        lineHeight = 17.sp
+        lineHeight = 18.sp
     ),
     labelLarge = TextStyle(
-        fontWeight = FontWeight.Bold,
+        fontFamily = BodyFontFamily,
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 14.sp,
         lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = BodyFontFamily,
+        fontWeight = FontWeight.Bold,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp
@@ -193,8 +232,13 @@ fun CleanSpaceTheme(
     CompositionLocalProvider(LocalCleanSpaceColors provides CalmSeaMistExtended) {
         MaterialTheme(
             colorScheme = CalmDarkScheme,
-            typography = CleanSpaceTypography,
-            content = content
-        )
+            typography = CleanSpaceTypography
+        ) {
+            // Ensure transparent Scaffolds & Boxes inherit crisp mist-white instead of default Black!
+            CompositionLocalProvider(
+                LocalContentColor provides CalmDarkScheme.onBackground,
+                content = content
+            )
+        }
     }
 }

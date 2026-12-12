@@ -31,6 +31,7 @@ import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.AnalysisSnapshot
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.DetectionEngine
+import com.cleanspace.core.rules.VideoCompressionEstimator
 import com.cleanspace.core.safety.SafetyEngine
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
 import com.cleanspace.platform.apps.AndroidAppStats
@@ -46,7 +47,10 @@ import com.cleanspace.platform.settings.DecisionBackupManager
 import com.cleanspace.platform.settings.SettingsStore
 import com.cleanspace.platform.trash.AndroidTrash
 import com.cleanspace.platform.work.CleanSpaceWorkScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -61,6 +65,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 sealed interface AppScreen {
     data object Setup : AppScreen
@@ -70,6 +75,7 @@ sealed interface AppScreen {
     data class Compare(val card: CleanupCard, val groupId: String) : AppScreen
     data class MonthDetail(val monthKey: String) : AppScreen
     data class BrowseMedia(val initialType: MediaType? = null) : AppScreen
+    data object Compressions : AppScreen
     data object Trash : AppScreen
     data object History : AppScreen
     data object BiggestApps : AppScreen
@@ -94,6 +100,31 @@ data class ShrinkProgressState(
     val itemId: String,
     val displayName: String,
     val progress: Float
+)
+
+enum class CompressionJobStatus {
+    QUEUED,
+    RUNNING,
+    COMPLETED,
+    FAILED,
+    CANCELLED
+}
+
+data class CompressionJob(
+    val id: String,
+    val item: MediaItem,
+    val target: ShrinkTarget,
+    val estimatedSavedBytes: Long,
+    val status: CompressionJobStatus = CompressionJobStatus.QUEUED,
+    val progress: Float = 0f,
+    val originalBytes: Long = item.sizeBytes,
+    val shrunkBytes: Long? = null,
+    val savedBytes: Long = 0L,
+    val outputUri: String? = null,
+    val outputPath: String? = null,
+    val errorMessage: String? = null,
+    val queuedAtMillis: Long = System.currentTimeMillis(),
+    val completedAtMillis: Long? = null
 )
 
 data class PermissionSnapshot(
@@ -132,6 +163,8 @@ data class CleanSpaceUiState(
     val showApplySheet: Boolean = false,
     val newSinceLastCleanupOnly: Boolean = false,
     val shrinkProgress: ShrinkProgressState? = null,
+    val compressionQueue: List<CompressionJob> = emptyList(),
+    val compressedHistory: List<CompressedVideoRecord> = emptyList(),
     val cloudTestPhoto: MediaItem? = null,
     val cloudTestTrashedBatchId: String? = null,
     val lastCrashLog: String? = null,
@@ -154,6 +187,27 @@ data class CleanSpaceUiState(
 
     val isAnalyzing: Boolean
         get() = totalMediaCount > 0 && pendingAnalysisCount > 0
+
+    val activeCompressionJob: CompressionJob?
+        get() = compressionQueue.firstOrNull { it.status == CompressionJobStatus.RUNNING }
+
+    val queuedCompressionJobs: List<CompressionJob>
+        get() = compressionQueue.filter { it.status == CompressionJobStatus.QUEUED }
+
+    val failedCompressionJobs: List<CompressionJob>
+        get() = compressionQueue.filter { it.status == CompressionJobStatus.FAILED }
+
+    val totalCompressionSavedBytes: Long
+        get() = compressedHistory.sumOf { it.savedBytes }
+
+    val isCompressingOrQueued: Boolean
+        get() = activeCompressionJob != null || queuedCompressionJobs.isNotEmpty()
+
+    fun compressionJobForItem(itemId: String): CompressionJob? =
+        compressionQueue.firstOrNull {
+            it.item.id == itemId &&
+                (it.status == CompressionJobStatus.RUNNING || it.status == CompressionJobStatus.QUEUED)
+        }
 
     val analyzedMediaCount: Int
         get() = (totalMediaCount - pendingAnalysisCount).coerceAtLeast(0)
@@ -229,7 +283,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
     private val _showApplySheet = MutableStateFlow(false)
     private val _newOnly = MutableStateFlow(false)
-    private val _shrinkProgress = MutableStateFlow<ShrinkProgressState?>(null)
+    private val _compressionQueue = MutableStateFlow<List<CompressionJob>>(emptyList())
+    private val _compressedHistory = MutableStateFlow(CompressionHistoryStore.load(application))
     private val _cloudTestPhoto = MutableStateFlow<MediaItem?>(null)
     private val _cloudTestBatchId = MutableStateFlow<String?>(null)
     private val _appUsage = MutableStateFlow<List<com.cleanspace.core.model.AppUsageInfo>>(emptyList())
@@ -243,6 +298,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _backStack = ArrayDeque<AppScreen>()
     private var preSelectionSeeded = false
     private var scanPendingFullRescan = false
+    private var compressionLoopJob: Job? = null
+    private var activeCompressWork: Job? = null
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
@@ -337,7 +394,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     private val extraBundleFlow = combine(
         _newOnly,
-        _shrinkProgress,
+        combine(_compressionQueue, _compressedHistory) { q, h -> q to h },
         _monthSortNewest,
         db.trashEntryDao().observePermanentlyFreedBytes(),
         combine(
@@ -349,8 +406,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         ) { pending, total, perms, scanErr, loadingApps ->
             StatusMeta(pending, total, perms, scanErr, loadingApps)
         }
-    ) { newOnly, shrink, newest, freed, status ->
-        ExtraBundle(newOnly, shrink, newest, freed, status)
+    ) { newOnly, (queue, history), newest, freed, status ->
+        ExtraBundle(newOnly, queue, history, newest, freed, status)
     }
 
     val uiState: StateFlow<CleanSpaceUiState> = combine(
@@ -381,6 +438,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             )
         } else null
 
+        val activeJob = extra.compressionQueue.firstOrNull { it.status == CompressionJobStatus.RUNNING }
+        val activeProgress = activeJob?.let {
+            ShrinkProgressState(it.item.id, "${it.item.displayName} (${it.target.label})", it.progress)
+        }
         val perms = extra.status.perms
         CleanSpaceUiState(
             screen = resolvedScreen,
@@ -396,7 +457,9 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             permanentlyFreedBytes = extra.freedBytes,
             showApplySheet = controls.showApplySheet,
             newSinceLastCleanupOnly = extra.newOnly,
-            shrinkProgress = extra.shrink,
+            shrinkProgress = activeProgress,
+            compressionQueue = extra.compressionQueue,
+            compressedHistory = extra.compressedHistory,
             cloudTestPhoto = cg.cloudPhoto,
             cloudTestTrashedBatchId = cg.cloudBatch,
             lastCrashLog = cg.lastCrashLog,
@@ -434,7 +497,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     private data class ExtraBundle(
         val newOnly: Boolean,
-        val shrink: ShrinkProgressState?,
+        val compressionQueue: List<CompressionJob>,
+        val compressedHistory: List<CompressedVideoRecord>,
         val monthSortNewest: Boolean,
         val freedBytes: Long,
         val status: StatusMeta
@@ -955,32 +1019,195 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun shrinkVideo(item: MediaItem, target: ShrinkTarget = ShrinkTarget.P1080) {
-        if (_shrinkProgress.value != null) {
-            _events.tryEmit(UiEvent.Snackbar("Another video is already shrinking"))
+        val existing = _compressionQueue.value.firstOrNull {
+            it.item.id == item.id &&
+                (it.status == CompressionJobStatus.QUEUED || it.status == CompressionJobStatus.RUNNING)
+        }
+        if (existing != null) {
+            _events.tryEmit(UiEvent.Snackbar("${item.displayName} is already in the compression queue"))
             return
         }
-        viewModelScope.launch {
-            _shrinkProgress.value = ShrinkProgressState(item.id, "${item.displayName} (${target.label})", 0f)
-            val result = compressor.shrinkVideo(item, target) { progress ->
-                _shrinkProgress.value = ShrinkProgressState(item.id, "${item.displayName} (${target.label})", progress)
+        val est = VideoCompressionEstimator.estimate(item, target)
+        val wasBusy = _compressionQueue.value.any {
+            it.status == CompressionJobStatus.RUNNING || it.status == CompressionJobStatus.QUEUED
+        }
+        val job = CompressionJob(
+            id = "cmp_${UUID.randomUUID().toString().take(8)}",
+            item = item,
+            target = target,
+            estimatedSavedBytes = est.estimatedSavedBytes
+        )
+        _compressionQueue.update { it + job }
+        val activeCount = _compressionQueue.value.count {
+            it.status == CompressionJobStatus.QUEUED || it.status == CompressionJobStatus.RUNNING
+        }
+        if (wasBusy) {
+            _events.tryEmit(UiEvent.Snackbar("Queued ${item.displayName} ($activeCount in compression queue)"))
+        } else {
+            _events.tryEmit(UiEvent.Snackbar("Compressing ${item.displayName} to ${target.label}…"))
+        }
+        ensureCompressionLoopRunning()
+    }
+
+    fun shrinkVideosBatch(items: List<MediaItem>, target: ShrinkTarget? = null) {
+        val videos = items.filter { it.type == MediaType.VIDEO }
+        if (videos.isEmpty()) return
+        val activeIds = _compressionQueue.value
+            .filter { it.status == CompressionJobStatus.QUEUED || it.status == CompressionJobStatus.RUNNING }
+            .map { it.item.id }
+            .toSet()
+        val newJobs = videos
+            .filter { it.id !in activeIds }
+            .map { video ->
+                val chosenTarget = target ?: VideoCompressionEstimator.recommendedTarget(video)
+                val est = VideoCompressionEstimator.estimate(video, chosenTarget)
+                CompressionJob(
+                    id = "cmp_${UUID.randomUUID().toString().take(8)}",
+                    item = video,
+                    target = chosenTarget,
+                    estimatedSavedBytes = est.estimatedSavedBytes
+                )
             }
-            _shrinkProgress.value = null
-            if (result.success) {
-                val saved = (result.originalBytes - result.shrunkBytes).coerceAtLeast(0L)
-                // Only after verification succeeds, move original to trash
-                val trashRes = trash.moveToTrash(listOf(item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
-                if (trashRes.requiresUserConfirmationUris.isNotEmpty()) {
-                    val senders = trash.createMediaTrashIntentSenders(listOf(Uri.parse(item.uri)), true)
+        if (newJobs.isEmpty()) {
+            _events.tryEmit(UiEvent.Snackbar("Selected videos are already in the compression queue"))
+            return
+        }
+        _compressionQueue.update { it + newJobs }
+        _events.tryEmit(
+            UiEvent.Snackbar("Added ${newJobs.size} video${if (newJobs.size == 1) "" else "s"} to compression queue")
+        )
+        ensureCompressionLoopRunning()
+    }
+
+    fun cancelCompressionJob(jobId: String) {
+        val target = _compressionQueue.value.firstOrNull { it.id == jobId } ?: return
+        when (target.status) {
+            CompressionJobStatus.QUEUED -> {
+                _compressionQueue.update { list -> list.filterNot { it.id == jobId } }
+                _events.tryEmit(UiEvent.Snackbar("Removed ${target.item.displayName} from queue"))
+            }
+            CompressionJobStatus.RUNNING -> {
+                _compressionQueue.update { list ->
+                    list.map { if (it.id == jobId) it.copy(status = CompressionJobStatus.CANCELLED) else it }
+                }
+                activeCompressWork?.cancel()
+                _events.tryEmit(UiEvent.Snackbar("Cancelled ${target.item.displayName}"))
+            }
+            else -> {
+                _compressionQueue.update { list -> list.filterNot { it.id == jobId } }
+            }
+        }
+    }
+
+    fun cancelAllQueuedCompressions() {
+        _compressionQueue.update { list -> list.filterNot { it.status == CompressionJobStatus.QUEUED } }
+        _events.tryEmit(UiEvent.Snackbar("Cleared waiting compression queue"))
+    }
+
+    fun dismissFailedCompression(jobId: String) {
+        _compressionQueue.update { list -> list.filterNot { it.id == jobId } }
+    }
+
+    fun clearCompressionHistory() {
+        CompressionHistoryStore.clear(getApplication())
+        _compressedHistory.value = emptyList()
+        _events.tryEmit(UiEvent.Snackbar("Cleared compressed videos history"))
+    }
+
+    private fun ensureCompressionLoopRunning() {
+        if (compressionLoopJob?.isActive == true) return
+        compressionLoopJob = viewModelScope.launch {
+            var completedAny = false
+            while (true) {
+                val next = _compressionQueue.value.firstOrNull { it.status == CompressionJobStatus.QUEUED }
+                    ?: break
+
+                _compressionQueue.update { list ->
+                    list.map {
+                        if (it.id == next.id) it.copy(status = CompressionJobStatus.RUNNING, progress = 0f) else it
+                    }
+                }
+
+                val work = async {
+                    compressor.shrinkVideo(next.item, next.target) { progress ->
+                        _compressionQueue.update { list ->
+                            list.map {
+                                if (it.id == next.id && it.status == CompressionJobStatus.RUNNING) {
+                                    it.copy(progress = progress.coerceIn(0f, 1f))
+                                } else it
+                            }
+                        }
+                    }
+                }
+                activeCompressWork = work
+
+                val result = try {
+                    work.await()
+                } catch (ce: CancellationException) {
+                    val wasUserCancelled = _compressionQueue.value.firstOrNull { it.id == next.id }?.status ==
+                        CompressionJobStatus.CANCELLED
+                    if (wasUserCancelled) {
+                        _compressionQueue.update { list -> list.filterNot { it.id == next.id } }
+                        continue
+                    } else {
+                        throw ce
+                    }
+                } finally {
+                    activeCompressWork = null
+                }
+
+                if (result.success) {
+                    completedAny = true
+                    val saved = (result.originalBytes - result.shrunkBytes).coerceAtLeast(0L)
+                    val now = System.currentTimeMillis()
+                    val record = CompressedVideoRecord(
+                        id = next.id,
+                        originalItemId = next.item.id,
+                        displayName = next.item.displayName,
+                        targetLabel = next.target.label,
+                        originalBytes = result.originalBytes,
+                        shrunkBytes = result.shrunkBytes,
+                        savedBytes = saved,
+                        outputUri = result.outputUri.orEmpty(),
+                        outputPath = result.outputPath.orEmpty(),
+                        completedAtMillis = now,
+                        isHdrToneMapped = result.isHdrToneMapped
+                    )
+                    _compressedHistory.value = CompressionHistoryStore.append(getApplication(), record)
+                    _compressionQueue.update { list -> list.filterNot { it.id == next.id } }
+
+                    // Only after playback + size verification succeeds, move original to 30-day trash
+                    val trashRes = trash.moveToTrash(listOf(next.item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
+                    if (trashRes.requiresUserConfirmationUris.isNotEmpty()) {
+                        val senders = trash.createMediaTrashIntentSenders(listOf(Uri.parse(next.item.uri)), true)
+                        _events.tryEmit(
+                            UiEvent.LaunchIntentSenders(senders, listOf(next.item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
+                        )
+                    }
+                    val remaining = _compressionQueue.value.count { it.status == CompressionJobStatus.QUEUED }
+                    val remSuffix = if (remaining > 0) " · $remaining more queued" else ""
                     _events.tryEmit(
-                        UiEvent.LaunchIntentSenders(senders, listOf(item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
+                        UiEvent.Snackbar("Compressed ${next.item.displayName} (saved ${Formatters.formatBytes(saved)})$remSuffix")
+                    )
+                } else {
+                    _compressionQueue.update { list ->
+                        list.map {
+                            if (it.id == next.id) {
+                                it.copy(
+                                    status = CompressionJobStatus.FAILED,
+                                    errorMessage = result.errorMessage ?: "Compression failed",
+                                    completedAtMillis = System.currentTimeMillis()
+                                )
+                            } else it
+                        }
+                    }
+                    _events.tryEmit(
+                        UiEvent.Snackbar("${next.item.displayName}: ${result.errorMessage ?: "Video shrink failed"}")
                     )
                 }
-                _events.tryEmit(
-                    UiEvent.Snackbar("Shrunk to ${target.label} (saved ${Formatters.formatBytes(saved)}). Original moved to trash.")
-                )
+            }
+            if (completedAny) {
                 quickScan()
-            } else {
-                _events.tryEmit(UiEvent.Snackbar(result.errorMessage ?: "Video shrink failed"))
             }
         }
     }

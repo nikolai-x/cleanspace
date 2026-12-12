@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -71,6 +72,7 @@ import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CategoryIconTile
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.CompressionQueueBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.FloatingGlassNavBar
 import com.cleanspace.app.ui.components.FrostedIconButton
@@ -379,6 +381,21 @@ private fun ByTypeTab(
             }
         }
 
+        // 4a. Live video compression queue / history banner
+        if (state.isCompressingOrQueued || state.compressedHistory.isNotEmpty()) {
+            item(key = "live_compression_queue") {
+                val activeJob = state.activeCompressionJob
+                CompressionQueueBanner(
+                    activeName = activeJob?.let { "${it.item.displayName} (${it.target.label})" },
+                    activeProgress = activeJob?.progress ?: 0f,
+                    queuedCount = state.queuedCompressionJobs.size,
+                    completedCount = state.compressedHistory.size,
+                    totalSavedText = Formatters.formatBytes(state.totalCompressionSavedBytes),
+                    onOpenQueue = { onNavigate(AppScreen.Compressions) }
+                )
+            }
+        }
+
         // 4b. Quick browse & filter tiles (All Videos, All Photos, All Files)
         if (state.allItemsById.isNotEmpty()) {
             item(key = "quick_browse_row") {
@@ -417,6 +434,18 @@ private fun ByTypeTab(
                             title = "Videos",
                             subtitle = "${vids.first} · ${Formatters.formatBytes(vids.second)}",
                             onClick = { onNavigate(AppScreen.BrowseMedia(MediaType.VIDEO)) }
+                        )
+                        QuickBrowseCard(
+                            icon = Icons.Default.Compress,
+                            accent = ext.success,
+                            container = ext.successContainer,
+                            title = "Compressions",
+                            subtitle = when {
+                                state.isCompressingOrQueued -> "${(if (state.activeCompressionJob != null) 1 else 0) + state.queuedCompressionJobs.size} in queue"
+                                state.compressedHistory.isNotEmpty() -> "${state.compressedHistory.size} · saved ${Formatters.formatBytes(state.totalCompressionSavedBytes)}"
+                                else -> "Queue & history"
+                            },
+                            onClick = { onNavigate(AppScreen.Compressions) }
                         )
                         QuickBrowseCard(
                             icon = Icons.Outlined.PhotoLibrary,

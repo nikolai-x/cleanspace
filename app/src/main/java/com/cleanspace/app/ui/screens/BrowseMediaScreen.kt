@@ -72,14 +72,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.cleanspace.app.ui.CleanSpaceUiState
+import com.cleanspace.app.ui.CompressionJobStatus
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.CompressionQueueBanner
 import com.cleanspace.app.ui.components.CompressionSavingsBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.FileTypeIconTile
 import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.components.ShrinkVideoDialog
+import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.DecisionState
 import com.cleanspace.core.model.MediaItem
@@ -122,7 +125,9 @@ fun BrowseMediaScreen(
     onSelectAll: (Collection<String>) -> Unit,
     onDeselectAll: (Collection<String>) -> Unit,
     onSetDecision: (MediaItem, DecisionState) -> Unit,
-    onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit
+    onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
+    onShrinkVideosBatch: (List<MediaItem>, ShrinkTarget?) -> Unit,
+    onOpenCompressions: () -> Unit
 ) {
     var selectedType by remember(initialType) { mutableStateOf(initialType) }
     var subFilter by remember(initialType) { mutableStateOf(BrowseSubFilter.ALL) }
@@ -237,9 +242,10 @@ fun BrowseMediaScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors = calmTopAppBarColors(),
                 title = {
                     Column {
                         Text(titleText, style = MaterialTheme.typography.titleLarge)
@@ -350,19 +356,35 @@ fun BrowseMediaScreen(
                 }
             }
 
-            // Shrink progress banner if active
-            state.shrinkProgress?.let { sp ->
-                CleanCard(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+            // Live compression queue / history banner
+            if (state.isCompressingOrQueued || (selectedType == MediaType.VIDEO && state.compressedHistory.isNotEmpty())) {
+                val activeJob = state.activeCompressionJob
+                CompressionQueueBanner(
+                    activeName = activeJob?.let { "${it.item.displayName} (${it.target.label})" },
+                    activeProgress = activeJob?.progress ?: 0f,
+                    queuedCount = state.queuedCompressionJobs.size,
+                    completedCount = state.compressedHistory.size,
+                    totalSavedText = Formatters.formatBytes(state.totalCompressionSavedBytes),
+                    onOpenQueue = onOpenCompressions,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
+            // Batch queue button when videos are selected
+            val selectedVideos = remember(filteredItems, state.selectedForRemoval) {
+                filteredItems.filter { it.type == MediaType.VIDEO && it.id in state.selectedForRemoval }
+            }
+            if (selectedVideos.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { onShrinkVideosBatch(selectedVideos, null) },
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Shrinking ${sp.displayName} · ${(sp.progress * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
-                        LinearProgressIndicator(progress = { sp.progress }, modifier = Modifier.fillMaxWidth())
-                    }
+                    Icon(Icons.Default.Compress, contentDescription = null, tint = ext.success, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Queue ${selectedVideos.size} selected video${if (selectedVideos.size == 1) "" else "s"} for compression")
                 }
             }
 
@@ -527,6 +549,7 @@ fun BrowseMediaScreen(
                                         val quickEst = remember(item.id) {
                                             VideoCompressionEstimator.estimate(item, VideoCompressionEstimator.recommendedTarget(item))
                                         }
+                                        val activeJob = state.compressionJobForItem(item.id)
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                             OutlinedButton(
                                                 onClick = { previewItem = item },
@@ -538,15 +561,26 @@ fun BrowseMediaScreen(
                                                 Text("Watch")
                                             }
                                             OutlinedButton(
-                                                onClick = { shrinkDialogItem = item },
+                                                onClick = {
+                                                    if (activeJob != null) onOpenCompressions()
+                                                    else shrinkDialogItem = item
+                                                },
                                                 shape = RoundedCornerShape(12.dp),
                                                 modifier = Modifier.weight(1.25f)
                                             ) {
-                                                Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Icon(
+                                                    Icons.Default.Compress,
+                                                    contentDescription = null,
+                                                    tint = if (activeJob != null) ext.purple else MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
-                                                    if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
-                                                    else "Shrink",
+                                                    text = when (activeJob?.status) {
+                                                        CompressionJobStatus.RUNNING -> "Compressing ${(activeJob.progress * 100).toInt()}%"
+                                                        CompressionJobStatus.QUEUED -> "In queue"
+                                                        else -> if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Shrink"
+                                                    },
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -619,6 +653,7 @@ fun BrowseMediaScreen(
     shrinkDialogItem?.let { video ->
         ShrinkVideoDialog(
             video = video,
+            isQueueBusy = state.isCompressingOrQueued,
             onDismiss = { shrinkDialogItem = null },
             onConfirmShrink = { chosen ->
                 onShrinkVideo(video, chosen)

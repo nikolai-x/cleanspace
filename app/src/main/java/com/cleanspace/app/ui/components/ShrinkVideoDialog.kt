@@ -50,6 +50,7 @@ import java.util.Locale
 @Composable
 fun ShrinkVideoDialog(
     video: MediaItem,
+    isQueueBusy: Boolean = false,
     onDismiss: () -> Unit,
     onConfirmShrink: (ShrinkTarget) -> Unit
 ) {
@@ -73,6 +74,9 @@ fun ShrinkVideoDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = ext.panelMid,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -142,11 +146,12 @@ fun ShrinkVideoDialog(
                 onClick = { onConfirmShrink(chosen) },
                 shape = RoundedCornerShape(12.dp)
             ) {
+                val verb = if (isQueueBusy) "Add to queue" else "Shrink"
                 Text(
                     if (selectedEstimate.likelyWorthwhile) {
-                        "Shrink · Save ~${Formatters.formatBytes(selectedEstimate.estimatedSavedBytes)}"
+                        "$verb · Save ~${Formatters.formatBytes(selectedEstimate.estimatedSavedBytes)}"
                     } else {
-                        "Try ${chosen.label}"
+                        if (isQueueBusy) "Queue ${chosen.label}" else "Try ${chosen.label}"
                     }
                 )
             }

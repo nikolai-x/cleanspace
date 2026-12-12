@@ -64,6 +64,7 @@ import com.cleanspace.app.ui.screens.BiggestAppsScreen
 import com.cleanspace.app.ui.screens.BrowseMediaScreen
 import com.cleanspace.app.ui.screens.CardListScreen
 import com.cleanspace.app.ui.screens.CompareScreen
+import com.cleanspace.app.ui.screens.CompressionsScreen
 import com.cleanspace.app.ui.screens.CrashLogScreen
 import com.cleanspace.app.ui.screens.HistoryScreen
 import com.cleanspace.app.ui.screens.HomeScreen
@@ -198,12 +199,14 @@ class MainActivity : ComponentActivity() {
                 val showSelectionBar = state.selectedForRemoval.isNotEmpty() &&
                     state.screen !is AppScreen.Setup &&
                     state.screen !is AppScreen.Trash &&
-                    state.screen !is AppScreen.Compare
+                    state.screen !is AppScreen.Compare &&
+                    state.screen !is AppScreen.Compressions
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     CalmBackdrop()
                     Scaffold(
                         containerColor = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         bottomBar = {
@@ -298,6 +301,8 @@ class MainActivity : ComponentActivity() {
                                 onSetDecision = viewModel::setDecision,
                                 onClearDecision = viewModel::clearDecision,
                                 onShrinkVideo = viewModel::shrinkVideo,
+                                onShrinkVideosBatch = viewModel::shrinkVideosBatch,
+                                onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) },
                                 onOpenSetGroup = { c, gid -> viewModel.navigateTo(AppScreen.SetReview(c, gid)) }
                             )
 
@@ -377,7 +382,19 @@ class MainActivity : ComponentActivity() {
                                 onSelectAll = viewModel::selectAll,
                                 onDeselectAll = viewModel::deselectAll,
                                 onSetDecision = viewModel::setDecision,
-                                onShrinkVideo = viewModel::shrinkVideo
+                                onShrinkVideo = viewModel::shrinkVideo,
+                                onShrinkVideosBatch = viewModel::shrinkVideosBatch,
+                                onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) }
+                            )
+
+                            AppScreen.Compressions -> CompressionsScreen(
+                                state = state,
+                                onBack = { viewModel.navigateBack() },
+                                onCancelJob = viewModel::cancelCompressionJob,
+                                onCancelAllQueued = viewModel::cancelAllQueuedCompressions,
+                                onDismissFailed = viewModel::dismissFailedCompression,
+                                onClearHistory = viewModel::clearCompressionHistory,
+                                onOpenLargeVideos = { viewModel.openCard(CleanupCard.LARGE_VIDEOS) }
                             )
 
                             AppScreen.Trash -> TrashScreen(

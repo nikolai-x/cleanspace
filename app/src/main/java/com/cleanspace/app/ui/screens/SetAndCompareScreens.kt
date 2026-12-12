@@ -81,6 +81,7 @@ import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.GuidedStepBanner
 import com.cleanspace.app.ui.components.MediaPreviewDialog
+import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.GroupKind
@@ -110,9 +111,10 @@ fun SetReviewScreen(
     if (group == null) {
         Scaffold(
             containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    colors = calmTopAppBarColors(),
                     title = { Text(card.title) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
@@ -156,9 +158,10 @@ fun SetReviewScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors = calmTopAppBarColors(),
                 title = {
                     Column {
                         Text(
@@ -879,9 +882,10 @@ fun CompareScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors = calmTopAppBarColors(),
                 title = {
                     Column {
                         Text("Tap the weaker photo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

@@ -94,9 +94,12 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.cleanspace.app.BuildConfig
 import com.cleanspace.app.ui.CleanSpaceUiState
+import com.cleanspace.app.ui.CompressionJob
+import com.cleanspace.app.ui.CompressionJobStatus
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.CompressionQueueBanner
 import com.cleanspace.app.ui.components.CompressionSavingsBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.FileTypeIconTile
@@ -104,6 +107,7 @@ import com.cleanspace.app.ui.components.GuidedStepBanner
 import com.cleanspace.app.ui.components.LiveAnalysisBanner
 import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.components.ShrinkVideoDialog
+import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.components.cardDependsOnDeepAnalysis
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
@@ -133,6 +137,8 @@ fun CardListScreen(
     onSetDecision: (MediaItem, DecisionState) -> Unit,
     onClearDecision: (String) -> Unit,
     onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
+    onShrinkVideosBatch: (List<MediaItem>, ShrinkTarget?) -> Unit,
+    onOpenCompressions: () -> Unit,
     onOpenSetGroup: (CleanupCard, String) -> Unit
 ) {
     val supportsPhotoGrid = card == CleanupCard.SCREENSHOTS ||
@@ -261,11 +267,10 @@ fun CardListScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent
-                ),
+                colors = calmTopAppBarColors(),
                 title = {
                     Column {
                         Text(
@@ -289,6 +294,15 @@ fun CardListScreen(
                     }
                 },
                 actions = {
+                    if (card == CleanupCard.LARGE_VIDEOS || state.isCompressingOrQueued) {
+                        IconButton(onClick = onOpenCompressions) {
+                            Icon(
+                                Icons.Default.Compress,
+                                contentDescription = "Compression queue & history",
+                                tint = if (state.isCompressingOrQueued) ext.purple else MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
                     if (rawItems.isNotEmpty()) {
                         FilterChip(
                             selected = sortMode != 0,
@@ -405,28 +419,37 @@ fun CardListScreen(
                 }
             }
 
-            // Shrink progress banner
-            state.shrinkProgress?.let { sp ->
-                CleanCard(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+            // Live compression queue / history banner
+            if (state.isCompressingOrQueued || (card == CleanupCard.LARGE_VIDEOS && state.compressedHistory.isNotEmpty())) {
+                val activeJob = state.activeCompressionJob
+                CompressionQueueBanner(
+                    activeName = activeJob?.let { "${it.item.displayName} (${it.target.label})" },
+                    activeProgress = activeJob?.progress ?: 0f,
+                    queuedCount = state.queuedCompressionJobs.size,
+                    completedCount = state.compressedHistory.size,
+                    totalSavedText = Formatters.formatBytes(state.totalCompressionSavedBytes),
+                    onOpenQueue = onOpenCompressions,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
+            // Batch queue button when multiple videos are selected on Large Videos
+            val selectedVideos = remember(sortedItems, state.selectedForRemoval) {
+                sortedItems
+                    .map { it.item }
+                    .filter { it.type == MediaType.VIDEO && it.id in state.selectedForRemoval }
+            }
+            if (card == CleanupCard.LARGE_VIDEOS && selectedVideos.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { onShrinkVideosBatch(selectedVideos, null) },
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Shrinking ${sp.displayName} · ${(sp.progress * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        LinearProgressIndicator(
-                            progress = { sp.progress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
-                    }
+                    Icon(Icons.Default.Compress, contentDescription = null, tint = ext.success, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Queue ${selectedVideos.size} selected video${if (selectedVideos.size == 1) "" else "s"} for compression")
                 }
             }
 
@@ -653,10 +676,14 @@ fun CardListScreen(
                                     isSelected = isSelected,
                                     analyzer = analyzer,
                                     showShrinkAction = card == CleanupCard.LARGE_VIDEOS && item.type == MediaType.VIDEO,
+                                    compressionJob = state.compressionJobForItem(item.id),
                                     onToggleSelect = { onToggleSelect(item.id) },
                                     onLongPress = { protectDialogItem = item },
                                     onTapPreview = { fullScreenItem = item },
-                                    onShrink = { shrinkDialogItem = item }
+                                    onShrink = {
+                                        if (state.compressionJobForItem(item.id) != null) onOpenCompressions()
+                                        else shrinkDialogItem = item
+                                    }
                                 )
                             }
                         }
@@ -705,6 +732,7 @@ fun CardListScreen(
     shrinkDialogItem?.let { video ->
         ShrinkVideoDialog(
             video = video,
+            isQueueBusy = state.isCompressingOrQueued,
             onDismiss = { shrinkDialogItem = null },
             onConfirmShrink = { chosen ->
                 onShrinkVideo(video, chosen)
@@ -850,6 +878,7 @@ private fun SuggestedItemCard(
     isSelected: Boolean,
     analyzer: AndroidAnalyzer,
     showShrinkAction: Boolean,
+    compressionJob: CompressionJob?,
     onToggleSelect: () -> Unit,
     onLongPress: () -> Unit,
     onTapPreview: () -> Unit,
@@ -953,11 +982,19 @@ private fun SuggestedItemCard(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1.25f)
                     ) {
-                        Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Default.Compress,
+                            contentDescription = null,
+                            tint = if (compressionJob != null) ext.purple else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
-                            else "Shrink",
+                            text = when (compressionJob?.status) {
+                                CompressionJobStatus.RUNNING -> "Compressing ${(compressionJob.progress * 100).toInt()}%"
+                                CompressionJobStatus.QUEUED -> "In queue"
+                                else -> if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Shrink"
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

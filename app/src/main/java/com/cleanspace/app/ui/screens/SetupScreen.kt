@@ -87,6 +87,7 @@ fun SetupScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         bottomBar = {
             Surface(
                 color = ext.panelMid.copy(alpha = 0.94f),

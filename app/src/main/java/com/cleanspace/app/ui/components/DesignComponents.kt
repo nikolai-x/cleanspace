@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AudioFile
@@ -47,13 +48,18 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarColors
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -202,6 +208,16 @@ fun CalmBackdrop(modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun calmTopAppBarColors(): TopAppBarColors = TopAppBarDefaults.topAppBarColors(
+    containerColor = Color.Transparent,
+    scrolledContainerColor = CleanSpaceTheme.extended.bgTop.copy(alpha = 0.92f),
+    titleContentColor = MaterialTheme.colorScheme.onBackground,
+    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+    actionIconContentColor = MaterialTheme.colorScheme.onBackground
+)
+
 @Composable
 fun LuminousPanel(
     modifier: Modifier = Modifier,
@@ -224,7 +240,9 @@ fun LuminousPanel(
             )
             .border(1.dp, borderColor, shape)
     ) {
-        content()
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            content()
+        }
     }
 }
 
@@ -553,8 +571,8 @@ fun FloatingGlassNavBar(
                         BadgedBox(
                             badge = {
                                 Badge(
-                                    containerColor = ext.danger,
-                                    contentColor = Color(0xFF280B10)
+                                    containerColor = Color(0xFFB3535F),
+                                    contentColor = Color(0xFFFFF5F6)
                                 ) {
                                     Text("${item.badgeCount}")
                                 }
@@ -622,7 +640,10 @@ fun CleanCard(
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor),
+        colors = CardDefaults.cardColors(
+            containerColor = containerColor,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
         border = BorderStroke(1.dp, borderColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
@@ -919,6 +940,103 @@ fun GuidedStepBanner(
                 Text(if (nextLabel != null) "Next" else "Done", color = ext.success)
                 Spacer(Modifier.width(3.dp))
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = ext.success, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Clickable live status banner showing currently compressing video, queue count, or compressed total.
+ */
+@Composable
+fun CompressionQueueBanner(
+    activeName: String?,
+    activeProgress: Float,
+    queuedCount: Int,
+    completedCount: Int,
+    totalSavedText: String,
+    onOpenQueue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = CleanSpaceTheme.extended
+    val isActive = activeName != null || queuedCount > 0
+
+    CleanCard(
+        containerColor = if (isActive) ext.purpleContainer.copy(alpha = 0.78f) else ext.successContainer.copy(alpha = 0.55f),
+        borderColor = if (isActive) ext.purple.copy(alpha = 0.45f) else ext.success.copy(alpha = 0.35f),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onOpenQueue)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (isActive) ext.purpleContainer else ext.successContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Compress,
+                        contentDescription = null,
+                        tint = if (isActive) ext.purple else ext.success,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (activeName != null) {
+                            "Compressing: $activeName"
+                        } else if (queuedCount > 0) {
+                            "$queuedCount video${if (queuedCount == 1) "" else "s"} queued for compression"
+                        } else {
+                            "$completedCount video${if (completedCount == 1) "" else "s"} compressed · Saved $totalSavedText"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = buildString {
+                            if (activeName != null) {
+                                append("${(activeProgress * 100).toInt().coerceIn(0, 100)}%")
+                                if (queuedCount > 0) append(" · +$queuedCount waiting in queue")
+                                append(" · Tap to view queue")
+                            } else {
+                                append("Tap to inspect & play compressed videos")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                CompactTag(
+                    text = if (isActive) "Queue" else "View",
+                    containerColor = if (isActive) ext.purpleContainer else ext.successContainer,
+                    contentColor = if (isActive) ext.purple else ext.success
+                )
+            }
+            if (activeName != null) {
+                LinearProgressIndicator(
+                    progress = { activeProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = ext.purple,
+                    trackColor = Color(0xFF282D47),
+                    strokeCap = StrokeCap.Round
+                )
             }
         }
     }
