@@ -499,11 +499,15 @@ class MainActivity : ComponentActivity() {
                                             onBack = { navController.popBackStack() },
                                             onToggleSelect = viewModel::toggleSelection,
                                             onSelectAll = viewModel::selectAll,
+                                            onDeselectAll = viewModel::deselectAll,
                                             onKeepAllMoment = viewModel::keepAllInMoment,
                                             onOpenMomentAsSet = { momentGroup ->
                                                 adHocMomentGroup = momentGroup
                                                 viewModel.navigateTo(AppScreen.SetReview(CleanupCard.SIMILAR_SETS, momentGroup.id))
                                             },
+                                            onShrinkVideo = viewModel::shrinkVideo,
+                                            onShrinkVideosBatch = viewModel::shrinkVideosBatch,
+                                            onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) },
                                             onMarkMonthDone = viewModel::markMonthDone
                                         )
                                     }
@@ -629,6 +633,13 @@ class MainActivity : ComponentActivity() {
                                     onClearAll = {
                                         viewModel.clearSelection()
                                         viewModel.closeApplySheet()
+                                    },
+                                    onCompressVideosInstead = { videos ->
+                                        viewModel.shrinkVideosBatch(videos, null)
+                                        viewModel.deselectAll(videos.map { it.id })
+                                        if (videos.size >= state.selectedForRemoval.size) {
+                                            viewModel.closeApplySheet()
+                                        }
                                     },
                                     onConfirmMoveToTrash = viewModel::applySelectedToTrash
                                 )

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BurstMode
@@ -57,11 +59,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.cleanspace.app.ui.CleanSpaceUiState
+import com.cleanspace.app.ui.CompressionJobStatus
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.CompressionQueueBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.MediaPreviewDialog
+import com.cleanspace.app.ui.components.ShrinkVideoDialog
+import com.cleanspace.app.ui.components.calmFilterChipBorder
+import com.cleanspace.app.ui.components.calmFilterChipColors
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
@@ -70,6 +77,8 @@ import com.cleanspace.core.model.GroupMember
 import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
+import com.cleanspace.core.ports.ShrinkTarget
+import com.cleanspace.core.rules.VideoCompressionEstimator
 import com.cleanspace.core.safety.SafetyEngine
 
 private data class MonthSuggestion(
@@ -85,8 +94,12 @@ fun MonthViewScreen(
     onBack: () -> Unit,
     onToggleSelect: (String) -> Unit,
     onSelectAll: (Collection<String>) -> Unit,
+    onDeselectAll: (Collection<String>) -> Unit,
     onKeepAllMoment: (List<String>) -> Unit,
     onOpenMomentAsSet: (ItemGroup) -> Unit,
+    onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
+    onShrinkVideosBatch: (List<MediaItem>, ShrinkTarget?) -> Unit,
+    onOpenCompressions: () -> Unit,
     onMarkMonthDone: (String) -> Unit
 ) {
     val snap = state.snapshot
@@ -95,6 +108,7 @@ fun MonthViewScreen(
     var mediaFilter by remember { mutableStateOf<MediaType?>(null) }
     var largeOnly by remember { mutableStateOf(false) }
     var previewItem by remember { mutableStateOf<MediaItem?>(null) }
+    var shrinkDialogItem by remember { mutableStateOf<MediaItem?>(null) }
     val ext = CleanSpaceTheme.extended
 
     val monthItemIds = remember(month) {
@@ -238,23 +252,77 @@ fun MonthViewScreen(
                 FilterChip(
                     selected = mediaFilter == null && !largeOnly,
                     onClick = { mediaFilter = null; largeOnly = false },
+                    colors = calmFilterChipColors(),
+                    border = calmFilterChipBorder(mediaFilter == null && !largeOnly),
                     label = { Text("All") }
                 )
                 FilterChip(
                     selected = mediaFilter == MediaType.VIDEO,
                     onClick = { mediaFilter = if (mediaFilter == MediaType.VIDEO) null else MediaType.VIDEO },
+                    colors = calmFilterChipColors(),
+                    border = calmFilterChipBorder(mediaFilter == MediaType.VIDEO),
                     label = { Text("Videos") }
                 )
                 FilterChip(
                     selected = mediaFilter == MediaType.PHOTO,
                     onClick = { mediaFilter = if (mediaFilter == MediaType.PHOTO) null else MediaType.PHOTO },
+                    colors = calmFilterChipColors(),
+                    border = calmFilterChipBorder(mediaFilter == MediaType.PHOTO),
                     label = { Text("Photos") }
                 )
                 FilterChip(
                     selected = largeOnly,
                     onClick = { largeOnly = !largeOnly },
+                    colors = calmFilterChipColors(),
+                    border = calmFilterChipBorder(largeOnly),
                     label = { Text("> 20 MB") }
                 )
+            }
+
+            // Live compression queue banner if compressing
+            if (state.isCompressingOrQueued) {
+                val activeJob = state.activeCompressionJob
+                CompressionQueueBanner(
+                    activeName = activeJob?.let { "${it.item.displayName} (${it.targetLabel})" },
+                    activeProgress = activeJob?.progress ?: 0f,
+                    queuedCount = state.queuedCompressionJobs.size,
+                    completedCount = state.compressedHistory.size,
+                    totalSavedText = Formatters.formatBytes(state.totalCompressionSavedBytes),
+                    onOpenQueue = onOpenCompressions,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+
+            // Compress-instead-of-trash bar whenever 1+ videos in this month are selected
+            val selectedMonthVideos = remember(monthItemIds, state.selectedForRemoval, state.allItemsById) {
+                state.selectedForRemoval
+                    .filter { it in monthItemIds }
+                    .mapNotNull { state.allItemsById[it] }
+                    .filter { it.type == MediaType.VIDEO }
+            }
+            if (selectedMonthVideos.isNotEmpty()) {
+                val estSummary = remember(selectedMonthVideos) {
+                    VideoCompressionEstimator.estimateLibrarySavings(selectedMonthVideos)
+                }
+                val label = if (estSummary.totalEstimatedSavedBytes > 0L) {
+                    "Compress ${selectedMonthVideos.size} selected video${if (selectedMonthVideos.size == 1) "" else "s"} instead · Save ~${Formatters.formatBytes(estSummary.totalEstimatedSavedBytes)}"
+                } else {
+                    "Compress ${selectedMonthVideos.size} selected video${if (selectedMonthVideos.size == 1) "" else "s"} instead"
+                }
+                OutlinedButton(
+                    onClick = {
+                        onShrinkVideosBatch(selectedMonthVideos, null)
+                        onDeselectAll(selectedMonthVideos.map { it.id })
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.Compress, contentDescription = null, tint = ext.success, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
 
             if (activeTab == 0) {
@@ -331,60 +399,111 @@ fun MonthViewScreen(
                                     .clip(RoundedCornerShape(18.dp))
                                     .clickable { onToggleSelect(sug.item.id) }
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(62.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                            .clickable { previewItem = sug.item },
-                                        contentAlignment = Alignment.Center
+                                Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        AsyncImage(
-                                            model = Uri.parse(sug.item.uri),
-                                            contentDescription = sug.item.displayName,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                        if (sug.item.type == MediaType.VIDEO) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.Black.copy(alpha = 0.65f)),
-                                                contentAlignment = Alignment.Center
+                                        Box(
+                                            modifier = Modifier
+                                                .size(62.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                .clickable { previewItem = sug.item },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            AsyncImage(
+                                                model = Uri.parse(sug.item.uri),
+                                                contentDescription = sug.item.displayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            if (sug.item.type == MediaType.VIDEO) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.Black.copy(alpha = 0.65f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.PlayArrow,
+                                                        contentDescription = "Watch video",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(sug.item.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                buildString {
+                                                    append(Formatters.formatBytes(sug.item.sizeBytes))
+                                                    if (sug.item.durationMillis > 0L) append(" · ${Formatters.formatDuration(sug.item.durationMillis)}")
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                sug.chips.take(3).forEach { chip -> CompactTag(text = chip) }
+                                            }
+                                        }
+                                        Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(sug.item.id) })
+                                    }
+
+                                    if (sug.item.type == MediaType.VIDEO) {
+                                        val quickEst = remember(sug.item.id) {
+                                            VideoCompressionEstimator.estimate(
+                                                sug.item,
+                                                VideoCompressionEstimator.recommendedTarget(sug.item)
+                                            )
+                                        }
+                                        val activeJob = state.compressionJobForItem(sug.item.id)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { previewItem = sug.item },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Watch")
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (activeJob != null) onOpenCompressions()
+                                                    else shrinkDialogItem = sug.item
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.weight(1.25f)
                                             ) {
                                                 Icon(
-                                                    Icons.Default.PlayArrow,
-                                                    contentDescription = "Watch video",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(18.dp)
+                                                    Icons.Default.Compress,
+                                                    contentDescription = null,
+                                                    tint = if (activeJob != null) ext.purple else ext.success,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = when (activeJob?.status) {
+                                                        CompressionJobStatus.RUNNING -> "Compressing ${(activeJob.progress * 100).toInt()}%"
+                                                        CompressionJobStatus.QUEUED -> "In queue"
+                                                        else -> if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Compress"
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
                                     }
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(sug.item.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            buildString {
-                                                append(Formatters.formatBytes(sug.item.sizeBytes))
-                                                if (sug.item.durationMillis > 0L) append(" · ${Formatters.formatDuration(sug.item.durationMillis)}")
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            sug.chips.take(3).forEach { chip -> CompactTag(text = chip) }
-                                        }
-                                    }
-                                    Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(sug.item.id) })
                                 }
                             }
                         }
@@ -548,7 +667,21 @@ fun MonthViewScreen(
             item = item,
             isSelected = item.id in state.selectedForRemoval,
             onDismiss = { previewItem = null },
-            onToggleSelect = { onToggleSelect(item.id) }
+            onToggleSelect = { onToggleSelect(item.id) },
+            onShrinkVideo = if (item.type == MediaType.VIDEO) { { shrinkDialogItem = item } } else null
+        )
+    }
+
+    shrinkDialogItem?.let { video ->
+        ShrinkVideoDialog(
+            video = video,
+            isQueueBusy = state.isCompressingOrQueued,
+            onDismiss = { shrinkDialogItem = null },
+            onConfirmShrink = { chosen ->
+                onShrinkVideo(video, chosen)
+                onDeselectAll(listOf(video.id))
+                shrinkDialogItem = null
+            }
         )
     }
 }
@@ -560,10 +693,11 @@ private fun MonthTabPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ext = CleanSpaceTheme.extended
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) MaterialTheme.colorScheme.surfaceContainerLow else Color.Transparent,
+        color = if (selected) ext.successContainer else Color.Transparent,
         shadowElevation = if (selected) 1.dp else 0.dp,
         modifier = modifier
     ) {
@@ -575,7 +709,7 @@ private fun MonthTabPill(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (selected) ext.success else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

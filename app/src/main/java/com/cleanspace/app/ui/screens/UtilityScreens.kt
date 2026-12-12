@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.ExpandLess
@@ -98,6 +99,7 @@ import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.model.Sensitivity
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.PreventClutterDefaults
+import com.cleanspace.core.rules.VideoCompressionEstimator
 
 private data class ReviewBreakdownBucket(
     val key: String,
@@ -116,6 +118,7 @@ fun ApplyConfirmationSheet(
     onDismiss: () -> Unit,
     onDeselectItems: (Collection<String>) -> Unit,
     onClearAll: () -> Unit,
+    onCompressVideosInstead: (List<MediaItem>) -> Unit,
     onConfirmMoveToTrash: () -> Unit
 ) {
     val selectedItems = remember(state.selectedForRemoval, state.allItemsById) {
@@ -385,6 +388,52 @@ fun ApplyConfirmationSheet(
                         borderColor = ext.warning.copy(alpha = 0.35f)
                     ) {
                         Text(msg, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
+            // Offer Compress-instead-of-trash whenever selected items include videos!
+            val selectedVideos = remember(selectedItems) {
+                selectedItems.filter { it.type == MediaType.VIDEO }
+            }
+            if (selectedVideos.isNotEmpty()) {
+                val estSummary = remember(selectedVideos) {
+                    VideoCompressionEstimator.estimateLibrarySavings(selectedVideos)
+                }
+                CleanCard(
+                    containerColor = ext.successContainer.copy(alpha = 0.52f),
+                    borderColor = ext.success.copy(alpha = 0.40f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.Compress, contentDescription = null, tint = ext.success, modifier = Modifier.size(20.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Compress ${selectedVideos.size} video${if (selectedVideos.size == 1) "" else "s"} instead?",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ext.success
+                            )
+                            Text(
+                                if (estSummary.totalEstimatedSavedBytes > 0L) {
+                                    "Keep memories & save ~${Formatters.formatBytes(estSummary.totalEstimatedSavedBytes)}"
+                                } else {
+                                    "Shrink in background instead of trashing"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = { onCompressVideosInstead(selectedVideos) }
+                        ) {
+                            Text("Compress", color = ext.success, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
