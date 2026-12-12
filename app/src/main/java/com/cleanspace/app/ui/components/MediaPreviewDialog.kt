@@ -203,10 +203,11 @@ fun MediaPreviewDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (item.folderPath.isNotBlank()) {
+                        val loc = Formatters.friendlyLocation(item.folderPath)
                         Text(
-                            text = item.folderPath,
+                            text = "${loc.title} · ${loc.breadcrumb}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.65f),
+                            color = Color.White.copy(alpha = 0.72f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

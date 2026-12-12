@@ -5,7 +5,113 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
+enum class LocationCategory {
+    CAMERA,
+    WHATSAPP,
+    TELEGRAM,
+    DOWNLOADS,
+    SCREENSHOTS,
+    SOCIAL,
+    FOLDER
+}
+
+data class FriendlyLocation(
+    val title: String,
+    val breadcrumb: String,
+    val category: LocationCategory
+)
+
 object Formatters {
+    fun friendlyLocation(fullOrFolderPath: String): FriendlyLocation {
+        val normalized = fullOrFolderPath.replace('\\', '/').trimEnd('/')
+        if (normalized.isBlank()) {
+            return FriendlyLocation("Phone storage", "Internal storage", LocationCategory.FOLDER)
+        }
+        // Strip common Android internal storage prefixes
+        val relative = normalized
+            .removePrefix("/storage/emulated/0/")
+            .removePrefix("/storage/emulated/0")
+            .removePrefix("/sdcard/")
+            .removePrefix("/sdcard")
+            .trim('/')
+
+        val lower = "/${relative.lowercase()}/"
+        val cleanBreadcrumb = relative
+            .replace(Regex("^Android/media/com\\.whatsapp/WhatsApp/Media/", RegexOption.IGNORE_CASE), "WhatsApp/")
+            .replace(Regex("^Android/media/com\\.whatsapp/WhatsApp/", RegexOption.IGNORE_CASE), "WhatsApp/")
+            .replace(Regex("^Android/media/org\\.telegram\\.messenger[^/]*/Telegram/", RegexOption.IGNORE_CASE), "Telegram/")
+            .replace(Regex("^Android/media/org\\.telegram\\.messenger[^/]*/", RegexOption.IGNORE_CASE), "Telegram/")
+            .split('/')
+            .filter { it.isNotBlank() }
+            .joinToString(" › ")
+            .ifBlank { "Internal storage" }
+
+        return when {
+            lower.contains("/dcim/camera/") -> FriendlyLocation(
+                title = "Camera",
+                breadcrumb = cleanBreadcrumb,
+                category = LocationCategory.CAMERA
+            )
+            lower.contains("screenshots") -> FriendlyLocation(
+                title = "Screenshots",
+                breadcrumb = cleanBreadcrumb,
+                category = LocationCategory.SCREENSHOTS
+            )
+            lower.contains("whatsapp") -> {
+                val isSent = lower.contains("/sent/")
+                val kind = when {
+                    lower.contains("video") -> "Videos"
+                    lower.contains("image") -> "Images"
+                    lower.contains("document") -> "Documents"
+                    lower.contains("voice") || lower.contains("audio") -> "Audio"
+                    else -> "Media"
+                }
+                FriendlyLocation(
+                    title = if (isSent) "WhatsApp · Sent $kind" else "WhatsApp · $kind",
+                    breadcrumb = cleanBreadcrumb,
+                    category = LocationCategory.WHATSAPP
+                )
+            }
+            lower.contains("telegram") -> {
+                val sub = relative.substringAfterLast('/', "").takeIf { it.isNotBlank() && !it.equals("telegram", true) }
+                FriendlyLocation(
+                    title = if (sub != null) "Telegram · $sub" else "Telegram",
+                    breadcrumb = cleanBreadcrumb,
+                    category = LocationCategory.TELEGRAM
+                )
+            }
+            lower.contains("/download/") || lower.contains("/downloads/") -> {
+                val sub = relative.substringAfterLast('/', "").takeIf {
+                    it.isNotBlank() && !it.equals("download", true) && !it.equals("downloads", true)
+                }
+                FriendlyLocation(
+                    title = if (sub != null) "Downloads · $sub" else "Downloads",
+                    breadcrumb = cleanBreadcrumb,
+                    category = LocationCategory.DOWNLOADS
+                )
+            }
+            lower.contains("instagram") -> FriendlyLocation("Instagram", cleanBreadcrumb, LocationCategory.SOCIAL)
+            lower.contains("reddit") -> FriendlyLocation("Reddit", cleanBreadcrumb, LocationCategory.SOCIAL)
+            lower.contains("tiktok") -> FriendlyLocation("TikTok", cleanBreadcrumb, LocationCategory.SOCIAL)
+            lower.contains("messenger") -> FriendlyLocation("Messenger", cleanBreadcrumb, LocationCategory.SOCIAL)
+            lower.contains("viber") -> FriendlyLocation("Viber", cleanBreadcrumb, LocationCategory.SOCIAL)
+            lower.contains("snapchat") -> FriendlyLocation("Snapchat", cleanBreadcrumb, LocationCategory.SOCIAL)
+            else -> {
+                val segments = relative.split('/').filter { it.isNotBlank() }
+                val title = when {
+                    segments.size >= 2 && (segments[0].equals("DCIM", true) || segments[0].equals("Pictures", true) || segments[0].equals("Movies", true)) ->
+                        segments.drop(1).joinToString(" › ")
+                    segments.isNotEmpty() -> segments.last()
+                    else -> "Internal storage"
+                }
+                FriendlyLocation(
+                    title = title,
+                    breadcrumb = cleanBreadcrumb,
+                    category = LocationCategory.FOLDER
+                )
+            }
+        }
+    }
     fun formatBytes(bytes: Long): String {
         val b = abs(bytes)
         val sign = if (bytes < 0) "-" else ""
