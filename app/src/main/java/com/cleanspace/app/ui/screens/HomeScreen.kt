@@ -1,6 +1,13 @@
 package com.cleanspace.app.ui.screens
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -81,6 +88,8 @@ import com.cleanspace.app.ui.components.LiveAnalysisBanner
 import com.cleanspace.app.ui.components.LuminousPanel
 import com.cleanspace.app.ui.components.NavTabItem
 import com.cleanspace.app.ui.components.StorageRing
+import com.cleanspace.app.ui.components.calmFilterChipBorder
+import com.cleanspace.app.ui.components.calmFilterChipColors
 import com.cleanspace.app.ui.components.cardDependsOnDeepAnalysis
 import com.cleanspace.app.ui.components.categoryVisualFor
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
@@ -159,8 +168,17 @@ fun HomeScreen(
                 }
             }
 
-            Box(modifier = Modifier.weight(1f)) {
-                if (state.homeTab == 0) {
+            AnimatedContent(
+                targetState = state.homeTab,
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (fadeIn(tween(200)) + slideInHorizontally(tween(200)) { dir * (it / 16) }) togetherWith
+                        (fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { -dir * (it / 16) })
+                },
+                label = "homeTabSwitch",
+                modifier = Modifier.weight(1f)
+            ) { tab ->
+                if (tab == 0) {
                     ByTypeTab(
                         state = state,
                         onFullRescan = onFullRescan,
@@ -487,6 +505,8 @@ private fun ByTypeTab(
                 FilterChip(
                     selected = sortCardsByImpact,
                     onClick = { sortCardsByImpact = !sortCardsByImpact },
+                    colors = calmFilterChipColors(),
+                    border = calmFilterChipBorder(sortCardsByImpact),
                     label = { Text(if (sortCardsByImpact) "Biggest savings" else "Default order") }
                 )
             }
@@ -1026,6 +1046,8 @@ private fun ByMonthTab(
                         FilterChip(
                             selected = state.monthSortNewestFirst,
                             onClick = onToggleSort,
+                            colors = calmFilterChipColors(),
+                            border = calmFilterChipBorder(state.monthSortNewestFirst),
                             label = { Text(if (state.monthSortNewestFirst) "Newest" else "Biggest") }
                         )
                     }

@@ -82,6 +82,7 @@ fun CompressionsScreen(
     onCancelAllQueued: () -> Unit,
     onDismissFailed: (String) -> Unit,
     onClearHistory: () -> Unit,
+    onTrashPendingOriginals: () -> Unit,
     onOpenLargeVideos: () -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
@@ -202,6 +203,39 @@ fun CompressionsScreen(
                                 value = Formatters.formatBytes(estQueuedBytes),
                                 accent = ext.purple,
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Pending originals needing interactive MediaStore trash confirmation
+            if (state.pendingCompressedOriginalsToTrash.isNotEmpty()) {
+                item(key = "pending_originals_trash") {
+                    val count = state.pendingCompressedOriginalsToTrash.size
+                    val bytes = state.pendingCompressedOriginalsToTrash.sumOf { it.sizeBytes }
+                    CleanCard(
+                        containerColor = ext.warningContainer.copy(alpha = 0.72f),
+                        borderColor = ext.warning.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Reclaim ${Formatters.formatBytes(bytes)} from $count original${if (count == 1) "" else "s"}",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                "Your compressed copies are verified and saved. Tap below to confirm moving the large originals to 30-day trash.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            GradientActionButton(
+                                text = "Move $count original${if (count == 1) "" else "s"} to trash",
+                                onClick = onTrashPendingOriginals,
+                                showTrailingArrow = false
                             )
                         }
                     }

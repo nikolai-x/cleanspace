@@ -15,14 +15,20 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
+import com.cleanspace.platform.compressor.AndroidCompressor
+import com.cleanspace.platform.compressor.CompressedVideoRecord
+import com.cleanspace.platform.compressor.CompressionJobStatus
+import com.cleanspace.platform.compressor.CompressionQueueStore
 import com.cleanspace.platform.db.CleanSpaceDatabase
 import com.cleanspace.platform.db.HashUpdate
 import com.cleanspace.platform.db.VisualUpdate
 import com.cleanspace.platform.db.toCore
 import com.cleanspace.platform.trash.AndroidTrash
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -63,6 +69,15 @@ object CleanSpaceWorkScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(
             "cleanspace_analysis",
             ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        )
+    }
+
+    fun enqueueVideoCompression(context: Context) {
+        val request = OneTimeWorkRequestBuilder<VideoCompressionWorker>().build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "cleanspace_video_compression",
+            ExistingWorkPolicy.KEEP,
             request
         )
     }
@@ -297,5 +312,176 @@ class MonthlyReminderWorker(
             .build()
         runCatching { nm?.notify(1002, notification) }
         return Result.success()
+    }
+}
+
+/**
+ * Foreground-service WorkManager worker that drains CleanSpace's persistent video compression
+ * queue reliably even when the user switches apps or locks the screen.
+ */
+class VideoCompressionWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        CleanSpaceWorkScheduler.ensureChannels(applicationContext)
+        val store = CompressionQueueStore.getInstance(applicationContext)
+        val compressor = AndroidCompressor(applicationContext)
+        val db = CleanSpaceDatabase.getInstance(applicationContext)
+        val trash = AndroidTrash(applicationContext, db)
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+
+        var completedCount = 0
+        var totalSavedBytes = 0L
+
+        while (!isStopped) {
+            val next = store.nextQueuedJob() ?: break
+            val queuedTotal = store.queue.value.count {
+                it.status == CompressionJobStatus.QUEUED || it.status == CompressionJobStatus.RUNNING
+            }.coerceAtLeast(1)
+
+            store.markRunning(next.id)
+            runCatching {
+                setForeground(
+                    createCompressionForegroundInfo(
+                        title = "Compressing ${next.item.displayName}",
+                        subtitle = "${next.targetLabel} · 0%" + if (queuedTotal > 1) " · ${queuedTotal - 1} more queued" else "",
+                        progressPct = 0
+                    )
+                )
+            }
+
+            var lastNotifiedPct = -1
+            val result = try {
+                coroutineScope {
+                    val work = async {
+                        compressor.shrinkVideo(next.item, next.resolveTarget()) { progress ->
+                            store.updateProgress(next.id, progress)
+                            val pct = (progress * 100f).toInt().coerceIn(0, 100)
+                            if (pct >= lastNotifiedPct + 3 || pct == 100) {
+                                lastNotifiedPct = pct
+                                val remaining = store.queue.value.count { it.status == CompressionJobStatus.QUEUED }
+                                val sub = "${next.targetLabel} · $pct%" + if (remaining > 0) " · $remaining queued" else ""
+                                runCatching {
+                                    nm?.notify(
+                                        1003,
+                                        buildCompressionNotification(
+                                            title = "Compressing ${next.item.displayName}",
+                                            subtitle = sub,
+                                            progressPct = pct
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    store.registerActiveCancel(next.id) { work.cancel() }
+                    try {
+                        work.await()
+                    } finally {
+                        store.clearActiveCancel(next.id)
+                    }
+                }
+            } catch (ce: CancellationException) {
+                if (store.isCancelled(next.id)) {
+                    store.removeJob(next.id)
+                    continue
+                } else {
+                    throw ce
+                }
+            } catch (t: Throwable) {
+                com.cleanspace.core.ports.ShrinkResult(
+                    success = false,
+                    originalBytes = next.item.sizeBytes,
+                    errorMessage = t.localizedMessage ?: "Video compression failed unexpectedly"
+                )
+            }
+
+            if (store.isCancelled(next.id)) {
+                store.removeJob(next.id)
+                continue
+            }
+
+            if (result.success) {
+                completedCount++
+                val saved = (result.originalBytes - result.shrunkBytes).coerceAtLeast(0L)
+                totalSavedBytes += saved
+                val record = CompressedVideoRecord(
+                    id = next.id,
+                    originalItemId = next.item.id,
+                    displayName = next.item.displayName,
+                    targetLabel = next.targetLabel,
+                    originalBytes = result.originalBytes,
+                    shrunkBytes = result.shrunkBytes,
+                    savedBytes = saved,
+                    outputUri = result.outputUri.orEmpty(),
+                    outputPath = result.outputPath.orEmpty(),
+                    completedAtMillis = System.currentTimeMillis(),
+                    isHdrToneMapped = result.isHdrToneMapped
+                )
+                store.markCompleted(next.id, record)
+
+                // Move original to 30-day trash automatically if permitted; otherwise queue for UI confirmation
+                runCatching {
+                    val trashRes = trash.moveToTrash(listOf(next.item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
+                    if (trashRes.requiresUserConfirmationUris.isNotEmpty()) {
+                        store.addPendingManualTrash(next.item)
+                    }
+                }
+            } else {
+                store.markFailed(next.id, result.errorMessage ?: "Video compression failed")
+            }
+        }
+
+        if (completedCount > 0) {
+            val savedMb = totalSavedBytes / (1024L * 1024L)
+            val savedLabel = if (savedMb >= 1024L) {
+                "%.1f GB".format(totalSavedBytes / 1_073_741_824.0)
+            } else {
+                "$savedMb MB"
+            }
+            val doneNotification = NotificationCompat.Builder(
+                applicationContext,
+                CleanSpaceWorkScheduler.CHANNEL_BACKGROUND
+            )
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Compression complete")
+                .setContentText("Compressed $completedCount video${if (completedCount == 1) "" else "s"} · Saved $savedLabel")
+                .setAutoCancel(true)
+                .build()
+            runCatching { nm?.notify(1004, doneNotification) }
+        }
+
+        return Result.success()
+    }
+
+    private fun buildCompressionNotification(
+        title: String,
+        subtitle: String,
+        progressPct: Int
+    ) = NotificationCompat.Builder(
+        applicationContext,
+        CleanSpaceWorkScheduler.CHANNEL_BACKGROUND
+    )
+        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setContentTitle(title)
+        .setContentText(subtitle)
+        .setProgress(100, progressPct, progressPct == 0)
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .build()
+
+    private fun createCompressionForegroundInfo(
+        title: String,
+        subtitle: String,
+        progressPct: Int
+    ): ForegroundInfo {
+        val notification = buildCompressionNotification(title, subtitle, progressPct)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(1003, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(1003, notification)
+        }
     }
 }

@@ -8,12 +8,17 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +59,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.cleanspace.app.ui.AppScreen
 import com.cleanspace.app.ui.CleanSpaceViewModel
 import com.cleanspace.app.ui.Formatters
@@ -78,6 +89,7 @@ import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.model.MediaItem
+import com.cleanspace.core.model.MediaType
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -162,8 +174,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             CleanSpaceTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
+                val navController = rememberNavController()
+                val backStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = backStackEntry?.destination?.route ?: "home"
                 val snackbarHostState = remember { SnackbarHostState() }
                 var adHocMomentGroup by remember { mutableStateOf<ItemGroup?>(null) }
+
+                LaunchedEffect(currentRoute) {
+                    val mapped = routeToAppScreen(currentRoute)
+                    viewModel.onNavRouteChanged(mapped)
+                    if (mapped == AppScreen.Home) adHocMomentGroup = null
+                }
 
                 LaunchedEffect(Unit) {
                     viewModel.events.collect { event ->
@@ -182,6 +203,29 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                            is UiEvent.Navigate -> {
+                                val targetRoute = event.screen.toNavRoute()
+                                runCatching {
+                                    if (event.screen == AppScreen.Home && event.popToHomeFirst) {
+                                        navController.popBackStack("home", inclusive = false)
+                                    } else {
+                                        navController.navigate(targetRoute) {
+                                            launchSingleTop = true
+                                            if (event.popToHomeFirst) {
+                                                popUpTo("home") { inclusive = false }
+                                            } else if (event.replaceCurrent) {
+                                                navController.currentDestination?.route?.let { cur ->
+                                                    popUpTo(cur) { inclusive = true }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            UiEvent.NavigateBack -> {
+                                adHocMomentGroup = null
+                                navController.popBackStack()
+                            }
                             is UiEvent.LaunchIntentSenders -> {
                                 if (event.senders.isNotEmpty()) {
                                     pendingTrashItems = event.pendingItems
@@ -197,19 +241,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                BackHandler(enabled = state.screen != AppScreen.Home && state.screen != AppScreen.Setup) {
-                    adHocMomentGroup = null
-                    viewModel.navigateBack()
-                }
-
-                val showSelectionBar = state.selectedForRemoval.isNotEmpty() &&
-                    state.screen !is AppScreen.Setup &&
-                    state.screen !is AppScreen.Trash &&
-                    state.screen !is AppScreen.Compare &&
-                    state.screen !is AppScreen.Compressions
+                val showingInitialSetup = state.settingsLoaded && !state.settings.setupCompleted && currentRoute == "home"
+                val isHome = currentRoute == "home" && !showingInitialSetup
+                val showSelectionBar = state.settingsLoaded &&
+                    !showingInitialSetup &&
+                    state.selectedForRemoval.isNotEmpty() &&
+                    currentRoute != "setup" &&
+                    currentRoute != "trash" &&
+                    !currentRoute.startsWith("compare/") &&
+                    currentRoute != "compressions"
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     CalmBackdrop()
+                    if (state.settingsLoaded) {
                     Scaffold(
                         containerColor = Color.Transparent,
                         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -217,7 +261,7 @@ class MainActivity : ComponentActivity() {
                         snackbarHost = {
                             SnackbarHost(
                                 hostState = snackbarHostState,
-                                modifier = if (state.screen == AppScreen.Home && !showSelectionBar) {
+                                modifier = if (isHome && !showSelectionBar) {
                                     Modifier.padding(bottom = 86.dp)
                                 } else {
                                     Modifier
@@ -269,211 +313,344 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     ) { outerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(outerPadding)
-                    ) {
-                        when (val screen = state.screen) {
-                            AppScreen.Setup -> SetupScreen(
-                                state = state,
-                                onRequestMediaPermissions = ::requestMediaPermissions,
-                                onRequestAllFilesAccess = ::openAllFilesSettings,
-                                onRequestManageMedia = ::openManageMediaSettings,
-                                onAnswerBackup = viewModel::setBackupAnswer,
-                                onStartCloudTest = viewModel::startCloudTest,
-                                onOpenCloudApp = ::openAppByPackage,
-                                onFinishCloudTest = viewModel::finishCloudTest,
-                                onFinishSetup = viewModel::completeSetup
-                            )
-
-                            AppScreen.Home -> HomeScreen(
-                                state = state,
-                                hasSelectionBar = showSelectionBar,
-                                onSelectTab = viewModel::setHomeTab,
-                                onFullRescan = { viewModel.quickScan(forceFull = true) },
-                                onContinueGuided = viewModel::continueGuidedPath,
-                                onOpenCard = viewModel::openCard,
-                                onOpenMonth = { key -> viewModel.navigateTo(AppScreen.MonthDetail(key)) },
-                                onToggleMonthSort = viewModel::toggleMonthSort,
-                                onToggleNewOnly = viewModel::toggleNewSinceLastCleanup,
-                                onRequestMediaPermissions = ::requestMediaPermissions,
-                                onRequestAllFilesAccess = ::openAllFilesSettings,
-                                onNavigate = viewModel::navigateTo
-                            )
-
-                            is AppScreen.CardList -> CardListScreen(
-                                card = screen.card,
-                                showSkippedOnly = screen.showSkippedOnly,
-                                state = state,
-                                analyzer = viewModel.analyzer,
-                                onBack = { viewModel.navigateBack() },
-                                onNextGuidedStep = viewModel::advanceGuidedStep,
-                                onRequestAllFilesAccess = ::openAllFilesSettings,
-                                onToggleSelect = viewModel::toggleSelection,
-                                onSelectAll = viewModel::selectAll,
-                                onDeselectAll = viewModel::deselectAll,
-                                onSetDecision = viewModel::setDecision,
-                                onClearDecision = viewModel::clearDecision,
-                                onShrinkVideo = viewModel::shrinkVideo,
-                                onShrinkVideosBatch = viewModel::shrinkVideosBatch,
-                                onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) },
-                                onOpenSetGroup = { c, gid -> viewModel.navigateTo(AppScreen.SetReview(c, gid)) }
-                            )
-
-                            is AppScreen.SetReview -> {
-                                val groups = viewModel.findGroupsForCard(screen.card)
-                                val group = adHocMomentGroup?.takeIf { it.id == screen.groupId }
-                                    ?: groups.firstOrNull { it.id == screen.groupId }
-                                val idx = groups.indexOfFirst { it.id == screen.groupId }
-                                SetReviewScreen(
-                                    card = screen.card,
-                                    group = group,
-                                    groupIndex = idx,
-                                    totalGroups = groups.size,
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(outerPadding)
+                        ) {
+                            if (showingInitialSetup) {
+                                SetupScreen(
                                     state = state,
-                                    onBack = {
-                                        adHocMomentGroup = null
-                                        viewModel.navigateBack()
-                                    },
-                                    onSkipSet = {
-                                        adHocMomentGroup = null
-                                        val next = groups.getOrNull(idx + 1)
-                                        if (next != null) {
-                                            viewModel.replaceSetReview(screen.card, next.id)
-                                        } else {
-                                            viewModel.navigateBack()
-                                        }
-                                    },
-                                    onNextGuidedStep = {
-                                        adHocMomentGroup = null
-                                        viewModel.advanceGuidedStep()
-                                    },
-                                    onJumpToCard = { targetCard ->
-                                        adHocMomentGroup = null
-                                        viewModel.jumpToCardFromCurrent(targetCard)
-                                    },
-                                    onOpenCompare = { c, gid -> viewModel.navigateTo(AppScreen.Compare(c, gid)) },
-                                    onConfirmSet = { g, rem ->
-                                        adHocMomentGroup = null
-                                        viewModel.confirmSetDecisions(g, rem)
-                                    }
+                                    onRequestMediaPermissions = ::requestMediaPermissions,
+                                    onRequestAllFilesAccess = ::openAllFilesSettings,
+                                    onRequestManageMedia = ::openManageMediaSettings,
+                                    onAnswerBackup = viewModel::setBackupAnswer,
+                                    onStartCloudTest = viewModel::startCloudTest,
+                                    onOpenCloudApp = ::openAppByPackage,
+                                    onFinishCloudTest = viewModel::finishCloudTest,
+                                    onFinishSetup = viewModel::completeSetup
                                 )
+                            } else {
+                                NavHost(
+                                    navController = navController,
+                                    startDestination = "home",
+                                    enterTransition = {
+                                        fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                            slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 }
+                                    },
+                                    exitTransition = {
+                                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 14 }
+                                    },
+                                    popEnterTransition = {
+                                        fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                            slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 14 }
+                                    },
+                                    popExitTransition = {
+                                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 10 }
+                                    }
+                                ) {
+                                    composable("home") {
+                                        HomeScreen(
+                                            state = state,
+                                            hasSelectionBar = showSelectionBar,
+                                            onSelectTab = viewModel::setHomeTab,
+                                            onFullRescan = { viewModel.quickScan(forceFull = true) },
+                                            onContinueGuided = viewModel::continueGuidedPath,
+                                            onOpenCard = viewModel::openCard,
+                                            onOpenMonth = { key -> viewModel.navigateTo(AppScreen.MonthDetail(key)) },
+                                            onToggleMonthSort = viewModel::toggleMonthSort,
+                                            onToggleNewOnly = viewModel::toggleNewSinceLastCleanup,
+                                            onRequestMediaPermissions = ::requestMediaPermissions,
+                                            onRequestAllFilesAccess = ::openAllFilesSettings,
+                                            onNavigate = viewModel::navigateTo
+                                        )
+                                    }
+
+                                    composable("setup") {
+                                        SetupScreen(
+                                            state = state,
+                                            onRequestMediaPermissions = ::requestMediaPermissions,
+                                            onRequestAllFilesAccess = ::openAllFilesSettings,
+                                            onRequestManageMedia = ::openManageMediaSettings,
+                                            onAnswerBackup = viewModel::setBackupAnswer,
+                                            onStartCloudTest = viewModel::startCloudTest,
+                                            onOpenCloudApp = ::openAppByPackage,
+                                            onFinishCloudTest = viewModel::finishCloudTest,
+                                            onFinishSetup = {
+                                                viewModel.completeSetup()
+                                                navController.popBackStack("home", inclusive = false)
+                                            }
+                                        )
+                                    }
+
+                                    composable(
+                                        route = "card/{cardName}/{showSkipped}",
+                                        arguments = listOf(
+                                            navArgument("cardName") { type = NavType.StringType },
+                                            navArgument("showSkipped") { type = NavType.BoolType }
+                                        )
+                                    ) { entry ->
+                                        val cardName = entry.arguments?.getString("cardName").orEmpty()
+                                        val card = CleanupCard.entries.firstOrNull { it.name == cardName } ?: CleanupCard.LARGE_VIDEOS
+                                        val showSkipped = entry.arguments?.getBoolean("showSkipped") ?: false
+                                        CardListScreen(
+                                            card = card,
+                                            showSkippedOnly = showSkipped,
+                                            state = state,
+                                            analyzer = viewModel.analyzer,
+                                            onBack = { navController.popBackStack() },
+                                            onNextGuidedStep = viewModel::advanceGuidedStep,
+                                            onRequestAllFilesAccess = ::openAllFilesSettings,
+                                            onToggleSelect = viewModel::toggleSelection,
+                                            onSelectAll = viewModel::selectAll,
+                                            onDeselectAll = viewModel::deselectAll,
+                                            onSetDecision = viewModel::setDecision,
+                                            onClearDecision = viewModel::clearDecision,
+                                            onShrinkVideo = viewModel::shrinkVideo,
+                                            onShrinkVideosBatch = viewModel::shrinkVideosBatch,
+                                            onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) },
+                                            onOpenSetGroup = { c, gid -> viewModel.navigateTo(AppScreen.SetReview(c, gid)) }
+                                        )
+                                    }
+
+                                    composable(
+                                        route = "set/{cardName}/{groupId}",
+                                        arguments = listOf(
+                                            navArgument("cardName") { type = NavType.StringType },
+                                            navArgument("groupId") { type = NavType.StringType }
+                                        )
+                                    ) { entry ->
+                                        val cardName = entry.arguments?.getString("cardName").orEmpty()
+                                        val card = CleanupCard.entries.firstOrNull { it.name == cardName } ?: CleanupCard.EXACT_DUPLICATES
+                                        val groupId = Uri.decode(entry.arguments?.getString("groupId").orEmpty())
+                                        val groups = viewModel.findGroupsForCard(card)
+                                        val group = adHocMomentGroup?.takeIf { it.id == groupId }
+                                            ?: groups.firstOrNull { it.id == groupId }
+                                        val idx = groups.indexOfFirst { it.id == groupId }
+                                        SetReviewScreen(
+                                            card = card,
+                                            group = group,
+                                            groupIndex = idx,
+                                            totalGroups = groups.size,
+                                            state = state,
+                                            onBack = {
+                                                adHocMomentGroup = null
+                                                navController.popBackStack()
+                                            },
+                                            onSkipSet = {
+                                                adHocMomentGroup = null
+                                                val next = groups.getOrNull(idx + 1)
+                                                if (next != null) {
+                                                    viewModel.replaceSetReview(card, next.id)
+                                                } else {
+                                                    navController.popBackStack()
+                                                }
+                                            },
+                                            onNextGuidedStep = {
+                                                adHocMomentGroup = null
+                                                viewModel.advanceGuidedStep()
+                                            },
+                                            onJumpToCard = { targetCard ->
+                                                adHocMomentGroup = null
+                                                viewModel.jumpToCardFromCurrent(targetCard)
+                                            },
+                                            onOpenCompare = { c, gid -> viewModel.navigateTo(AppScreen.Compare(c, gid)) },
+                                            onConfirmSet = { g, rem ->
+                                                adHocMomentGroup = null
+                                                viewModel.confirmSetDecisions(g, rem)
+                                            }
+                                        )
+                                    }
+
+                                    composable(
+                                        route = "compare/{cardName}/{groupId}",
+                                        arguments = listOf(
+                                            navArgument("cardName") { type = NavType.StringType },
+                                            navArgument("groupId") { type = NavType.StringType }
+                                        )
+                                    ) { entry ->
+                                        val cardName = entry.arguments?.getString("cardName").orEmpty()
+                                        val card = CleanupCard.entries.firstOrNull { it.name == cardName } ?: CleanupCard.SIMILAR_SETS
+                                        val groupId = Uri.decode(entry.arguments?.getString("groupId").orEmpty())
+                                        val group = adHocMomentGroup?.takeIf { it.id == groupId }
+                                            ?: viewModel.findGroupsForCard(card).firstOrNull { it.id == groupId }
+                                        CompareScreen(
+                                            group = group,
+                                            state = state,
+                                            onBack = { navController.popBackStack() },
+                                            onFinishCompare = { g, rem ->
+                                                navController.popBackStack()
+                                                viewModel.confirmSetDecisions(g, rem)
+                                            }
+                                        )
+                                    }
+
+                                    composable(
+                                        route = "month/{monthKey}",
+                                        arguments = listOf(navArgument("monthKey") { type = NavType.StringType })
+                                    ) { entry ->
+                                        val monthKey = Uri.decode(entry.arguments?.getString("monthKey").orEmpty())
+                                        MonthViewScreen(
+                                            monthKey = monthKey,
+                                            state = state,
+                                            onBack = { navController.popBackStack() },
+                                            onToggleSelect = viewModel::toggleSelection,
+                                            onSelectAll = viewModel::selectAll,
+                                            onKeepAllMoment = viewModel::keepAllInMoment,
+                                            onOpenMomentAsSet = { momentGroup ->
+                                                adHocMomentGroup = momentGroup
+                                                viewModel.navigateTo(AppScreen.SetReview(CleanupCard.SIMILAR_SETS, momentGroup.id))
+                                            },
+                                            onMarkMonthDone = viewModel::markMonthDone
+                                        )
+                                    }
+
+                                    composable(
+                                        route = "browse/{initialType}",
+                                        arguments = listOf(navArgument("initialType") { type = NavType.StringType })
+                                    ) { entry ->
+                                        val raw = entry.arguments?.getString("initialType").orEmpty()
+                                        val initialType = MediaType.entries.firstOrNull { it.name == raw }
+                                        BrowseMediaScreen(
+                                            initialType = initialType,
+                                            state = state,
+                                            onBack = { navController.popBackStack() },
+                                            onToggleSelect = viewModel::toggleSelection,
+                                            onSelectAll = viewModel::selectAll,
+                                            onDeselectAll = viewModel::deselectAll,
+                                            onSetDecision = viewModel::setDecision,
+                                            onShrinkVideo = viewModel::shrinkVideo,
+                                            onShrinkVideosBatch = viewModel::shrinkVideosBatch,
+                                            onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) }
+                                        )
+                                    }
+
+                                    composable("compressions") {
+                                        CompressionsScreen(
+                                            state = state,
+                                            onBack = { navController.popBackStack() },
+                                            onCancelJob = viewModel::cancelCompressionJob,
+                                            onCancelAllQueued = viewModel::cancelAllQueuedCompressions,
+                                            onDismissFailed = viewModel::dismissFailedCompression,
+                                            onClearHistory = viewModel::clearCompressionHistory,
+                                            onTrashPendingOriginals = viewModel::trashPendingCompressedOriginals,
+                                            onOpenLargeVideos = { viewModel.openCard(CleanupCard.LARGE_VIDEOS) }
+                                        )
+                                    }
+
+                                    composable("trash") {
+                                        TrashScreen(
+                                            state = state,
+                                            onBack = { navController.popBackStack() },
+                                            onRestoreEntries = viewModel::restoreTrashEntries,
+                                            onEmptyEntries = viewModel::emptyTrashEntries
+                                        )
+                                    }
+
+                                    composable("history") {
+                                        HistoryScreen(
+                                            state = state,
+                                            onBack = { navController.popBackStack() },
+                                            onUndoBatch = viewModel::undoBatch
+                                        )
+                                    }
+
+                                    composable("apps") {
+                                        BiggestAppsScreen(
+                                            state = state,
+                                            onBack = { navController.popBackStack() },
+                                            onRefresh = viewModel::refreshAppStats,
+                                            onRequestUsageAccess = ::openUsageAccessSettings,
+                                            onOpenOwnAppInfo = { openAppInfoSettings(packageName) },
+                                            onOpenAppStorage = ::openAppInfoSettings,
+                                            onOpenApp = ::openAppByPackage,
+                                            onUninstallApp = ::uninstallApp
+                                        )
+                                    }
+
+                                    composable("prevent") {
+                                        PreventClutterScreen(
+                                            state = state,
+                                            onBack = { navController.popBackStack() },
+                                            onToggleItem = viewModel::togglePreventClutter,
+                                            onOpenSettingsTarget = ::openClutterTarget
+                                        )
+                                    }
+
+                                    composable("settings") {
+                                        SettingsScreen(
+                                            state = state,
+                                            onBack = { navController.popBackStack() },
+                                            onSetSensitivity = viewModel::setSensitivity,
+                                            onSetHiddenFolders = viewModel::setIncludeHiddenFolders,
+                                            onSetMonthlyReminder = viewModel::setMonthlyReminder,
+                                            onExportDecisions = { exportJsonLauncher.launch("cleanspace-decisions.json") },
+                                            onImportDecisions = { importJsonLauncher.launch(arrayOf("application/json")) },
+                                            onOpenCrashLog = { viewModel.navigateTo(AppScreen.CrashLog) },
+                                            onOpenSetup = { viewModel.navigateTo(AppScreen.Setup) }
+                                        )
+                                    }
+
+                                    composable("crashlog") {
+                                        CrashLogScreen(
+                                            crashLog = state.lastCrashLog,
+                                            onBack = { navController.popBackStack() },
+                                            onClear = viewModel::clearCrashLog
+                                        )
+                                    }
+                                }
                             }
 
-                            is AppScreen.Compare -> {
-                                val group = adHocMomentGroup?.takeIf { it.id == screen.groupId }
-                                    ?: viewModel.findGroupsForCard(screen.card).firstOrNull { it.id == screen.groupId }
-                                CompareScreen(
-                                    group = group,
+                            if (state.showApplySheet) {
+                                ApplyConfirmationSheet(
                                     state = state,
-                                    onBack = { viewModel.navigateBack() },
-                                    onFinishCompare = { g, rem ->
-                                        viewModel.confirmSetDecisions(g, rem)
-                                        viewModel.navigateBack()
-                                    }
+                                    onDismiss = viewModel::closeApplySheet,
+                                    onConfirmMoveToTrash = viewModel::applySelectedToTrash
                                 )
                             }
-
-                            is AppScreen.MonthDetail -> MonthViewScreen(
-                                monthKey = screen.monthKey,
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onToggleSelect = viewModel::toggleSelection,
-                                onSelectAll = viewModel::selectAll,
-                                onKeepAllMoment = viewModel::keepAllInMoment,
-                                onOpenMomentAsSet = { momentGroup ->
-                                    adHocMomentGroup = momentGroup
-                                    viewModel.navigateTo(AppScreen.SetReview(CleanupCard.SIMILAR_SETS, momentGroup.id))
-                                },
-                                onMarkMonthDone = viewModel::markMonthDone
-                            )
-
-                            is AppScreen.BrowseMedia -> BrowseMediaScreen(
-                                initialType = screen.initialType,
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onToggleSelect = viewModel::toggleSelection,
-                                onSelectAll = viewModel::selectAll,
-                                onDeselectAll = viewModel::deselectAll,
-                                onSetDecision = viewModel::setDecision,
-                                onShrinkVideo = viewModel::shrinkVideo,
-                                onShrinkVideosBatch = viewModel::shrinkVideosBatch,
-                                onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) }
-                            )
-
-                            AppScreen.Compressions -> CompressionsScreen(
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onCancelJob = viewModel::cancelCompressionJob,
-                                onCancelAllQueued = viewModel::cancelAllQueuedCompressions,
-                                onDismissFailed = viewModel::dismissFailedCompression,
-                                onClearHistory = viewModel::clearCompressionHistory,
-                                onOpenLargeVideos = { viewModel.openCard(CleanupCard.LARGE_VIDEOS) }
-                            )
-
-                            AppScreen.Trash -> TrashScreen(
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onRestoreEntries = viewModel::restoreTrashEntries,
-                                onEmptyEntries = viewModel::emptyTrashEntries
-                            )
-
-                            AppScreen.History -> HistoryScreen(
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onUndoBatch = viewModel::undoBatch
-                            )
-
-                            AppScreen.BiggestApps -> BiggestAppsScreen(
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onRefresh = viewModel::refreshAppStats,
-                                onRequestUsageAccess = ::openUsageAccessSettings,
-                                onOpenOwnAppInfo = { openAppInfoSettings(packageName) },
-                                onOpenAppStorage = ::openAppInfoSettings,
-                                onOpenApp = ::openAppByPackage,
-                                onUninstallApp = ::uninstallApp
-                            )
-
-                            AppScreen.PreventClutter -> PreventClutterScreen(
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onToggleItem = viewModel::togglePreventClutter,
-                                onOpenSettingsTarget = ::openClutterTarget
-                            )
-
-                            AppScreen.Settings -> SettingsScreen(
-                                state = state,
-                                onBack = { viewModel.navigateBack() },
-                                onSetSensitivity = viewModel::setSensitivity,
-                                onSetHiddenFolders = viewModel::setIncludeHiddenFolders,
-                                onSetMonthlyReminder = viewModel::setMonthlyReminder,
-                                onExportDecisions = { exportJsonLauncher.launch("cleanspace-decisions.json") },
-                                onImportDecisions = { importJsonLauncher.launch(arrayOf("application/json")) },
-                                onOpenCrashLog = { viewModel.navigateTo(AppScreen.CrashLog) },
-                                onOpenSetup = { viewModel.navigateTo(AppScreen.Setup) }
-                            )
-
-                            AppScreen.CrashLog -> CrashLogScreen(
-                                crashLog = state.lastCrashLog,
-                                onBack = { viewModel.navigateBack() },
-                                onClear = viewModel::clearCrashLog
-                            )
-                        }
-
-                        if (state.showApplySheet) {
-                            ApplyConfirmationSheet(
-                                state = state,
-                                onDismiss = viewModel::closeApplySheet,
-                                onConfirmMoveToTrash = viewModel::applySelectedToTrash
-                            )
                         }
                     }
-                }
+                    }
                 }
             }
         }
+    }
+
+    private fun AppScreen.toNavRoute(): String = when (this) {
+        AppScreen.Home -> "home"
+        AppScreen.Setup -> "setup"
+        is AppScreen.CardList -> "card/${card.name}/$showSkippedOnly"
+        is AppScreen.SetReview -> "set/${card.name}/${Uri.encode(groupId)}"
+        is AppScreen.Compare -> "compare/${card.name}/${Uri.encode(groupId)}"
+        is AppScreen.MonthDetail -> "month/${Uri.encode(monthKey)}"
+        is AppScreen.BrowseMedia -> "browse/${initialType?.name ?: "ALL"}"
+        AppScreen.Compressions -> "compressions"
+        AppScreen.Trash -> "trash"
+        AppScreen.History -> "history"
+        AppScreen.BiggestApps -> "apps"
+        AppScreen.PreventClutter -> "prevent"
+        AppScreen.Settings -> "settings"
+        AppScreen.CrashLog -> "crashlog"
+    }
+
+    private fun routeToAppScreen(route: String): AppScreen = when {
+        route == "home" -> AppScreen.Home
+        route == "setup" -> AppScreen.Setup
+        route == "compressions" -> AppScreen.Compressions
+        route == "trash" -> AppScreen.Trash
+        route == "history" -> AppScreen.History
+        route == "apps" -> AppScreen.BiggestApps
+        route == "prevent" -> AppScreen.PreventClutter
+        route == "settings" -> AppScreen.Settings
+        route == "crashlog" -> AppScreen.CrashLog
+        route.startsWith("card/") -> AppScreen.CardList(CleanupCard.LARGE_VIDEOS)
+        route.startsWith("set/") -> AppScreen.SetReview(CleanupCard.EXACT_DUPLICATES, "")
+        route.startsWith("compare/") -> AppScreen.Compare(CleanupCard.SIMILAR_SETS, "")
+        route.startsWith("month/") -> AppScreen.MonthDetail("")
+        route.startsWith("browse/") -> AppScreen.BrowseMedia(null)
+        else -> AppScreen.Home
     }
 
     private fun requestMediaPermissions() {

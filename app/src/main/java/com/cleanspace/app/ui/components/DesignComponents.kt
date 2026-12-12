@@ -1,8 +1,10 @@
 package com.cleanspace.app.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -10,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,10 +52,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,7 +78,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -219,6 +227,32 @@ fun calmTopAppBarColors(): TopAppBarColors = TopAppBarDefaults.topAppBarColors(
 )
 
 @Composable
+fun calmFilterChipColors(): SelectableChipColors {
+    val ext = CleanSpaceTheme.extended
+    return FilterChipDefaults.filterChipColors(
+        containerColor = ext.panelMid.copy(alpha = 0.78f),
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor = ext.successContainer,
+        selectedLabelColor = ext.success,
+        selectedLeadingIconColor = ext.success
+    )
+}
+
+@Composable
+fun calmFilterChipBorder(selected: Boolean): BorderStroke {
+    val ext = CleanSpaceTheme.extended
+    return FilterChipDefaults.filterChipBorder(
+        enabled = true,
+        selected = selected,
+        borderColor = ext.glassBorder,
+        selectedBorderColor = ext.success.copy(alpha = 0.55f),
+        borderWidth = 1.dp,
+        selectedBorderWidth = 1.dp
+    )
+}
+
+@Composable
 fun LuminousPanel(
     modifier: Modifier = Modifier,
     cornerRadiusDp: Int = 26,
@@ -256,12 +290,24 @@ fun GradientActionButton(
     showTrailingArrow: Boolean = true
 ) {
     val ext = CleanSpaceTheme.extended
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.97f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.7f),
+        label = "ctaPressScale"
+    )
     val shape = RoundedCornerShape(18.dp)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(54.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .shadow(
                 elevation = if (enabled) 8.dp else 0.dp,
                 shape = shape,
@@ -288,7 +334,15 @@ fun GradientActionButton(
                 color = if (enabled) Color.White.copy(alpha = 0.22f) else ext.glassBorder,
                 shape = shape
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            )
     ) {
         if (enabled) {
             // Soft glossy top sheen
@@ -558,6 +612,7 @@ fun FloatingGlassNavBar(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val haptic = LocalHapticFeedback.current
             items.forEachIndexed { index, item ->
                 val isSelected = index == selectedIndex
                 val tint = if (isSelected) Color(0xFFF3FCFA) else Color(0xFFA8C1C3)
@@ -568,7 +623,10 @@ fun FloatingGlassNavBar(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = { onSelect(index) }
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(index)
+                            }
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
