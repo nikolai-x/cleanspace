@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -238,6 +239,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _monthSortNewest = MutableStateFlow(false)
     private val _permissions = MutableStateFlow(readPermissionSnapshot())
     private val _lastScanError = MutableStateFlow<String?>(null)
+    private val _lastCrashLog = MutableStateFlow(CrashLogStore.readLastCrash(application))
     private val _backStack = ArrayDeque<AppScreen>()
     private var preSelectionSeeded = false
     private var scanPendingFullRescan = false
@@ -246,7 +248,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     val events = _events.asSharedFlow()
 
     private val dbFlow = combine(
-        db.mediaItemDao().observeAll(),
+        db.mediaItemDao().observeAll().conflate(),
         db.decisionDao().observeAll(),
         db.progressDao().observeMonthStatus(),
         db.trashEntryDao().observeActive(),
@@ -259,7 +261,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             activeTrash = trashEntries.map { it.toCore() },
             batches = batches.map { it.toCore() }
         )
-    }
+    }.conflate()
 
     private data class DbBundle(
         val items: List<MediaItem>,
@@ -356,8 +358,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         settingsStore.settings,
         uiControlsFlow,
         extraBundleFlow,
-        combine(_cloudTestPhoto, _cloudTestBatchId, _guidedQueue, _guidedIndex) { p, b, gq, gi ->
-            CloudAndGuided(p, b, gq, gi)
+        combine(_cloudTestPhoto, _cloudTestBatchId, _guidedQueue, _guidedIndex, _lastCrashLog) { p, b, gq, gi, crash ->
+            CloudAndGuided(p, b, gq, gi, crash)
         }
     ) { (bundle, itemsById, snap), settings, controls, extra, cg ->
         val resolvedScreen = if (!settings.setupCompleted && controls.screen == AppScreen.Home) {
@@ -397,7 +399,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             shrinkProgress = extra.shrink,
             cloudTestPhoto = cg.cloudPhoto,
             cloudTestTrashedBatchId = cg.cloudBatch,
-            lastCrashLog = CrashLogStore.readLastCrash(getApplication()),
+            lastCrashLog = cg.lastCrashLog,
             monthSortNewestFirst = extra.monthSortNewest,
             hasUsagePermission = perms.hasUsagePermission,
             hasMediaPermission = perms.hasMediaPermission,
@@ -418,7 +420,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val cloudPhoto: MediaItem?,
         val cloudBatch: String?,
         val guidedQueue: List<CleanupCard>,
-        val guidedIndex: Int
+        val guidedIndex: Int,
+        val lastCrashLog: String?
     )
 
     private data class StatusMeta(
@@ -1072,6 +1075,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearCrashLog() {
         CrashLogStore.clear(getApplication())
+        _lastCrashLog.value = null
         _events.tryEmit(UiEvent.Snackbar("Crash log cleared"))
     }
 

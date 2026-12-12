@@ -351,14 +351,28 @@ object DetectionEngine {
         cameraPhotos: List<MediaItem>,
         t: DetectionThresholds
     ): List<SuggestedItem> {
+        val cameraHashes = LongArray(cameraPhotos.size)
+        var cameraHashCount = 0
+        for (cam in cameraPhotos) {
+            val h = cam.dHash
+            if (h != null) {
+                cameraHashes[cameraHashCount++] = h
+            }
+        }
+        val maxDist = t.nearIdenticalMaxDHashDistance
+
         val result = mutableListOf<SuggestedItem>()
         for (item in eligibleItems) {
             val source = DateAndSourceRules.detectNonCameraSource(item) ?: continue
             val chips = mutableListOf("From $source")
-            if (source == "WhatsApp Sent" && item.dHash != null) {
-                val hasCameraOriginal = cameraPhotos.any { cam ->
-                    val camHash = cam.dHash ?: return@any false
-                    DateAndSourceRules.hammingDistance64(item.dHash, camHash) <= t.nearIdenticalMaxDHashDistance
+            val itemHash = item.dHash
+            if (source == "WhatsApp Sent" && itemHash != null && cameraHashCount > 0) {
+                var hasCameraOriginal = false
+                for (i in 0 until cameraHashCount) {
+                    if (DateAndSourceRules.hammingDistance64(itemHash, cameraHashes[i]) <= maxDist) {
+                        hasCameraOriginal = true
+                        break
+                    }
                 }
                 if (hasCameraOriginal) {
                     chips += "Original in Camera"

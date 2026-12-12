@@ -4,7 +4,28 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+
+data class HashUpdate(
+    val id: String,
+    val partialHash: String?,
+    val fullSha256: String?,
+    val analysisFailed: Boolean
+)
+
+data class VisualUpdate(
+    val id: String,
+    val dHash: Long?,
+    val sharpness: Double? = null,
+    val meanBrightness: Double? = null,
+    val brightPixelRatio: Double? = null,
+    val edgeDensity: Double? = null,
+    val videoDarkOrBlurryFrames: Int? = null,
+    val videoFrameDiffMean: Double? = null,
+    val videoIsShaky: Boolean = false,
+    val analysisFailed: Boolean = false
+)
 
 @Dao
 interface MediaItemDao {
@@ -26,7 +47,12 @@ interface MediaItemDao {
     @Query("DELETE FROM media_item WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
 
-    @Query("SELECT * FROM media_item WHERE isTrashed = 0 AND dHash IS NULL AND analysisFailed = 0 AND type != 'FILE' LIMIT :limit")
+    @Query(
+        "SELECT * FROM media_item " +
+            "WHERE isTrashed = 0 AND dHash IS NULL AND analysisFailed = 0 AND type != 'FILE' " +
+            "ORDER BY CASE WHEN type = 'PHOTO' THEN 0 ELSE 1 END, sizeBytes DESC " +
+            "LIMIT :limit"
+    )
     suspend fun getPendingMediaAnalysis(limit: Int): List<MediaItemEntity>
 
     @Query("SELECT COUNT(*) FROM media_item WHERE isTrashed = 0 AND dHash IS NULL AND analysisFailed = 0 AND type != 'FILE'")
@@ -35,11 +61,60 @@ interface MediaItemDao {
     @Query("SELECT COUNT(*) FROM media_item WHERE isTrashed = 0 AND type != 'FILE'")
     fun observeTotalMediaCount(): Flow<Int>
 
-    @Query("SELECT sizeBytes FROM media_item WHERE isTrashed = 0 AND sizeBytes > 0 GROUP BY sizeBytes HAVING COUNT(*) > 1")
+    @Query("SELECT sizeBytes FROM media_item WHERE isTrashed = 0 AND analysisFailed = 0 AND sizeBytes > 0 GROUP BY sizeBytes HAVING COUNT(*) > 1")
     suspend fun getDuplicateCandidateSizes(): List<Long>
 
-    @Query("SELECT * FROM media_item WHERE isTrashed = 0 AND sizeBytes IN (:sizes)")
+    @Query("SELECT * FROM media_item WHERE isTrashed = 0 AND analysisFailed = 0 AND sizeBytes IN (:sizes)")
     suspend fun getBySizes(sizes: List<Long>): List<MediaItemEntity>
+
+    @Query("UPDATE media_item SET partialHash = :partialHash, fullSha256 = :fullSha256, analysisFailed = :analysisFailed WHERE id = :id")
+    suspend fun updateHashes(id: String, partialHash: String?, fullSha256: String?, analysisFailed: Boolean)
+
+    @Query(
+        "UPDATE media_item SET " +
+            "dHash = :dHash, sharpness = :sharpness, meanBrightness = :meanBrightness, " +
+            "brightPixelRatio = :brightPixelRatio, edgeDensity = :edgeDensity, " +
+            "videoDarkOrBlurryFrames = :videoDarkOrBlurryFrames, videoFrameDiffMean = :videoFrameDiffMean, " +
+            "videoIsShaky = :videoIsShaky, analysisFailed = :analysisFailed " +
+            "WHERE id = :id"
+    )
+    suspend fun updateVisualMetrics(
+        id: String,
+        dHash: Long?,
+        sharpness: Double?,
+        meanBrightness: Double?,
+        brightPixelRatio: Double?,
+        edgeDensity: Double?,
+        videoDarkOrBlurryFrames: Int?,
+        videoFrameDiffMean: Double?,
+        videoIsShaky: Boolean,
+        analysisFailed: Boolean
+    )
+
+    @Transaction
+    suspend fun applyHashUpdates(updates: List<HashUpdate>) {
+        for (u in updates) {
+            updateHashes(u.id, u.partialHash, u.fullSha256, u.analysisFailed)
+        }
+    }
+
+    @Transaction
+    suspend fun applyVisualUpdates(updates: List<VisualUpdate>) {
+        for (u in updates) {
+            updateVisualMetrics(
+                id = u.id,
+                dHash = u.dHash,
+                sharpness = u.sharpness,
+                meanBrightness = u.meanBrightness,
+                brightPixelRatio = u.brightPixelRatio,
+                edgeDensity = u.edgeDensity,
+                videoDarkOrBlurryFrames = u.videoDarkOrBlurryFrames,
+                videoFrameDiffMean = u.videoFrameDiffMean,
+                videoIsShaky = u.videoIsShaky,
+                analysisFailed = u.analysisFailed
+            )
+        }
+    }
 }
 
 @Dao

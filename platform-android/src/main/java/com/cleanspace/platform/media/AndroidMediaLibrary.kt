@@ -152,7 +152,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
                     val needsExif = type == MediaType.PHOTO &&
                         !DateAndSourceRules.isInCameraFolder(path) &&
-                        !isKnownFolderPath(path)
+                        !isKnownFolderPath(path) &&
+                        !name.lowercase().startsWith("screenshot")
                     val (make, model) = if (needsExif) {
                         readExifCamera(uri)
                     } else {
