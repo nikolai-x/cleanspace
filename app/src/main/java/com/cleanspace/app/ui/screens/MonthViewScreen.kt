@@ -25,7 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BurstMode
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,18 +36,21 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +60,7 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
@@ -86,8 +91,6 @@ fun MonthViewScreen(
     val snap = state.snapshot
     val month = snap?.monthSummaries?.firstOrNull { it.key == monthKey }
     var showAll by remember { mutableStateOf(false) }
-    var showSuggestedList by remember { mutableStateOf(true) }
-    var showAllSuggested by remember { mutableStateOf(false) }
     var mediaFilter by remember { mutableStateOf<MediaType?>(null) }
     var largeOnly by remember { mutableStateOf(false) }
     var previewItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -126,6 +129,11 @@ fun MonthViewScreen(
         }.sortedByDescending { it.item.sizeBytes }
     }
 
+    // 0 = Suggested items, 1 = Moments & sets
+    var activeTab by remember(monthKey) {
+        mutableIntStateOf(if (suggestedById.isNotEmpty()) 0 else 1)
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -151,11 +159,17 @@ fun MonthViewScreen(
                     }
                 },
                 actions = {
-                    FilterChip(
-                        selected = showAll,
-                        onClick = { showAll = !showAll },
-                        label = { Text(if (showAll) "All" else "Unreviewed") }
-                    )
+                    if (activeTab == 1) {
+                        FilterChip(
+                            selected = showAll,
+                            onClick = { showAll = !showAll },
+                            label = { Text(if (showAll) "All" else "Unreviewed") }
+                        )
+                    } else if (month != null && !month.isDone) {
+                        TextButton(onClick = { onMarkMonthDone(month.key) }) {
+                            Text("Mark done")
+                        }
+                    }
                 }
             )
         }
@@ -167,303 +181,364 @@ fun MonthViewScreen(
             return@Scaffold
         }
 
-        val visibleMoments = month.moments.filter { moment ->
-            val matchesFilter = moment.itemIds.any { id ->
-                val item = state.allItemsById[id] ?: return@any false
-                val typeOk = mediaFilter == null || item.type == mediaFilter
-                val sizeOk = !largeOnly || item.sizeBytes >= 20L * 1024L * 1024L
-                val revOk = showAll || SafetyEngine.isEligibleForSuggestion(item, state.decisions[id])
-                typeOk && sizeOk && revOk
+        val visibleMoments = remember(month.moments, state.allItemsById, state.decisions, showAll, mediaFilter, largeOnly) {
+            month.moments.filter { moment ->
+                moment.itemIds.any { id ->
+                    val item = state.allItemsById[id] ?: return@any false
+                    val typeOk = mediaFilter == null || item.type == mediaFilter
+                    val sizeOk = !largeOnly || item.sizeBytes >= 20L * 1024L * 1024L
+                    val revOk = showAll || SafetyEngine.isEligibleForSuggestion(item, state.decisions[id])
+                    typeOk && sizeOk && revOk
+                }
             }
-            matchesFilter
         }
 
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize().padding(padding)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
         ) {
-            item(key = "month_filters") {
+            // Segmented 2-tab switcher: Suggested vs Moments & sets
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    FilterChip(
-                        selected = mediaFilter == null && !largeOnly,
-                        onClick = { mediaFilter = null; largeOnly = false },
-                        label = { Text("All") }
+                    MonthTabPill(
+                        label = "Suggested (${monthSuggestions.size})",
+                        selected = activeTab == 0,
+                        onClick = { activeTab = 0 },
+                        modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
-                        selected = mediaFilter == MediaType.VIDEO,
-                        onClick = { mediaFilter = if (mediaFilter == MediaType.VIDEO) null else MediaType.VIDEO },
-                        label = { Text("Videos") }
-                    )
-                    FilterChip(
-                        selected = mediaFilter == MediaType.PHOTO,
-                        onClick = { mediaFilter = if (mediaFilter == MediaType.PHOTO) null else MediaType.PHOTO },
-                        label = { Text("Photos") }
-                    )
-                    FilterChip(
-                        selected = largeOnly,
-                        onClick = { largeOnly = !largeOnly },
-                        label = { Text("> 20 MB") }
+                    MonthTabPill(
+                        label = "Moments & sets (${visibleMoments.size})",
+                        selected = activeTab == 1,
+                        onClick = { activeTab = 1 },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
-            if (monthSuggestions.isNotEmpty()) {
-                val totalSuggestedBytes = monthSuggestions.sumOf { it.item.sizeBytes }
-                item(key = "suggested_header") {
-                    CleanCard(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                "Suggested in ${month.label}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "${monthSuggestions.size} items · ${Formatters.formatBytes(totalSuggestedBytes)} across duplicates, videos, messengers, screenshots & blur",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = { showSuggestedList = !showSuggestedList },
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text(if (showSuggestedList) "Hide list" else "Show list")
-                                }
-                                Button(
-                                    onClick = { onSelectAll(monthSuggestions.map { it.item.id }) },
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text("Select all suggested")
-                                }
-                            }
-                        }
-                    }
-                }
 
-                if (showSuggestedList) {
-                    val displayedSuggestions = if (showAllSuggested) monthSuggestions else monthSuggestions.take(25)
-                    items(displayedSuggestions, key = { "sug_${it.item.id}" }) { sug ->
-                        val isSelected = sug.item.id in state.selectedForRemoval
-                        CleanCard(
-                            containerColor = if (isSelected) ext.dangerContainer.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                            borderColor = if (isSelected) ext.danger.copy(alpha = 0.6f) else ext.cardBorder,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable { onToggleSelect(sug.item.id) }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(60.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                        .clickable { previewItem = sug.item },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AsyncImage(
-                                        model = Uri.parse(sug.item.uri),
-                                        contentDescription = sug.item.displayName,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    if (sug.item.type == MediaType.VIDEO) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(CircleShape)
-                                                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                Icons.Default.PlayArrow,
-                                                contentDescription = "Watch video",
-                                                tint = androidx.compose.ui.graphics.Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(sug.item.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        buildString {
-                                            append(Formatters.formatBytes(sug.item.sizeBytes))
-                                            if (sug.item.durationMillis > 0L) append(" · ${Formatters.formatDuration(sug.item.durationMillis)}")
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        sug.chips.take(3).forEach { chip -> CompactTag(text = chip) }
-                                    }
-                                }
-                                Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(sug.item.id) })
-                            }
-                        }
-                    }
-                    if (!showAllSuggested && monthSuggestions.size > 25) {
-                        item(key = "show_more_sug") {
-                            TextButton(
-                                onClick = { showAllSuggested = true },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Show all ${monthSuggestions.size} suggested items")
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "moments_hdr") {
-                Text(
-                    "Moments in ${month.label}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 4.dp)
+            // Shared media filters
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = mediaFilter == null && !largeOnly,
+                    onClick = { mediaFilter = null; largeOnly = false },
+                    label = { Text("All") }
+                )
+                FilterChip(
+                    selected = mediaFilter == MediaType.VIDEO,
+                    onClick = { mediaFilter = if (mediaFilter == MediaType.VIDEO) null else MediaType.VIDEO },
+                    label = { Text("Videos") }
+                )
+                FilterChip(
+                    selected = mediaFilter == MediaType.PHOTO,
+                    onClick = { mediaFilter = if (mediaFilter == MediaType.PHOTO) null else MediaType.PHOTO },
+                    label = { Text("Photos") }
+                )
+                FilterChip(
+                    selected = largeOnly,
+                    onClick = { largeOnly = !largeOnly },
+                    label = { Text("> 20 MB") }
                 )
             }
 
-            items(visibleMoments, key = { it.id }) { moment ->
-                val isBigMoment = moment.itemIds.size >= 6
-                val suggestedInMoment = moment.itemIds.count { it in suggestedById }
-                val previewUris = remember(moment.id, state.allItemsById) {
-                    moment.itemIds
-                        .mapNotNull { state.allItemsById[it] }
-                        .filter { it.type != MediaType.FILE }
-                        .take(4)
-                        .map { it.uri }
-                }
-
-                CleanCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+            if (activeTab == 0) {
+                // Tab 0: Suggested items in this month
+                if (monthSuggestions.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        EmptyStateView(
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = "No suggested items here",
+                            subtitle = if (mediaFilter != null || largeOnly) {
+                                "Try clearing your filter, or switch to Moments & sets to browse everything in ${month.label}."
+                            } else {
+                                "No clutter flagged in ${month.label}. Switch to Moments & sets to browse all photos and videos."
+                            },
+                            action = {
+                                OutlinedButton(onClick = { activeTab = 1 }, shape = RoundedCornerShape(12.dp)) {
+                                    Text("View Moments & sets")
+                                }
+                            }
+                        )
+                    }
+                } else {
+                    val totalSuggestedBytes = remember(monthSuggestions) {
+                        monthSuggestions.sumOf { it.item.sizeBytes }
+                    }
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    Formatters.formatShortDate(moment.startMillis),
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    "${moment.itemIds.size} items · ${Formatters.formatBytes(moment.totalBytes)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (suggestedInMoment > 0) {
-                                    CompactTag(
-                                        text = "$suggestedInMoment suggested",
-                                        containerColor = ext.warningContainer,
-                                        contentColor = ext.warning
-                                    )
-                                }
-                                if (moment.hasLargeVideo) {
-                                    CompactTag(
-                                        text = "Large video",
-                                        containerColor = ext.purpleContainer,
-                                        contentColor = ext.purple
-                                    )
-                                }
-                            }
-                        }
-
-                        if (previewUris.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        item(key = "suggested_summary") {
+                            CleanCard(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                previewUris.forEach { uri ->
-                                    AsyncImage(
-                                        model = Uri.parse(uri),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(58.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    )
-                                }
-                                repeat((4 - previewUris.size).coerceAtLeast(0)) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(
-                                onClick = { onKeepAllMoment(moment.itemIds) },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Keep all")
-                            }
-                            Button(
-                                onClick = {
-                                    val members = moment.itemIds.mapIndexed { idx, id ->
-                                        GroupMember(
-                                            groupId = moment.id,
-                                            itemId = id,
-                                            rank = idx,
-                                            suggestedKeep = idx == 0,
-                                            preSelectedRemove = false,
-                                            chips = suggestedById[id]?.toList().orEmpty()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "${monthSuggestions.size} suggested · ${Formatters.formatBytes(totalSuggestedBytes)}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "Duplicates, large videos, WhatsApp, screenshots & blur — largest first",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    onOpenMomentAsSet(
-                                        ItemGroup(
-                                            id = moment.id,
-                                            kind = GroupKind.MOMENT,
-                                            card = CleanupCard.SIMILAR_SETS,
-                                            title = "Moment · ${Formatters.formatShortDate(moment.startMillis)}",
-                                            members = members,
-                                            totalReclaimableBytes = moment.totalBytes
-                                        )
-                                    )
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(if (isBigMoment) "Review set" else "Inspect")
+                                    Button(
+                                        onClick = { onSelectAll(monthSuggestions.map { it.item.id }) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text("Select all")
+                                    }
+                                }
                             }
+                        }
+
+                        items(monthSuggestions, key = { "sug_${it.item.id}" }) { sug ->
+                            val isSelected = sug.item.id in state.selectedForRemoval
+                            CleanCard(
+                                containerColor = if (isSelected) ext.dangerContainer.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                borderColor = if (isSelected) ext.danger.copy(alpha = 0.6f) else ext.cardBorder,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onToggleSelect(sug.item.id) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(62.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                            .clickable { previewItem = sug.item },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AsyncImage(
+                                            model = Uri.parse(sug.item.uri),
+                                            contentDescription = sug.item.displayName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        if (sug.item.type == MediaType.VIDEO) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.65f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.PlayArrow,
+                                                    contentDescription = "Watch video",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(sug.item.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            buildString {
+                                                append(Formatters.formatBytes(sug.item.sizeBytes))
+                                                if (sug.item.durationMillis > 0L) append(" · ${Formatters.formatDuration(sug.item.durationMillis)}")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            sug.chips.take(3).forEach { chip -> CompactTag(text = chip) }
+                                        }
+                                    }
+                                    Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(sug.item.id) })
+                                }
+                            }
+                        }
+
+                        item { Spacer(Modifier.height(84.dp)) }
+                    }
+                }
+            } else {
+                // Tab 1: Moments & sets in this month
+                if (visibleMoments.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        EmptyStateView(
+                            icon = Icons.Outlined.BurstMode,
+                            title = "No moments match",
+                            subtitle = if (!showAll) {
+                                "All moments in ${month.label} have been reviewed. Tap 'All' above to view reviewed moments."
+                            } else {
+                                "Try clearing your media filter."
+                            }
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(visibleMoments, key = { it.id }) { moment ->
+                            val isBigMoment = moment.itemIds.size >= 6
+                            val suggestedInMoment = moment.itemIds.count { it in suggestedById }
+                            val previewUris = remember(moment.id, state.allItemsById) {
+                                moment.itemIds
+                                    .mapNotNull { state.allItemsById[it] }
+                                    .filter { it.type != MediaType.FILE }
+                                    .take(4)
+                                    .map { it.uri }
+                            }
+
+                            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                Formatters.formatShortDate(moment.startMillis),
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            Text(
+                                                "${moment.itemIds.size} items · ${Formatters.formatBytes(moment.totalBytes)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (suggestedInMoment > 0) {
+                                                CompactTag(
+                                                    text = "$suggestedInMoment suggested",
+                                                    containerColor = ext.warningContainer,
+                                                    contentColor = ext.warning
+                                                )
+                                            }
+                                            if (moment.hasLargeVideo) {
+                                                CompactTag(
+                                                    text = "Large video",
+                                                    containerColor = ext.purpleContainer,
+                                                    contentColor = ext.purple
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (previewUris.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            previewUris.forEach { uri ->
+                                                AsyncImage(
+                                                    model = Uri.parse(uri),
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(60.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                )
+                                            }
+                                            repeat((4 - previewUris.size).coerceAtLeast(0)) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedButton(
+                                            onClick = { onKeepAllMoment(moment.itemIds) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Keep all")
+                                        }
+                                        Button(
+                                            onClick = {
+                                                val members = moment.itemIds.mapIndexed { idx, id ->
+                                                    GroupMember(
+                                                        groupId = moment.id,
+                                                        itemId = id,
+                                                        rank = idx,
+                                                        suggestedKeep = idx == 0,
+                                                        preSelectedRemove = false,
+                                                        chips = suggestedById[id]?.toList().orEmpty()
+                                                    )
+                                                }
+                                                onOpenMomentAsSet(
+                                                    ItemGroup(
+                                                        id = moment.id,
+                                                        kind = GroupKind.MOMENT,
+                                                        card = CleanupCard.SIMILAR_SETS,
+                                                        title = "Moment · ${Formatters.formatShortDate(moment.startMillis)}",
+                                                        members = members,
+                                                        totalReclaimableBytes = moment.totalBytes
+                                                    )
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(if (isBigMoment) "Review set" else "Inspect")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Spacer(Modifier.height(6.dp))
+                            Button(
+                                onClick = { onMarkMonthDone(month.key) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Text("Mark ${month.label} as done", fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(Modifier.height(84.dp))
                         }
                     }
                 }
-            }
-
-            item {
-                Spacer(Modifier.height(6.dp))
-                Button(
-                    onClick = { onMarkMonthDone(month.key) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text("Mark ${month.label} as done", fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(Modifier.height(84.dp))
             }
         }
     }
@@ -475,5 +550,35 @@ fun MonthViewScreen(
             onDismiss = { previewItem = null },
             onToggleSelect = { onToggleSelect(item.id) }
         )
+    }
+}
+
+@Composable
+private fun MonthTabPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.surfaceContainerLow else Color.Transparent,
+        shadowElevation = if (selected) 1.dp else 0.dp,
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
