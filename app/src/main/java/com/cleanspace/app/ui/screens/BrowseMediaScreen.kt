@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -76,6 +77,7 @@ import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.CompressionSavingsBanner
 import com.cleanspace.app.ui.components.EmptyStateView
+import com.cleanspace.app.ui.components.FileTypeIconTile
 import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.components.ShrinkVideoDialog
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
@@ -105,7 +107,9 @@ private enum class BrowseSubFilter(val label: String) {
     OVER_5MB("> 5 MB"),
     APKS("APKs"),
     PDFS("PDFs"),
-    ARCHIVES("Archives")
+    DOCS("Docs"),
+    ARCHIVES("Archives"),
+    AUDIO("Audio")
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -168,10 +172,12 @@ fun BrowseMediaScreen(
             )
             MediaType.FILE -> listOf(
                 BrowseSubFilter.ALL,
-                BrowseSubFilter.OVER_50MB,
-                BrowseSubFilter.APKS,
                 BrowseSubFilter.PDFS,
-                BrowseSubFilter.ARCHIVES
+                BrowseSubFilter.DOCS,
+                BrowseSubFilter.APKS,
+                BrowseSubFilter.ARCHIVES,
+                BrowseSubFilter.AUDIO,
+                BrowseSubFilter.OVER_50MB
             )
             null -> listOf(
                 BrowseSubFilter.ALL,
@@ -207,7 +213,9 @@ fun BrowseMediaScreen(
                 BrowseSubFilter.DOWNLOADS -> lowerPath.contains("/download/") || lowerPath.contains("/downloads/")
                 BrowseSubFilter.APKS -> lowerName.endsWith(".apk")
                 BrowseSubFilter.PDFS -> lowerName.endsWith(".pdf")
-                BrowseSubFilter.ARCHIVES -> lowerName.endsWith(".zip") || lowerName.endsWith(".rar") || lowerName.endsWith(".7z")
+                BrowseSubFilter.DOCS -> lowerName.substringAfterLast('.', "") in setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub")
+                BrowseSubFilter.ARCHIVES -> lowerName.substringAfterLast('.', "") in setOf("zip", "rar", "7z", "tar", "gz")
+                BrowseSubFilter.AUDIO -> lowerName.substringAfterLast('.', "") in setOf("mp3", "m4a", "wav", "ogg", "flac", "aac")
             }
         }
         when (sortMode) {
@@ -452,15 +460,14 @@ fun BrowseMediaScreen(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         if (item.type == MediaType.FILE) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(52.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(ext.slateContainer),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(Icons.Outlined.InsertDriveFile, contentDescription = null, tint = ext.slate)
-                                            }
+                                            FileTypeIconTile(
+                                                fileName = item.displayName,
+                                                sizeDp = 52,
+                                                modifier = Modifier.combinedClickable(
+                                                    onClick = { previewItem = item },
+                                                    onLongClick = { protectDialogItem = item }
+                                                )
+                                            )
                                         } else {
                                             Box(
                                                 modifier = Modifier
@@ -508,9 +515,9 @@ fun BrowseMediaScreen(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            val folder = item.folderPath.substringAfterLast('/', "")
-                                            if (folder.isNotBlank()) {
-                                                CompactTag(text = folder)
+                                            val loc = remember(item.folderPath) { Formatters.friendlyLocation(item.folderPath) }
+                                            if (item.folderPath.isNotBlank()) {
+                                                CompactTag(text = loc.title)
                                             }
                                         }
                                         Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(item.id) })
@@ -544,6 +551,17 @@ fun BrowseMediaScreen(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
+                                        }
+                                    } else if (item.type == MediaType.FILE) {
+                                        val isPdf = item.displayName.lowercase().endsWith(".pdf") || item.mimeType == "application/pdf"
+                                        OutlinedButton(
+                                            onClick = { previewItem = item },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (isPdf) "Preview PDF" else "Inspect / Open file")
                                         }
                                     }
                                 }

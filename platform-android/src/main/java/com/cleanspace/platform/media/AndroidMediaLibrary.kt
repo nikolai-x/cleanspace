@@ -252,8 +252,12 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                         "mp4", "mkv", "mov", "webm", "3gp" -> MediaType.VIDEO
                         else -> MediaType.FILE
                     }
-                    // For non-media files, skip tiny < 1 MB files during scan
-                    if (type == MediaType.FILE && size < 1024L * 1024L) continue
+                    // Scan known user documents/PDFs/APKs/archives/audio down to 100 KB; skip tiny < 1 MB unknown files
+                    if (type == MediaType.FILE) {
+                        val isKnownUserFile = ext in KNOWN_USER_FILE_EXTENSIONS
+                        val minBytes = if (isKnownUserFile) 100L * 1024L else 1024L * 1024L
+                        if (size < minBytes) continue
+                    }
 
                     val id = "fs_${abs.hashCode().toUInt().toString(16)}_${size}"
                     out[id] = MediaItem(
@@ -334,13 +338,35 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
     private fun guessMime(ext: String, type: MediaType): String = when (ext) {
         "apk" -> "application/vnd.android.package-archive"
         "pdf" -> "application/pdf"
+        "doc" -> "application/msword"
+        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "xls" -> "application/vnd.ms-excel"
+        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "ppt" -> "application/vnd.ms-powerpoint"
+        "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        "txt" -> "text/plain"
+        "csv" -> "text/csv"
+        "epub" -> "application/epub+zip"
         "zip" -> "application/zip"
+        "rar" -> "application/vnd.rar"
+        "7z" -> "application/x-7z-compressed"
         "mp3" -> "audio/mpeg"
+        "m4a" -> "audio/mp4"
         "wav" -> "audio/wav"
+        "ogg" -> "audio/ogg"
+        "flac" -> "audio/flac"
         else -> when (type) {
             MediaType.PHOTO -> "image/$ext"
             MediaType.VIDEO -> "video/$ext"
             MediaType.FILE -> "application/octet-stream"
         }
+    }
+
+    companion object {
+        private val KNOWN_USER_FILE_EXTENSIONS = setOf(
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub",
+            "apk", "zip", "rar", "7z", "tar", "gz",
+            "mp3", "m4a", "wav", "ogg", "flac", "aac"
+        )
     }
 }

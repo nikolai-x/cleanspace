@@ -108,6 +108,14 @@ data class PermissionSnapshot(
         get() = hasMediaPermission || hasPartialMediaOnly || hasAllFilesPermission
 }
 
+data class GuidedProgress(
+    val stepIndex: Int,
+    val totalSteps: Int,
+    val currentCard: CleanupCard,
+    val nextCard: CleanupCard?,
+    val nextCardBytes: Long
+)
+
 data class CleanSpaceUiState(
     val screen: AppScreen = AppScreen.Home,
     val homeTab: Int = 0, // 0 = By type, 1 = By month
@@ -137,6 +145,7 @@ data class CleanSpaceUiState(
     val pendingAnalysisCount: Int = 0,
     val totalMediaCount: Int = 0,
     val isLoadingApps: Boolean = false,
+    val guidedProgress: GuidedProgress? = null,
     val lastScanError: String? = null
 ) {
     val hasAnyScanPermission: Boolean
@@ -224,6 +233,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _cloudTestBatchId = MutableStateFlow<String?>(null)
     private val _appUsage = MutableStateFlow<List<com.cleanspace.core.model.AppUsageInfo>>(emptyList())
     private val _isLoadingApps = MutableStateFlow(false)
+    private val _guidedQueue = MutableStateFlow<List<CleanupCard>>(emptyList())
+    private val _guidedIndex = MutableStateFlow(-1)
     private val _monthSortNewest = MutableStateFlow(false)
     private val _permissions = MutableStateFlow(readPermissionSnapshot())
     private val _lastScanError = MutableStateFlow<String?>(null)
@@ -345,11 +356,28 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         settingsStore.settings,
         uiControlsFlow,
         extraBundleFlow,
-        combine(_cloudTestPhoto, _cloudTestBatchId) { p, b -> p to b }
-    ) { (bundle, itemsById, snap), settings, controls, extra, (cloudPhoto, cloudBatch) ->
+        combine(_cloudTestPhoto, _cloudTestBatchId, _guidedQueue, _guidedIndex) { p, b, gq, gi ->
+            CloudAndGuided(p, b, gq, gi)
+        }
+    ) { (bundle, itemsById, snap), settings, controls, extra, cg ->
         val resolvedScreen = if (!settings.setupCompleted && controls.screen == AppScreen.Home) {
             AppScreen.Setup
         } else controls.screen
+
+        val guidedProgress = if (cg.guidedQueue.isNotEmpty() && cg.guidedIndex in cg.guidedQueue.indices) {
+            val cur = cg.guidedQueue[cg.guidedIndex]
+            val nextCard = cg.guidedQueue.getOrNull(cg.guidedIndex + 1)
+            val nextBytes = nextCard?.let { nc ->
+                snap.cardSummaries.firstOrNull { it.card == nc }?.reclaimableBytes ?: 0L
+            } ?: 0L
+            GuidedProgress(
+                stepIndex = cg.guidedIndex,
+                totalSteps = cg.guidedQueue.size,
+                currentCard = cur,
+                nextCard = nextCard,
+                nextCardBytes = nextBytes
+            )
+        } else null
 
         val perms = extra.status.perms
         CleanSpaceUiState(
@@ -367,8 +395,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             showApplySheet = controls.showApplySheet,
             newSinceLastCleanupOnly = extra.newOnly,
             shrinkProgress = extra.shrink,
-            cloudTestPhoto = cloudPhoto,
-            cloudTestTrashedBatchId = cloudBatch,
+            cloudTestPhoto = cg.cloudPhoto,
+            cloudTestTrashedBatchId = cg.cloudBatch,
             lastCrashLog = CrashLogStore.readLastCrash(getApplication()),
             monthSortNewestFirst = extra.monthSortNewest,
             hasUsagePermission = perms.hasUsagePermission,
@@ -381,9 +409,17 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             pendingAnalysisCount = extra.status.pendingAnalysisCount,
             totalMediaCount = extra.status.totalMediaCount,
             isLoadingApps = extra.status.isLoadingApps,
+            guidedProgress = guidedProgress,
             lastScanError = extra.status.lastScanError
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CleanSpaceUiState())
+
+    private data class CloudAndGuided(
+        val cloudPhoto: MediaItem?,
+        val cloudBatch: String?,
+        val guidedQueue: List<CleanupCard>,
+        val guidedIndex: Int
+    )
 
     private data class StatusMeta(
         val pendingAnalysisCount: Int,
@@ -563,13 +599,18 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun navigateBack(): Boolean {
-        return if (_backStack.isNotEmpty()) {
-            _navScreen.value = _backStack.removeLast()
-            true
+        val next = if (_backStack.isNotEmpty()) {
+            _backStack.removeLast()
         } else if (_navScreen.value != AppScreen.Home) {
-            _navScreen.value = AppScreen.Home
-            true
-        } else false
+            AppScreen.Home
+        } else return false
+
+        _navScreen.value = next
+        if (next == AppScreen.Home) {
+            _guidedQueue.value = emptyList()
+            _guidedIndex.value = -1
+        }
+        return true
     }
 
     fun replaceSetReview(card: CleanupCard, groupId: String) {
@@ -598,9 +639,20 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     fun continueGuidedPath() {
         val state = uiState.value
-        val nextCard = state.nextGuidedSummary?.card
-        if (nextCard != null) {
-            openCard(nextCard)
+        val orderedCards = state.snapshot?.cardSummaries.orEmpty()
+            .filter { !it.isDone && !it.card.isReadOnly && it.unreviewedItems > 0 }
+            .sortedWith(
+                compareByDescending<com.cleanspace.core.model.CardSummary> { it.reclaimableBytes >= 1024L * 1024L }
+                    .thenByDescending { it.reclaimableBytes }
+            )
+            .map { it.card }
+
+        if (orderedCards.isNotEmpty()) {
+            _guidedQueue.value = orderedCards
+            _guidedIndex.value = 0
+            _backStack.clear()
+            _backStack.addLast(AppScreen.Home)
+            openCardReplacingCurrent(orderedCards.first())
         } else {
             val nextMonth = state.snapshot?.monthSummaries
                 ?.filter { !it.isDone }
@@ -610,10 +662,48 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun advanceGuidedStep() {
+        val queue = _guidedQueue.value
+        val nextIdx = _guidedIndex.value + 1
+        if (nextIdx in queue.indices) {
+            _guidedIndex.value = nextIdx
+            openCardReplacingCurrent(queue[nextIdx])
+        } else {
+            _guidedQueue.value = emptyList()
+            _guidedIndex.value = -1
+            _backStack.clear()
+            _navScreen.value = AppScreen.Home
+            _events.tryEmit(UiEvent.Snackbar("Guided cleanup pass complete!"))
+        }
+    }
+
+    private fun openCardReplacingCurrent(card: CleanupCard) {
+        _navScreen.value = when (card.reviewViewType()) {
+            ReviewViewType.APP_LIST -> {
+                refreshAppStats()
+                AppScreen.BiggestApps
+            }
+            ReviewViewType.SET_VIEW -> {
+                val group = findGroupsForCard(card).firstOrNull()
+                if (group != null) AppScreen.SetReview(card, group.id)
+                else AppScreen.CardList(card)
+            }
+            else -> AppScreen.CardList(card)
+        }
+    }
+
     fun jumpToCardFromCurrent(card: CleanupCard) {
-        _navScreen.value = AppScreen.Home
+        val queue = _guidedQueue.value
+        val idxInQueue = queue.indexOf(card)
+        if (idxInQueue >= 0) {
+            _guidedIndex.value = idxInQueue
+        } else {
+            _guidedQueue.value = emptyList()
+            _guidedIndex.value = -1
+        }
         _backStack.clear()
-        openCard(card)
+        _backStack.addLast(AppScreen.Home)
+        openCardReplacingCurrent(card)
     }
 
     fun toggleNewSinceLastCleanup(enabled: Boolean) {

@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BurstMode
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -23,7 +26,9 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,6 +38,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -301,6 +307,77 @@ fun EmptyStateView(
         if (action != null) {
             Spacer(Modifier.height(18.dp))
             action()
+        }
+    }
+}
+
+@Composable
+fun FileTypeIconTile(
+    fileName: String,
+    modifier: Modifier = Modifier,
+    sizeDp: Int = 48
+) {
+    val extColors = CleanSpaceTheme.extended
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    val (icon, accent, container) = when (ext) {
+        "pdf" -> Triple(Icons.Outlined.PictureAsPdf, extColors.danger, extColors.dangerContainer)
+        "apk" -> Triple(Icons.Outlined.Android, extColors.success, extColors.successContainer)
+        "zip", "rar", "7z", "tar", "gz" -> Triple(Icons.Outlined.FolderZip, extColors.warning, extColors.warningContainer)
+        "mp3", "m4a", "wav", "ogg", "flac", "aac" -> Triple(Icons.Outlined.AudioFile, extColors.purple, extColors.purpleContainer)
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub" ->
+            Triple(Icons.Outlined.Description, extColors.blue, extColors.blueContainer)
+        else -> Triple(Icons.Outlined.InsertDriveFile, extColors.slate, extColors.slateContainer)
+    }
+    Box(
+        modifier = modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(container),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size((sizeDp * 0.52f).dp))
+    }
+}
+
+@Composable
+fun GuidedStepBanner(
+    stepNumber: Int,
+    totalSteps: Int,
+    nextLabel: String?,
+    onNextStep: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    CleanCard(
+        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Guided cleanup · Step $stepNumber of $totalSteps",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = nextLabel?.let { "Next up: $it" } ?: "Final step in this guided pass",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            TextButton(onClick = onNextStep) {
+                Text(if (nextLabel != null) "Next" else "Done")
+                Spacer(Modifier.width(3.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
         }
     }
 }

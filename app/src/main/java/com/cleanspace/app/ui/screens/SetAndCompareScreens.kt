@@ -79,6 +79,7 @@ import com.cleanspace.app.ui.LocationCategory
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
+import com.cleanspace.app.ui.components.GuidedStepBanner
 import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
@@ -99,6 +100,7 @@ fun SetReviewScreen(
     state: CleanSpaceUiState,
     onBack: () -> Unit,
     onSkipSet: () -> Unit,
+    onNextGuidedStep: () -> Unit,
     onJumpToCard: (CleanupCard) -> Unit,
     onOpenCompare: (CleanupCard, String) -> Unit,
     onConfirmSet: (ItemGroup, Set<String>) -> Unit
@@ -206,6 +208,7 @@ fun SetReviewScreen(
         if (isExactDuplicate) {
             // Dedicated Exact Duplicates view: 1 shared preview + clear list of ALL copy locations at once
             val sampleItem = focusedItem ?: group.members.firstNotNullOfOrNull { state.allItemsById[it.itemId] }
+            val guided = state.guidedProgress?.takeIf { it.currentCard == card }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -213,6 +216,17 @@ fun SetReviewScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (guided != null) {
+                    GuidedStepBanner(
+                        stepNumber = guided.stepIndex + 1,
+                        totalSteps = guided.totalSteps,
+                        nextLabel = guided.nextCard?.let { nc ->
+                            if (guided.nextCardBytes > 0L) "${nc.title} (${Formatters.formatBytes(guided.nextCardBytes)})"
+                            else nc.title
+                        },
+                        onNextStep = onNextGuidedStep
+                    )
+                }
                 // Single crisp preview (since every copy is byte-identical)
                 if (sampleItem != null) {
                     Box(
@@ -504,6 +518,7 @@ fun SetReviewScreen(
             }
         } else {
             // Similar sets / Video takes / Moments view
+            val guided = state.guidedProgress?.takeIf { it.currentCard == card }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -511,6 +526,17 @@ fun SetReviewScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (guided != null) {
+                    GuidedStepBanner(
+                        stepNumber = guided.stepIndex + 1,
+                        totalSteps = guided.totalSteps,
+                        nextLabel = guided.nextCard?.let { nc ->
+                            if (guided.nextCardBytes > 0L) "${nc.title} (${Formatters.formatBytes(guided.nextCardBytes)})"
+                            else nc.title
+                        },
+                        onNextStep = onNextGuidedStep
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

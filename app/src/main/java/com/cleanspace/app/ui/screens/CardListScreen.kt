@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -91,12 +92,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.cleanspace.app.BuildConfig
 import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.CompressionSavingsBanner
 import com.cleanspace.app.ui.components.EmptyStateView
+import com.cleanspace.app.ui.components.FileTypeIconTile
+import com.cleanspace.app.ui.components.GuidedStepBanner
 import com.cleanspace.app.ui.components.LiveAnalysisBanner
 import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.components.ShrinkVideoDialog
@@ -121,6 +125,8 @@ fun CardListScreen(
     state: CleanSpaceUiState,
     analyzer: AndroidAnalyzer,
     onBack: () -> Unit,
+    onNextGuidedStep: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
     onToggleSelect: (String) -> Unit,
     onSelectAll: (Collection<String>) -> Unit,
     onDeselectAll: (Collection<String>) -> Unit,
@@ -176,7 +182,7 @@ fun CardListScreen(
             CleanupCard.NOT_FROM_CAMERA -> rawItems.map { it.subGroup }.filter { it.isNotBlank() }.distinct()
             CleanupCard.LARGE_VIDEOS -> listOf("4K", "> 100 MB", "> 250 MB")
             CleanupCard.PROBABLY_NOT_KEEPERS -> listOf("Blurry", "Dark", "Short video", "Tiny")
-            CleanupCard.FILES -> listOf("APK", "> 50 MB", "PDF", "Archive")
+            CleanupCard.FILES -> listOf("PDF", "Docs", "APK", "Archive", "Audio", "> 50 MB")
             CleanupCard.SCREENSHOTS -> listOf("> 30 days", "> 6 months", "> 1 year")
             else -> emptyList()
         }
@@ -210,12 +216,17 @@ fun CardListScreen(
                     "Tiny" -> s.chips.any { it.contains("tiny", ignoreCase = true) }
                     else -> true
                 }
-                CleanupCard.FILES -> when (cf) {
-                    "APK" -> s.item.displayName.lowercase().endsWith(".apk")
-                    "> 50 MB" -> s.item.sizeBytes >= 50L * mb
-                    "PDF" -> s.item.displayName.lowercase().endsWith(".pdf")
-                    "Archive" -> s.item.displayName.lowercase().let { it.endsWith(".zip") || it.endsWith(".rar") || it.endsWith(".7z") }
-                    else -> true
+                CleanupCard.FILES -> {
+                    val ext = s.item.displayName.substringAfterLast('.', "").lowercase()
+                    when (cf) {
+                        "PDF" -> ext == "pdf"
+                        "Docs" -> ext in setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub")
+                        "APK" -> ext == "apk"
+                        "> 50 MB" -> s.item.sizeBytes >= 50L * mb
+                        "Archive" -> ext in setOf("zip", "rar", "7z", "tar", "gz")
+                        "Audio" -> ext in setOf("mp3", "m4a", "wav", "ogg", "flac", "aac")
+                        else -> true
+                    }
                 }
                 CleanupCard.SCREENSHOTS -> {
                     val age = now - DateAndSourceRules.effectiveDateMillis(s.item)
@@ -315,6 +326,20 @@ fun CardListScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            val guided = state.guidedProgress?.takeIf { it.currentCard == card && !showSkippedOnly }
+            if (guided != null) {
+                GuidedStepBanner(
+                    stepNumber = guided.stepIndex + 1,
+                    totalSteps = guided.totalSteps,
+                    nextLabel = guided.nextCard?.let { nc ->
+                        if (guided.nextCardBytes > 0L) "${nc.title} (${Formatters.formatBytes(guided.nextCardBytes)})"
+                        else nc.title
+                    },
+                    onNextStep = onNextGuidedStep,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
             if (showSearch) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -433,19 +458,29 @@ fun CardListScreen(
             }
 
             if (sortedItems.isEmpty()) {
+                val needsAllFilesForFilesCard = card == CleanupCard.FILES &&
+                    BuildConfig.IS_FULL_FLAVOR &&
+                    !state.hasAllFilesPermission
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     EmptyStateView(
                         icon = Icons.Outlined.AutoAwesome,
-                        title = if (state.isAnalyzing && cardDependsOnDeepAnalysis(card)) {
-                            "Still analyzing your library"
-                        } else {
-                            "Nothing to clean here"
+                        title = when {
+                            needsAllFilesForFilesCard -> "Allow All Files Access for PDFs & Files"
+                            state.isAnalyzing && cardDependsOnDeepAnalysis(card) -> "Still analyzing your library"
+                            else -> "Nothing to clean here"
                         },
-                        subtitle = if (state.isAnalyzing && cardDependsOnDeepAnalysis(card)) {
-                            "Suggestions will appear automatically as CleanSpace finishes checking your photos."
-                        } else {
-                            "All items in this category have been reviewed or none were found."
-                        }
+                        subtitle = when {
+                            needsAllFilesForFilesCard -> "CleanSpace needs All Files Access to scan PDFs, Documents, Downloads, APKs, and Archives on your phone."
+                            state.isAnalyzing && cardDependsOnDeepAnalysis(card) -> "Suggestions will appear automatically as CleanSpace finishes checking your photos."
+                            else -> "All items in this category have been reviewed or none were found."
+                        },
+                        action = if (needsAllFilesForFilesCard) {
+                            {
+                                Button(onClick = onRequestAllFilesAccess, shape = RoundedCornerShape(12.dp)) {
+                                    Text("Allow All Files Access")
+                                }
+                            }
+                        } else null
                     )
                 }
             } else if (swipeMode) {
@@ -857,15 +892,11 @@ private fun SuggestedItemCard(
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .combinedClickable(onClick = onTapPreview, onLongClick = onLongPress)
                     )
-                    MediaType.FILE -> Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ext.slateContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.InsertDriveFile, contentDescription = null, tint = ext.slate)
-                    }
+                    MediaType.FILE -> FileTypeIconTile(
+                        fileName = item.displayName,
+                        sizeDp = 50,
+                        modifier = Modifier.combinedClickable(onClick = onTapPreview, onLongClick = onLongPress)
+                    )
                     MediaType.VIDEO -> Unit
                 }
 
@@ -880,10 +911,15 @@ private fun SuggestedItemCard(
                         buildString {
                             append(Formatters.formatBytes(item.sizeBytes))
                             if (item.durationMillis > 0L) append(" · ${Formatters.formatDuration(item.durationMillis)}")
+                            if (item.type == MediaType.FILE && item.folderPath.isNotBlank()) {
+                                append(" · ${Formatters.friendlyLocation(item.folderPath).title}")
+                            }
                             append(" · ${Formatters.formatShortDate(DateAndSourceRules.effectiveDateMillis(item))}")
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (suggested.chips.isNotEmpty()) {
                         FlowRow(
@@ -936,6 +972,17 @@ private fun SuggestedItemCard(
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Watch video")
+                }
+            } else if (item.type == MediaType.FILE) {
+                val isPdf = item.displayName.lowercase().endsWith(".pdf") || item.mimeType == "application/pdf"
+                OutlinedButton(
+                    onClick = onTapPreview,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isPdf) "Preview PDF" else "Inspect / Open file")
                 }
             }
         }

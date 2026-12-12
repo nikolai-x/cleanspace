@@ -650,8 +650,9 @@ object DetectionEngine {
     }
 
     /**
-     * Card 9: Files (full flavor only). Non-media files >= 1 MB sorted by size.
-     * APKs older than 7 days and files >= 50 MB get chips.
+     * Card 9: Files (full flavor only).
+     * Includes PDFs, documents, APKs, archives, and audio >= 100 KB, plus other files >= 1 MB,
+     * grouped by file category and sorted by size descending.
      */
     fun detectFiles(
         eligibleItems: List<MediaItem>,
@@ -659,18 +660,46 @@ object DetectionEngine {
         t: DetectionThresholds
     ): List<SuggestedItem> {
         val oldApkCutoff = nowMillis - (t.oldApkMinAgeDays * DAY_MS)
+        val knownDocExts = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub")
+        val archiveExts = setOf("zip", "rar", "7z", "tar", "gz")
+        val audioExts = setOf("mp3", "m4a", "wav", "ogg", "flac", "aac")
+
         return eligibleItems
-            .filter { it.type == MediaType.FILE && it.sizeBytes >= t.minFileBytes }
+            .filter { file ->
+                if (file.type != MediaType.FILE) return@filter false
+                val ext = file.displayName.substringAfterLast('.', "").lowercase()
+                val isKnown = ext == "apk" || ext in knownDocExts || ext in archiveExts || ext in audioExts
+                val minSize = if (isKnown) 100L * 1024L else t.minFileBytes
+                file.sizeBytes >= minSize
+            }
             .sortedByDescending { it.sizeBytes }
             .map { file ->
+                val ext = file.displayName.substringAfterLast('.', "").lowercase()
+                val isApk = ext == "apk" || file.mimeType == "application/vnd.android.package-archive"
+                val isPdf = ext == "pdf" || file.mimeType == "application/pdf"
+                val isDoc = ext in knownDocExts && !isPdf
+                val isArchive = ext in archiveExts
+                val isAudio = ext in audioExts
+
+                val subGroup = when {
+                    isPdf || isDoc -> "PDFs & Documents"
+                    isApk -> "App installers (APKs)"
+                    isArchive -> "Archives"
+                    isAudio -> "Audio"
+                    else -> "Other large files"
+                }
+
                 val chips = buildList {
-                    val isApk = file.displayName.lowercase().endsWith(".apk") ||
-                        file.mimeType == "application/vnd.android.package-archive"
-                    if (isApk && file.dateModifiedMillis < oldApkCutoff) {
-                        val ageDays = ((nowMillis - file.dateModifiedMillis) / DAY_MS).coerceAtLeast(1L)
-                        add(if (ageDays >= 30) "APK · ${ageDays / 30} months old" else "APK · $ageDays days old")
-                    } else if (isApk) {
-                        add("APK")
+                    when {
+                        isApk && file.dateModifiedMillis < oldApkCutoff -> {
+                            val ageDays = ((nowMillis - file.dateModifiedMillis) / DAY_MS).coerceAtLeast(1L)
+                            add(if (ageDays >= 30) "APK · ${ageDays / 30} mo old" else "APK · $ageDays d old")
+                        }
+                        isApk -> add("APK")
+                        isPdf -> add("PDF")
+                        isDoc -> add(ext.uppercase())
+                        isArchive -> add("${ext.uppercase()} archive")
+                        isAudio -> add("Audio")
                     }
                     if (file.sizeBytes >= t.largeFileChipBytes) {
                         add("${file.sizeBytes / MB} MB file")
@@ -679,6 +708,7 @@ object DetectionEngine {
                 SuggestedItem(
                     item = file,
                     card = CleanupCard.FILES,
+                    subGroup = subGroup,
                     chips = chips,
                     preSelectedRemove = false
                 )

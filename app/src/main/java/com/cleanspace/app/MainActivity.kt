@@ -279,6 +279,8 @@ class MainActivity : ComponentActivity() {
                                 state = state,
                                 analyzer = viewModel.analyzer,
                                 onBack = { viewModel.navigateBack() },
+                                onNextGuidedStep = viewModel::advanceGuidedStep,
+                                onRequestAllFilesAccess = ::openAllFilesSettings,
                                 onToggleSelect = viewModel::toggleSelection,
                                 onSelectAll = viewModel::selectAll,
                                 onDeselectAll = viewModel::deselectAll,
@@ -311,6 +313,10 @@ class MainActivity : ComponentActivity() {
                                         } else {
                                             viewModel.navigateBack()
                                         }
+                                    },
+                                    onNextGuidedStep = {
+                                        adHocMomentGroup = null
+                                        viewModel.advanceGuidedStep()
                                     },
                                     onJumpToCard = { targetCard ->
                                         adHocMomentGroup = null
