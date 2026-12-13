@@ -157,7 +157,6 @@ data class CleanSpaceUiState(
     val shrinkProgress: ShrinkProgressState? = null,
     val compressionQueue: List<CompressionJob> = emptyList(),
     val compressedHistory: List<CompressedVideoRecord> = emptyList(),
-    val pendingCompressedOriginalsToTrash: List<MediaItem> = emptyList(),
     val keptAppPackages: Set<String> = emptySet(),
     val cloudTestPhoto: MediaItem? = null,
     val cloudTestTrashedBatchId: String? = null,
@@ -191,7 +190,7 @@ data class CleanSpaceUiState(
     val failedCompressionJobs: List<CompressionJob>
         get() = compressionQueue.filter { it.status == CompressionJobStatus.FAILED }
 
-    val totalCompressionSavedBytes: Long
+    val totalCompressionReductionBytes: Long
         get() = compressedHistory.sumOf { it.savedBytes }
 
     val isCompressingOrQueued: Boolean
@@ -422,11 +421,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     private val extraBundleFlow = combine(
         _newOnly,
-        combine(
-            compressionStore.queue,
-            compressionStore.history,
-            compressionStore.pendingManualTrash
-        ) { q, h, pendingTrash -> Triple(q, h, pendingTrash) },
+        combine(compressionStore.queue, compressionStore.history) { queue, history -> queue to history },
         _monthSortNewest,
         db.trashEntryDao().observePermanentlyFreedBytes(),
         combine(
@@ -438,8 +433,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         ) { pending, total, perms, scanErr, loadingApps ->
             StatusMeta(pending, total, perms, scanErr, loadingApps)
         }
-    ) { newOnly, (queue, history, pendingTrash), newest, freed, status ->
-        ExtraBundle(newOnly, queue, history, pendingTrash, newest, freed, status)
+    ) { newOnly, (queue, history), newest, freed, status ->
+        ExtraBundle(newOnly, queue, history, newest, freed, status)
     }
 
     val uiState: StateFlow<CleanSpaceUiState> = combine(
@@ -503,7 +498,6 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             shrinkProgress = activeProgress,
             compressionQueue = extra.compressionQueue,
             compressedHistory = extra.compressedHistory,
-            pendingCompressedOriginalsToTrash = extra.pendingCompressedTrash,
             keptAppPackages = cg.keptAppPackages,
             cloudTestPhoto = cg.cloudPhoto,
             cloudTestTrashedBatchId = cg.cloudBatch,
@@ -545,7 +539,6 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val newOnly: Boolean,
         val compressionQueue: List<CompressionJob>,
         val compressedHistory: List<CompressedVideoRecord>,
-        val pendingCompressedTrash: List<MediaItem>,
         val monthSortNewest: Boolean,
         val freedBytes: Long,
         val status: StatusMeta
@@ -1150,24 +1143,55 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         _events.tryEmit(UiEvent.Snackbar("Cleared compressed videos history"))
     }
 
-    fun trashPendingCompressedOriginals() {
-        viewModelScope.launch(safeCoroutineHandler) {
-            val pending = compressionStore.pendingManualTrash.value
-            if (pending.isEmpty()) return@launch
-            val senders = trash.createMediaTrashIntentSenders(
-                uris = pending.mapNotNull { runCatching { Uri.parse(it.uri) }.getOrNull() },
-                toTrash = true
+    fun trashReviewedOriginal(recordId: String) {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+            val record = compressionStore.history.value.firstOrNull { it.id == recordId } ?: return@launch
+            val original = record.originalItem ?: return@launch
+            val state = uiState.value
+            val current = state.allItemsById[original.id] ?: return@launch
+            val outputIsReadable = runCatching {
+                val uri = Uri.parse(record.outputUri)
+                getApplication<Application>().contentResolver.openFileDescriptor(uri, "r")?.use {
+                    it.statSize == record.shrunkBytes && it.statSize > 0
+                } == true && uri != Uri.parse(original.uri) && record.outputPath != original.path
+            }.getOrDefault(false)
+            if (!outputIsReadable) {
+                _events.tryEmit(UiEvent.Snackbar("Compressed copy is missing or changed. Original kept."))
+                return@launch
+            }
+
+            val candidate = original.copy(isFavorite = current.isFavorite)
+            // The verified compressed copy replaces the original, including when it was the set's keeper.
+            val plan = SafetyEngine.verifyBeforeTrash(
+                requestedRemovals = listOf(candidate),
+                decisions = state.decisions,
+                groups = emptyList(),
+                verifications = mediaLibrary.verifyItems(listOf(candidate))
             )
-            if (senders.isNotEmpty()) {
-                compressionStore.clearPendingManualTrash(pending.map { it.id }.toSet())
-                _events.tryEmit(
-                    UiEvent.LaunchIntentSenders(
-                        senders = senders,
-                        pendingItems = pending,
-                        card = CleanupCard.LARGE_VIDEOS,
-                        label = "Compressed video originals"
-                    )
+            if (plan.approvedToTrash.isEmpty()) {
+                val reason = plan.skipped.firstOrNull()?.reason ?: "Safety check failed"
+                _events.tryEmit(UiEvent.Snackbar("Original kept. $reason"))
+                return@launch
+            }
+
+            val label = "Shrunk video original"
+            val card = CleanupCard.LARGE_VIDEOS
+            val result = trash.moveToTrash(plan.approvedToTrash, card, label)
+            if (result.trashedCount > 0) {
+                deselectAll(listOf(original.id))
+                _events.tryEmit(UiEvent.Snackbar("Original moved to 30-day trash", result.batchId))
+            } else if (result.requiresUserConfirmationUris.isNotEmpty()) {
+                val senders = trash.createMediaTrashIntentSenders(
+                    result.requiresUserConfirmationUris.map(Uri::parse),
+                    toTrash = true
                 )
+                if (senders.isNotEmpty()) {
+                    _events.tryEmit(UiEvent.LaunchIntentSenders(senders, listOf(original), card, label))
+                } else {
+                    _events.tryEmit(UiEvent.Snackbar("Could not request trash confirmation. Original kept."))
+                }
+            } else {
+                _events.tryEmit(UiEvent.Snackbar("Could not move original to trash"))
             }
         }
     }

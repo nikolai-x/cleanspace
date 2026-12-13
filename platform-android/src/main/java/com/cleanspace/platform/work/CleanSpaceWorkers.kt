@@ -15,7 +15,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
@@ -338,12 +337,9 @@ class VideoCompressionWorker(
         CleanSpaceWorkScheduler.ensureChannels(applicationContext)
         val store = CompressionQueueStore.getInstance(applicationContext)
         val compressor = AndroidCompressor(applicationContext)
-        val db = CleanSpaceDatabase.getInstance(applicationContext)
-        val trash = AndroidTrash(applicationContext, db)
         val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
 
         var completedCount = 0
-        var totalSavedBytes = 0L
 
         while (!isStopped) {
             val next = store.nextQueuedJob() ?: break
@@ -416,7 +412,6 @@ class VideoCompressionWorker(
             if (result.success) {
                 completedCount++
                 val saved = (result.originalBytes - result.shrunkBytes).coerceAtLeast(0L)
-                totalSavedBytes += saved
                 val record = CompressedVideoRecord(
                     id = next.id,
                     originalItemId = next.item.id,
@@ -430,36 +425,23 @@ class VideoCompressionWorker(
                     completedAtMillis = System.currentTimeMillis(),
                     isHdrToneMapped = result.isHdrToneMapped,
                     originalUri = next.item.uri,
-                    originalPath = next.item.path
+                    originalPath = next.item.path,
+                    originalItem = next.item
                 )
                 store.markCompleted(next.id, record)
-
-                // Move original to 30-day trash automatically if permitted; otherwise queue for UI confirmation
-                runCatching {
-                    val trashRes = trash.moveToTrash(listOf(next.item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
-                    if (trashRes.requiresUserConfirmationUris.isNotEmpty()) {
-                        store.addPendingManualTrash(next.item)
-                    }
-                }
             } else {
                 store.markFailed(next.id, result.errorMessage ?: "Video compression failed")
             }
         }
 
         if (completedCount > 0) {
-            val savedMb = totalSavedBytes / (1024L * 1024L)
-            val savedLabel = if (savedMb >= 1024L) {
-                "%.1f GB".format(totalSavedBytes / 1_073_741_824.0)
-            } else {
-                "$savedMb MB"
-            }
             val doneNotification = NotificationCompat.Builder(
                 applicationContext,
                 CleanSpaceWorkScheduler.CHANNEL_BACKGROUND
             )
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle("Compression complete")
-                .setContentText("Compressed $completedCount video${if (completedCount == 1) "" else "s"} · Saved $savedLabel")
+                .setContentText("Compressed $completedCount video${if (completedCount == 1) "" else "s"} · Compare in CleanSpace")
                 .setAutoCancel(true)
                 .build()
             runCatching { nm?.notify(1004, doneNotification) }

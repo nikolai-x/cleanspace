@@ -484,7 +484,7 @@ private fun ByTypeTab(
                     activeProgress = activeJob?.progress ?: 0f,
                     queuedCount = state.queuedCompressionJobs.size,
                     completedCount = state.compressedHistory.size,
-                    totalSavedText = Formatters.formatBytes(state.totalCompressionSavedBytes),
+                    totalReductionText = Formatters.formatBytes(state.totalCompressionReductionBytes),
                     onOpenQueue = { onNavigate(AppScreen.Compressions) }
                 )
             }
@@ -536,7 +536,7 @@ private fun ByTypeTab(
                             title = "Compressions",
                             subtitle = when {
                                 state.isCompressingOrQueued -> "${(if (state.activeCompressionJob != null) 1 else 0) + state.queuedCompressionJobs.size} in queue"
-                                state.compressedHistory.isNotEmpty() -> "${state.compressedHistory.size} · saved ${Formatters.formatBytes(state.totalCompressionSavedBytes)}"
+                                state.compressedHistory.isNotEmpty() -> "${state.compressedHistory.size} · ${Formatters.formatBytes(state.totalCompressionReductionBytes)} smaller"
                                 else -> "Queue & history"
                             },
                             onClick = { onNavigate(AppScreen.Compressions) }

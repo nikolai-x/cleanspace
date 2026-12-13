@@ -62,7 +62,8 @@ data class CompressedVideoRecord(
     val completedAtMillis: Long,
     val isHdrToneMapped: Boolean = false,
     val originalUri: String = "",
-    val originalPath: String = ""
+    val originalPath: String = "",
+    val originalItem: MediaItem? = null
 )
 
 /**
@@ -102,10 +103,6 @@ class CompressionQueueStore private constructor(private val appContext: Context)
 
     private val _history = MutableStateFlow(loadHistory())
     val history: StateFlow<List<CompressedVideoRecord>> = _history.asStateFlow()
-
-    // Originals whose MediaStore trash requires an interactive Android confirmation dialog
-    private val _pendingManualTrash = MutableStateFlow<List<MediaItem>>(emptyList())
-    val pendingManualTrash: StateFlow<List<MediaItem>> = _pendingManualTrash.asStateFlow()
 
     fun enqueue(item: MediaItem, target: ShrinkTarget): CompressionJobRecord? {
         val alreadyActive = _queue.value.any {
@@ -264,16 +261,6 @@ class CompressionQueueStore private constructor(private val appContext: Context)
                 if (f.exists()) f.delete()
             }
         }
-    }
-
-    fun addPendingManualTrash(item: MediaItem) {
-        _pendingManualTrash.update { prev ->
-            if (prev.any { it.id == item.id }) prev else prev + item
-        }
-    }
-
-    fun clearPendingManualTrash(itemIds: Set<String>) {
-        _pendingManualTrash.update { prev -> prev.filterNot { it.id in itemIds } }
     }
 
     private fun loadQueueRecoveringRunning(): List<CompressionJobRecord> = synchronized(ioLock) {

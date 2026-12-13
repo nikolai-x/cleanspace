@@ -1045,7 +1045,7 @@ fun CompressionQueueBanner(
     activeProgress: Float,
     queuedCount: Int,
     completedCount: Int,
-    totalSavedText: String,
+    totalReductionText: String,
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1089,7 +1089,7 @@ fun CompressionQueueBanner(
                         } else if (queuedCount > 0) {
                             "$queuedCount video${if (queuedCount == 1) "" else "s"} queued for compression"
                         } else {
-                            "$completedCount video${if (completedCount == 1) "" else "s"} compressed · Saved $totalSavedText"
+                            "$completedCount video${if (completedCount == 1) "" else "s"} compressed · $totalReductionText smaller"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,

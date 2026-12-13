@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CameraAlt
@@ -60,6 +61,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,6 +83,8 @@ import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.GuidedStepBanner
 import com.cleanspace.app.ui.components.MediaPreviewDialog
+import com.cleanspace.app.ui.components.FrostedIconButton
+import com.cleanspace.app.ui.components.ShrinkVideoDialog
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
@@ -89,6 +93,7 @@ import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.rules.DateAndSourceRules
+import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.safety.SafetyEngine
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -104,6 +109,8 @@ fun SetReviewScreen(
     onNextGuidedStep: () -> Unit,
     onJumpToCard: (CleanupCard) -> Unit,
     onOpenCompare: (CleanupCard, String) -> Unit,
+    onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
+    onOpenCompressions: () -> Unit,
     onConfirmSet: (ItemGroup, Set<String>) -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
@@ -135,7 +142,7 @@ fun SetReviewScreen(
         return
     }
 
-    var removedIds by remember(group.id) {
+    var removedIds by rememberSaveable(group.id) {
         mutableStateOf(
             group.members
                 .filter { it.preSelectedRemove || it.itemId in state.selectedForRemoval }
@@ -143,8 +150,18 @@ fun SetReviewScreen(
                 .toSet()
         )
     }
-    var focusedIndex by remember(group.id) { mutableIntStateOf(0) }
+    var focusedIndex by rememberSaveable(group.id) { mutableIntStateOf(0) }
     var previewModalItem by remember(group.id) { mutableStateOf<MediaItem?>(null) }
+
+    var shrinkDialogItem by remember(group.id) { mutableStateOf<MediaItem?>(null) }
+
+    fun openShrinkOptions(item: MediaItem) {
+        if (state.compressionJobForItem(item.id) != null) {
+            onOpenCompressions()
+        } else {
+            shrinkDialogItem = item
+        }
+    }
 
     val isExactDuplicate = group.kind == GroupKind.DUPLICATE
     val focusedMember = group.members.getOrNull(focusedIndex) ?: group.members.first()
@@ -190,6 +207,11 @@ fun SetReviewScreen(
                     }
                 },
                 actions = {
+                    if (focusedItem?.type == MediaType.VIDEO && state.compressedHistory.any { it.originalItemId == focusedItem.id }) {
+                        IconButton(onClick = onOpenCompressions) {
+                            Icon(Icons.Default.Compare, contentDescription = "Open video compression comparisons")
+                        }
+                    }
                     if (totalGroups > 1 && groupIndex in 0 until totalGroups - 1) {
                         TextButton(onClick = onSkipSet) {
                             Text("Skip")
@@ -269,6 +291,10 @@ fun SetReviewScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                             if (sampleItem.type == MediaType.VIDEO) {
+                                SetVideoShrinkButton(
+                                    onClick = { openShrinkOptions(sampleItem) },
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                                )
                                 Surface(
                                     onClick = { previewModalItem = sampleItem },
                                     shape = RoundedCornerShape(999.dp),
@@ -557,6 +583,10 @@ fun SetReviewScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                         if (focusedItem.type == MediaType.VIDEO) {
+                            SetVideoShrinkButton(
+                                onClick = { openShrinkOptions(focusedItem) },
+                                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                            )
                             Surface(
                                 onClick = { previewModalItem = focusedItem },
                                 shape = RoundedCornerShape(999.dp),
@@ -824,9 +854,34 @@ fun SetReviewScreen(
             onDismiss = { previewModalItem = null },
             onToggleSelect = {
                 removedIds = if (isRem) removedIds - item.id else removedIds + item.id
+            },
+            onShrinkVideo = if (item.type == MediaType.VIDEO) { { openShrinkOptions(item) } } else null,
+            isSetReview = true
+        )
+    }
+
+    shrinkDialogItem?.let { video ->
+        ShrinkVideoDialog(
+            video = video,
+            isQueueBusy = state.isCompressingOrQueued,
+            onDismiss = { shrinkDialogItem = null },
+            onConfirmShrink = { target ->
+                removedIds = removedIds - video.id
+                onShrinkVideo(video, target)
+                shrinkDialogItem = null
             }
         )
     }
+}
+
+@Composable
+private fun SetVideoShrinkButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    FrostedIconButton(
+        icon = Icons.Default.Compress,
+        contentDescription = "Shrink video",
+        onClick = onClick,
+        modifier = modifier
+    )
 }
 
 @Composable

@@ -116,29 +116,25 @@ fun ShrinkVideoDialog(
                     ShrinkOptionCard(
                         estimate = est,
                         isSelected = est.target == chosen,
-                        isRecommended = est.target == recommended && est.likelyWorthwhile,
+                        isRecommended = est.target == recommended,
                         onClick = { chosen = est.target }
                     )
                 }
 
-                if (!selectedEstimate.likelyWorthwhile) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = ext.warningContainer.copy(alpha = 0.6f)
-                    ) {
-                        Text(
-                            "This video is already heavily compressed at ${chosen.label}. CleanSpace automatically keeps the original if shrinking saves less than 15%.",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                } else {
-                    Text(
-                        "Actual size varies with scene motion (est. ${Formatters.formatBytes(selectedEstimate.minOutputBytes)}–${Formatters.formatBytes(selectedEstimate.maxOutputBytes)}). Original moves to 30-day trash only after playback verification.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    if (selectedEstimate.likelyWorthwhile) {
+                        "Estimated size ${Formatters.formatBytes(selectedEstimate.minOutputBytes)} to ${Formatters.formatBytes(selectedEstimate.maxOutputBytes)}."
+                    } else {
+                        "This setting may save very little. CleanSpace saves a copy only when it is at least 15% smaller."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Compare both versions in Compressions before deciding whether to trash the original.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {
@@ -210,10 +206,10 @@ private fun ShrinkOptionCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(estimate.target.label, style = MaterialTheme.typography.titleSmall)
+                        Text("Up to ${estimate.target.label}", style = MaterialTheme.typography.titleSmall)
                         if (isRecommended) {
                             CompactTag(
-                                text = "Best",
+                                text = "Default",
                                 containerColor = ext.successContainer,
                                 contentColor = ext.success
                             )

@@ -458,6 +458,11 @@ class MainActivity : ComponentActivity() {
                                                 viewModel.jumpToCardFromCurrent(targetCard)
                                             },
                                             onOpenCompare = { c, gid -> viewModel.navigateTo(AppScreen.Compare(c, gid)) },
+                                            onShrinkVideo = { item, target ->
+                                                viewModel.deselectAll(listOf(item.id))
+                                                viewModel.shrinkVideo(item, target)
+                                            },
+                                            onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) },
                                             onConfirmSet = { g, rem ->
                                                 adHocMomentGroup = null
                                                 viewModel.confirmSetDecisions(g, rem)
@@ -550,7 +555,7 @@ class MainActivity : ComponentActivity() {
                                             onCancelAllQueued = viewModel::cancelAllQueuedCompressions,
                                             onDismissFailed = viewModel::dismissFailedCompression,
                                             onClearHistory = viewModel::clearCompressionHistory,
-                                            onTrashPendingOriginals = viewModel::trashPendingCompressedOriginals,
+                                            onTrashReviewedOriginal = viewModel::trashReviewedOriginal,
                                             onRestoreTrashEntry = { entryId -> viewModel.restoreTrashEntries(listOf(entryId)) },
                                             onOpenLargeVideos = { viewModel.openCard(CleanupCard.LARGE_VIDEOS) }
                                         )

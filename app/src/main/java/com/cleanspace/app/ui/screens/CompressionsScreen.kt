@@ -70,6 +70,7 @@ import com.cleanspace.app.ui.components.GradientActionButton
 import com.cleanspace.app.ui.components.LuminousPanel
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
+import com.cleanspace.core.model.DecisionState
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,7 +82,7 @@ fun CompressionsScreen(
     onCancelAllQueued: () -> Unit,
     onDismissFailed: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onTrashPendingOriginals: () -> Unit,
+    onTrashReviewedOriginal: (String) -> Unit,
     onRestoreTrashEntry: (String) -> Unit,
     onOpenLargeVideos: () -> Unit
 ) {
@@ -105,7 +106,7 @@ fun CompressionsScreen(
                         val subtitle = when {
                             active != null && queued.isNotEmpty() -> "1 compressing · ${queued.size} waiting"
                             active != null -> "1 video compressing now"
-                            history.isNotEmpty() -> "${history.size} compressed · ${Formatters.formatBytes(state.totalCompressionSavedBytes)} saved"
+                            history.isNotEmpty() -> "${history.size} compressed · ${Formatters.formatBytes(state.totalCompressionReductionBytes)} smaller"
                             else -> "Shrink large videos without deleting memories"
                         }
                         Text(
@@ -171,13 +172,13 @@ fun CompressionsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            "TOTAL SAVED BY COMPRESSION",
+                            "TOTAL SIZE REDUCTION",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.success,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            Formatters.formatBytes(state.totalCompressionSavedBytes),
+                            Formatters.formatBytes(state.totalCompressionReductionBytes),
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -203,39 +204,6 @@ fun CompressionsScreen(
                                 value = Formatters.formatBytes(estQueuedBytes),
                                 accent = ext.purple,
                                 modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Pending originals needing interactive MediaStore trash confirmation
-            if (state.pendingCompressedOriginalsToTrash.isNotEmpty()) {
-                item(key = "pending_originals_trash") {
-                    val count = state.pendingCompressedOriginalsToTrash.size
-                    val bytes = state.pendingCompressedOriginalsToTrash.sumOf { it.sizeBytes }
-                    CleanCard(
-                        containerColor = ext.warningContainer.copy(alpha = 0.72f),
-                        borderColor = ext.warning.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                "Reclaim ${Formatters.formatBytes(bytes)} from $count original${if (count == 1) "" else "s"}",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                "Your compressed copies are verified and saved. Tap below to confirm moving the large originals to 30-day trash.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            GradientActionButton(
-                                text = "Move $count original${if (count == 1) "" else "s"} to trash",
-                                onClick = onTrashPendingOriginals,
-                                showTrailingArrow = false
                             )
                         }
                     }
@@ -335,6 +303,11 @@ fun CompressionsScreen(
             else -> state.allItemsById[record.originalItemId]?.uri
         }
 
+        val original = state.allItemsById[record.originalItemId]
+        val canTrashOriginal = record.originalItem != null && trashEntry == null &&
+            original != null && !original.isTrashed && !original.isFavorite &&
+            state.decisions[record.originalItemId]?.state != DecisionState.PROTECTED
+
         BeforeAfterVideoDialog(
             displayName = record.displayName,
             targetLabel = record.targetLabel,
@@ -343,7 +316,8 @@ fun CompressionsScreen(
             savedBytes = record.savedBytes,
             afterUri = afterUri,
             beforeUri = beforeUri,
-            canRestoreOriginal = trashEntry != null,
+            isHdrToneMapped = record.isHdrToneMapped,
+            onTrashOriginal = if (canTrashOriginal) { { onTrashReviewedOriginal(record.id) } } else null,
             onRestoreOriginal = trashEntry?.let { entry -> { onRestoreTrashEntry(entry.id) } },
             onDismiss = { compareRecord = null }
         )
@@ -698,7 +672,7 @@ private fun CompressedHistoryCard(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     CompactTag(
-                        text = "Saved ${Formatters.formatBytes(record.savedBytes)} (-$pctSaved%)",
+                        text = "$pctSaved% smaller",
                         containerColor = ext.successContainer,
                         contentColor = ext.success
                     )
