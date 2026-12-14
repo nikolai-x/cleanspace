@@ -1,10 +1,19 @@
 package com.cleanspace.app.ui.screens
 
+import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.annotation.OptIn as AndroidOptIn
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,14 +40,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Download
@@ -52,6 +65,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -60,10 +74,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +98,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
@@ -107,6 +130,7 @@ import com.cleanspace.core.rules.VideoCompressionEstimator
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.safety.SafetyEngine
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1339,6 +1363,13 @@ private fun locationVisualFor(category: LocationCategory): Triple<ImageVector, C
     }
 }
 
+private data class CompareStep(
+    val leftIdx: Int,
+    val rightIdx: Int,
+    val nextQueueIdx: Int,
+    val removedIds: Set<String>
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CompareScreen(
@@ -1352,28 +1383,71 @@ fun CompareScreen(
         return
     }
 
+    val ext = CleanSpaceTheme.extended
     val allIds = remember(group.id) { group.members.map { it.itemId } }
+    val memberById = remember(group.id) { group.members.associateBy { it.itemId } }
     var leftIdx by remember(group.id) { mutableIntStateOf(0) }
     var rightIdx by remember(group.id) { mutableIntStateOf(1) }
     var nextQueueIdx by remember(group.id) { mutableIntStateOf(2) }
     var removedIds by remember(group.id) { mutableStateOf(emptySet<String>()) }
+    var history by remember(group.id) { mutableStateOf<List<CompareStep>>(emptyList()) }
 
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    // Video playback coordination: -1 = none, 0 = A playing, 1 = B playing, 2 = both synced (muted)
+    var activePlayingSlot by remember(group.id) { mutableIntStateOf(-1) }
+    var syncRestartSignal by remember(group.id) { mutableIntStateOf(0) }
 
     val leftItem = state.allItemsById[allIds[leftIdx]]
     val rightItem = state.allItemsById[allIds[rightIdx]]
+    val hasVideos = leftItem?.type == MediaType.VIDEO || rightItem?.type == MediaType.VIDEO
+    val bothVideos = leftItem?.type == MediaType.VIDEO && rightItem?.type == MediaType.VIDEO
+    val totalRounds = (allIds.size - 1).coerceAtLeast(1)
+    val currentRound = (nextQueueIdx - 1).coerceIn(1, totalRounds)
 
-    fun eliminate(loserIsLeft: Boolean) {
-        val loserId = if (loserIsLeft) allIds[leftIdx] else allIds[rightIdx]
+    fun recordStep() {
+        history = history + CompareStep(leftIdx, rightIdx, nextQueueIdx, removedIds)
+    }
+
+    fun keepWinner(keepA: Boolean) {
+        activePlayingSlot = -1
+        recordStep()
+        val loserId = if (keepA) allIds[rightIdx] else allIds[leftIdx]
         val updatedRemoved = removedIds + loserId
         removedIds = updatedRemoved
         if (nextQueueIdx < allIds.size) {
-            if (loserIsLeft) leftIdx = nextQueueIdx else rightIdx = nextQueueIdx
+            if (keepA) rightIdx = nextQueueIdx else leftIdx = nextQueueIdx
             nextQueueIdx++
+            scale = 1f
+            offset = Offset.Zero
         } else {
             onFinishCompare(group, updatedRemoved)
         }
+    }
+
+    fun keepBoth() {
+        activePlayingSlot = -1
+        recordStep()
+        if (nextQueueIdx < allIds.size) {
+            rightIdx = nextQueueIdx
+            nextQueueIdx++
+            scale = 1f
+            offset = Offset.Zero
+        } else {
+            onFinishCompare(group, removedIds)
+        }
+    }
+
+    fun undoLast() {
+        val prev = history.lastOrNull() ?: return
+        activePlayingSlot = -1
+        history = history.dropLast(1)
+        leftIdx = prev.leftIdx
+        rightIdx = prev.rightIdx
+        nextQueueIdx = prev.nextQueueIdx
+        removedIds = prev.removedIds
+        scale = 1f
+        offset = Offset.Zero
     }
 
     Scaffold(
@@ -1384,11 +1458,24 @@ fun CompareScreen(
                 colors = calmTopAppBarColors(),
                 title = {
                     Column {
-                        Text("Tap the weaker photo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            "${(allIds.size - nextQueueIdx + 1).coerceAtLeast(1)} comparisons left · pinch to synced-zoom",
+                            text = buildString {
+                                append("Compare $currentRound of $totalRounds")
+                                if (removedIds.isNotEmpty()) append(" · ${removedIds.size} marked to remove")
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (hasVideos) {
+                                "Play A or B to compare · Choose which to keep"
+                            } else {
+                                "Pinch or double-tap to synced-zoom · Choose which to keep"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -1398,7 +1485,30 @@ fun CompareScreen(
                     }
                 },
                 actions = {
-                    if (scale > 1.05f) {
+                    if (history.isNotEmpty()) {
+                        IconButton(onClick = ::undoLast) {
+                            Icon(Icons.Default.Undo, contentDescription = "Undo last choice")
+                        }
+                    }
+                    if (bothVideos) {
+                        TextButton(onClick = {
+                            if (activePlayingSlot == 2) {
+                                activePlayingSlot = -1
+                            } else {
+                                syncRestartSignal++
+                                activePlayingSlot = 2
+                            }
+                        }) {
+                            Icon(
+                                if (activePlayingSlot == 2) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = ext.teal,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(if (activePlayingSlot == 2) "Pause" else "Sync")
+                        }
+                    } else if (scale > 1.05f) {
                         TextButton(onClick = { scale = 1f; offset = Offset.Zero }) {
                             Text("Reset zoom")
                         }
@@ -1411,84 +1521,119 @@ fun CompareScreen(
             modifier = Modifier.fillMaxSize().padding(padding)
         ) {
             val stacked = maxHeight > maxWidth
-            val firstLabel = if (stacked) "Drop top" else "Drop left"
-            val secondLabel = if (stacked) "Drop bottom" else "Drop right"
 
             Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val previewModifier = Modifier
+                val photoZoomModifier = if (!hasVideos) {
+                    Modifier
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val newScale = (scale * zoom).coerceIn(1f, 5f)
+                                scale = newScale
+                                offset = if (newScale > 1f) offset + pan else Offset.Zero
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale > 1.1f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 2.5f
+                                    }
+                                }
+                            )
+                        }
+                } else Modifier
+
+                val previewContainerModifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newScale = (scale * zoom).coerceIn(1f, 5f)
-                            scale = newScale
-                            offset = if (newScale > 1f) offset + pan else Offset.Zero
-                        }
-                    }
+                    .then(photoZoomModifier)
 
                 val panes: @Composable (Modifier) -> Unit = { paneModifier ->
                     ComparePane(
+                        slotLetter = "A",
+                        itemPositionLabel = "#${leftIdx + 1} of ${allIds.size}",
+                        isRecommended = memberById[allIds[leftIdx]]?.suggestedKeep == true,
                         item = leftItem,
                         scale = scale,
                         offset = offset,
-                        modifier = paneModifier,
-                        actionLabel = firstLabel,
-                        onTapWeaker = { eliminate(loserIsLeft = true) }
+                        isPlayingRequested = activePlayingSlot == 0 || activePlayingSlot == 2,
+                        forceMuted = activePlayingSlot == 2,
+                        syncRestartSignal = syncRestartSignal,
+                        onTogglePlay = {
+                            activePlayingSlot = if (activePlayingSlot == 0 || activePlayingSlot == 2) -1 else 0
+                        },
+                        onPickKeepThis = { keepWinner(keepA = true) },
+                        modifier = paneModifier
                     )
                     ComparePane(
+                        slotLetter = "B",
+                        itemPositionLabel = "#${rightIdx + 1} of ${allIds.size}",
+                        isRecommended = memberById[allIds[rightIdx]]?.suggestedKeep == true,
                         item = rightItem,
                         scale = scale,
                         offset = offset,
-                        modifier = paneModifier,
-                        actionLabel = secondLabel,
-                        onTapWeaker = { eliminate(loserIsLeft = false) }
+                        isPlayingRequested = activePlayingSlot == 1 || activePlayingSlot == 2,
+                        forceMuted = activePlayingSlot == 2,
+                        syncRestartSignal = syncRestartSignal,
+                        onTogglePlay = {
+                            activePlayingSlot = if (activePlayingSlot == 1 || activePlayingSlot == 2) -1 else 1
+                        },
+                        onPickKeepThis = { keepWinner(keepA = false) },
+                        modifier = paneModifier
                     )
                 }
 
                 if (stacked) {
-                    Column(previewModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(previewContainerModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         panes(Modifier.weight(1f).fillMaxWidth())
                     }
                 } else {
-                    Row(previewModifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(previewContainerModifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         panes(Modifier.weight(1f).fillMaxHeight())
                     }
                 }
 
+                // Clear, positive bottom action row: choose what to KEEP (never backwards "Drop left/right")
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     OutlinedButton(
-                        onClick = { eliminate(loserIsLeft = true) },
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) { Text(firstLabel) }
+                        onClick = { keepWinner(keepA = true) },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = ext.success, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Keep A", maxLines = 1)
+                    }
 
                     Button(
-                        onClick = {
-                            if (nextQueueIdx < allIds.size) {
-                                rightIdx = nextQueueIdx
-                                nextQueueIdx++
-                            } else {
-                                onFinishCompare(group, removedIds)
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Keep both") }
+                        onClick = ::keepBoth,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(1.05f).height(48.dp)
+                    ) {
+                        Text("Keep both", maxLines = 1)
+                    }
 
                     OutlinedButton(
-                        onClick = { eliminate(loserIsLeft = false) },
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) { Text(secondLabel) }
+                        onClick = { keepWinner(keepA = false) },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = ext.success, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Keep B", maxLines = 1)
+                    }
                 }
             }
         }
@@ -1497,49 +1642,291 @@ fun CompareScreen(
 
 @Composable
 private fun ComparePane(
+    slotLetter: String,
+    itemPositionLabel: String,
+    isRecommended: Boolean,
     item: MediaItem?,
     scale: Float,
     offset: Offset,
-    modifier: Modifier = Modifier,
-    actionLabel: String,
-    onTapWeaker: () -> Unit
+    isPlayingRequested: Boolean,
+    forceMuted: Boolean,
+    syncRestartSignal: Int,
+    onTogglePlay: () -> Unit,
+    onPickKeepThis: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val ext = CleanSpaceTheme.extended
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(Color(0xFF0E1412))
-            .clickable(onClickLabel = actionLabel, onClick = onTapWeaker)
+            .border(1.dp, ext.glassBorder, RoundedCornerShape(16.dp))
     ) {
-        if (item != null) {
-            AsyncImage(
-                model = Uri.parse(item.uri),
-                contentDescription = item.displayName,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y
-                    )
-            )
+        AnimatedContent(
+            targetState = item,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "compare_slot_$slotLetter",
+            modifier = Modifier.fillMaxSize()
+        ) { targetItem ->
+            if (targetItem == null) {
+                Box(Modifier.fillMaxSize())
+            } else if (targetItem.type == MediaType.VIDEO) {
+                CompareInlineVideoStage(
+                    item = targetItem,
+                    isPlayingRequested = isPlayingRequested,
+                    forceMuted = forceMuted,
+                    syncRestartSignal = syncRestartSignal,
+                    onTogglePlay = onTogglePlay,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                AsyncImage(
+                    model = Uri.parse(targetItem.uri),
+                    contentDescription = targetItem.displayName,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offset.x,
+                            translationY = offset.y
+                        )
+                )
+            }
         }
-        if (item != null) Surface(
+
+        // Top-left slot identity badge (A / B + recommended star)
+        Surface(
             shape = RoundedCornerShape(999.dp),
             color = Color.Black.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.TopStart)
                 .padding(8.dp)
         ) {
-            Text(
-                "${Formatters.formatDateTime(DateAndSourceRules.effectiveDateMillis(item))} · ${Formatters.friendlyLocation(item.folderPath).title} · ${Formatters.formatBytes(item.sizeBytes)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = "$slotLetter · $itemPositionLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                if (isRecommended) {
+                    Icon(
+                        Icons.Default.Star,
+                        contentDescription = "Recommended",
+                        tint = Color(0xFFFBBF24),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+
+        // Top-right direct "Keep A / Keep B" pill right on the pane
+        Surface(
+            onClick = onPickKeepThis,
+            shape = RoundedCornerShape(999.dp),
+            color = ext.success.copy(alpha = 0.92f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Keep $slotLetter",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+        }
+
+        // Bottom always-visible metadata pill (Date & time, folder location, size)
+        if (item != null) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 8.dp, vertical = if (item.type == MediaType.VIDEO) 34.dp else 8.dp)
+            ) {
+                Text(
+                    text = buildString {
+                        append(Formatters.formatDateTime(DateAndSourceRules.effectiveDateMillis(item)))
+                        append(" · ${Formatters.friendlyLocation(item.folderPath).title}")
+                        append(" · ${Formatters.formatBytes(item.sizeBytes)}")
+                        if (item.durationMillis > 0L) append(" · ${Formatters.formatDuration(item.durationMillis)}")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@AndroidOptIn(UnstableApi::class)
+@Composable
+private fun CompareInlineVideoStage(
+    item: MediaItem,
+    isPlayingRequested: Boolean,
+    forceMuted: Boolean,
+    syncRestartSignal: Int,
+    onTogglePlay: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val ext = CleanSpaceTheme.extended
+    var userMuted by remember(item.id) { mutableStateOf(false) }
+    var isActuallyPlaying by remember(item.id) { mutableStateOf(false) }
+    var positionMs by remember(item.id) { mutableLongStateOf(0L) }
+    var durationMs by remember(item.id) { mutableLongStateOf(item.durationMillis.coerceAtLeast(1L)) }
+
+    val exoPlayer = remember(item.uri) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(ExoMediaItem.fromUri(Uri.parse(item.uri)))
+            repeatMode = Player.REPEAT_MODE_ONE
+            prepare()
+            playWhenReady = false
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && exoPlayer.duration > 0L) {
+                    durationMs = exoPlayer.duration
+                }
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isActuallyPlaying = playing
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+            runCatching { exoPlayer.release() }
+        }
+    }
+
+    LaunchedEffect(exoPlayer, syncRestartSignal) {
+        if (syncRestartSignal > 0 && isPlayingRequested) {
+            exoPlayer.seekTo(0L)
+        }
+    }
+
+    LaunchedEffect(exoPlayer, isPlayingRequested) {
+        if (isPlayingRequested) exoPlayer.play() else exoPlayer.pause()
+    }
+
+    LaunchedEffect(exoPlayer, userMuted, forceMuted) {
+        exoPlayer.volume = if (userMuted || forceMuted) 0f else 1f
+    }
+
+    LaunchedEffect(exoPlayer, isActuallyPlaying) {
+        while (true) {
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            if (exoPlayer.duration > 0L) durationMs = exoPlayer.duration
+            delay(if (isActuallyPlaying) 150L else 500L)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .background(Color.Black)
+            .clickable(onClick = onTogglePlay),
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setShutterBackgroundColor(AndroidColor.BLACK)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { it.player = exoPlayer },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (!isActuallyPlaying) {
+            Surface(
+                onClick = onTogglePlay,
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.68f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Text("Play", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // Compact bottom video transport strip (play/pause + progress bar + mute)
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.65f))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            IconButton(onClick = onTogglePlay, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    imageVector = if (isActuallyPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isActuallyPlaying) "Pause" else "Play",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            LinearProgressIndicator(
+                progress = { progress },
+                color = ext.teal,
+                trackColor = Color.White.copy(alpha = 0.25f),
+                modifier = Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(999.dp))
             )
+            IconButton(
+                onClick = { userMuted = !userMuted },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = if (userMuted || forceMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = if (userMuted || forceMuted) "Unmute" else "Mute",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }
