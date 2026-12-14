@@ -7,9 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -96,7 +96,7 @@ import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.safety.SafetyEngine
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SetReviewScreen(
     card: CleanupCard,
@@ -552,8 +552,8 @@ fun SetReviewScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (guided != null) {
                     GuidedStepBanner(
@@ -583,10 +583,6 @@ fun SetReviewScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                         if (focusedItem.type == MediaType.VIDEO) {
-                            SetVideoShrinkButton(
-                                onClick = { openShrinkOptions(focusedItem) },
-                                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
-                            )
                             Surface(
                                 onClick = { previewModalItem = focusedItem },
                                 shape = RoundedCornerShape(999.dp),
@@ -605,33 +601,39 @@ fun SetReviewScreen(
                     }
 
                     val isFocusedRemoved = focusedMember.itemId in removedIds
-                    Surface(
-                        onClick = {
-                            removedIds = if (isFocusedRemoved) removedIds - focusedMember.itemId else removedIds + focusedMember.itemId
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isFocusedRemoved) ext.danger else ext.success,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp)
+                    Row(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        if (focusedItem?.type == MediaType.VIDEO) {
+                            SetVideoShrinkButton(onClick = { openShrinkOptions(focusedItem) })
+                        }
+                        Surface(
+                            onClick = {
+                                removedIds = if (isFocusedRemoved) removedIds - focusedMember.itemId else removedIds + focusedMember.itemId
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isFocusedRemoved) ext.danger else ext.success
                         ) {
-                            Icon(
-                                if (isFocusedRemoved) Icons.Default.Close else Icons.Default.Check,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                if (isFocusedRemoved) "Remove" else "Keep",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    if (isFocusedRemoved) Icons.Default.Close else Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    if (isFocusedRemoved) "Remove" else "Keep",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
 
@@ -656,110 +658,98 @@ fun SetReviewScreen(
                 }
 
                 if (focusedItem != null) {
-                    val loc = remember(focusedItem.folderPath) { Formatters.friendlyLocation(focusedItem.folderPath) }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val location = remember(focusedItem.folderPath) { Formatters.friendlyLocation(focusedItem.folderPath) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            "${focusedItem.displayName} · ${Formatters.formatBytes(focusedItem.sizeBytes)}",
+                            focusedItem.displayName,
+                            modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            "${loc.title} · ${loc.breadcrumb}",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall,
+                            Formatters.formatBytes(focusedItem.sizeBytes),
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (focusedMember.chips.isNotEmpty()) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                focusedMember.chips.forEach { chip -> CompactTag(text = chip) }
-                            }
+                    }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item {
+                            CompactTag(text = location.title)
                         }
+                        items(focusedMember.chips) { chip -> CompactTag(text = chip) }
                     }
                 }
 
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp)
                 ) {
-                    itemsIndexed(group.members, key = { idx, m -> "set_${idx}_${m.itemId}" }) { idx, member ->
+                    itemsIndexed(group.members, key = { idx, member -> "set_${idx}_${member.itemId}" }) { idx, member ->
                         val item = state.allItemsById[member.itemId]
                         val isRemoved = member.itemId in removedIds
                         val isFocused = idx == focusedIndex
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                        val shape = RoundedCornerShape(10.dp)
+                        Box(
                             modifier = Modifier
-                                .width(84.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(width = 72.dp, height = 56.dp)
+                                .clip(shape)
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                 .border(
                                     width = if (isFocused) 2.dp else 1.dp,
                                     color = when {
                                         isFocused -> MaterialTheme.colorScheme.primary
-                                        isRemoved -> ext.danger.copy(alpha = 0.5f)
+                                        isRemoved -> ext.danger
                                         else -> ext.cardBorder
                                     },
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = shape
                                 )
-                                .clickable {
-                                    if (focusedIndex == idx) {
+                                .clickable(
+                                    onClickLabel = if (!isFocused) "Preview item"
+                                        else if (isRemoved) "Keep item" else "Mark item to remove"
+                                ) {
+                                    if (isFocused) {
                                         removedIds = if (isRemoved) removedIds - member.itemId else removedIds + member.itemId
                                     } else {
                                         focusedIndex = idx
                                     }
                                 }
-                                .padding(5.dp)
+                                .padding(3.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(72.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            ) {
-                                if (item != null) {
-                                    AsyncImage(
-                                        model = Uri.parse(item.uri),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                if (member.suggestedKeep) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(4.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.Black.copy(alpha = 0.65f))
-                                            .padding(2.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Star,
-                                            contentDescription = "Best",
-                                            tint = Color(0xFFFBBF24),
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                    }
-                                }
+                            if (item != null) {
+                                AsyncImage(
+                                    model = Uri.parse(item.uri),
+                                    contentDescription = item.displayName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp))
+                                )
                             }
-                            Spacer(Modifier.height(5.dp))
+                            if (member.suggestedKeep) {
+                                Icon(
+                                    Icons.Default.Star,
+                                    contentDescription = "Recommended",
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.align(Alignment.TopStart).padding(3.dp).size(12.dp)
+                                )
+                            }
                             Surface(
-                                onClick = {
-                                    removedIds = if (isRemoved) removedIds - member.itemId else removedIds + member.itemId
-                                },
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (isRemoved) ext.dangerContainer else ext.successContainer
+                                color = if (isRemoved) ext.dangerContainer else ext.successContainer,
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(2.dp)
                             ) {
                                 Text(
                                     text = if (isRemoved) "Remove" else "Keep",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isRemoved) ext.danger else ext.success,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp)
                                 )
                             }
                         }
@@ -966,15 +956,18 @@ fun CompareScreen(
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().padding(padding)
         ) {
-            Row(
-                modifier = Modifier
+            val stacked = maxHeight > maxWidth
+            val firstLabel = if (stacked) "Drop top" else "Drop left"
+            val secondLabel = if (stacked) "Drop bottom" else "Drop right"
+
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val previewModifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .pointerInput(Unit) {
@@ -983,56 +976,69 @@ fun CompareScreen(
                             scale = newScale
                             offset = if (newScale > 1f) offset + pan else Offset.Zero
                         }
-                    },
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ComparePane(
-                    uri = leftItem?.uri,
-                    label = leftItem?.let {
-                        "${Formatters.friendlyLocation(it.folderPath).title} · ${Formatters.formatBytes(it.sizeBytes)}"
-                    } ?: "",
-                    scale = scale,
-                    offset = offset,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onTapWeaker = { eliminate(loserIsLeft = true) }
-                )
-                ComparePane(
-                    uri = rightItem?.uri,
-                    label = rightItem?.let {
-                        "${Formatters.friendlyLocation(it.folderPath).title} · ${Formatters.formatBytes(it.sizeBytes)}"
-                    } ?: "",
-                    scale = scale,
-                    offset = offset,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onTapWeaker = { eliminate(loserIsLeft = false) }
-                )
-            }
+                    }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = { eliminate(loserIsLeft = true) },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) { Text("Drop Left") }
+                val panes: @Composable (Modifier) -> Unit = { paneModifier ->
+                    ComparePane(
+                        item = leftItem,
+                        scale = scale,
+                        offset = offset,
+                        modifier = paneModifier,
+                        actionLabel = firstLabel,
+                        onTapWeaker = { eliminate(loserIsLeft = true) }
+                    )
+                    ComparePane(
+                        item = rightItem,
+                        scale = scale,
+                        offset = offset,
+                        modifier = paneModifier,
+                        actionLabel = secondLabel,
+                        onTapWeaker = { eliminate(loserIsLeft = false) }
+                    )
+                }
 
-                Button(
-                    onClick = {
-                        if (nextQueueIdx < allIds.size) {
-                            rightIdx = nextQueueIdx
-                            nextQueueIdx++
-                        } else {
-                            onFinishCompare(group, removedIds)
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) { Text("Keep both") }
+                if (stacked) {
+                    Column(previewModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        panes(Modifier.weight(1f).fillMaxWidth())
+                    }
+                } else {
+                    Row(previewModifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        panes(Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
 
-                OutlinedButton(
-                    onClick = { eliminate(loserIsLeft = false) },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) { Text("Drop Right") }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { eliminate(loserIsLeft = true) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text(firstLabel) }
+
+                    Button(
+                        onClick = {
+                            if (nextQueueIdx < allIds.size) {
+                                rightIdx = nextQueueIdx
+                                nextQueueIdx++
+                            } else {
+                                onFinishCompare(group, removedIds)
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Keep both") }
+
+                    OutlinedButton(
+                        onClick = { eliminate(loserIsLeft = false) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text(secondLabel) }
+                }
             }
         }
     }
@@ -1040,23 +1046,23 @@ fun CompareScreen(
 
 @Composable
 private fun ComparePane(
-    uri: String?,
-    label: String,
+    item: MediaItem?,
     scale: Float,
     offset: Offset,
     modifier: Modifier = Modifier,
+    actionLabel: String,
     onTapWeaker: () -> Unit
 ) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF0E1412))
-            .clickable(onClick = onTapWeaker)
+            .clickable(onClickLabel = actionLabel, onClick = onTapWeaker)
     ) {
-        if (uri != null) {
+        if (item != null) {
             AsyncImage(
-                model = Uri.parse(uri),
-                contentDescription = null,
+                model = Uri.parse(item.uri),
+                contentDescription = item.displayName,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
@@ -1068,7 +1074,7 @@ private fun ComparePane(
                     )
             )
         }
-        Surface(
+        if (item != null) Surface(
             shape = RoundedCornerShape(999.dp),
             color = Color.Black.copy(alpha = 0.65f),
             modifier = Modifier
@@ -1076,7 +1082,7 @@ private fun ComparePane(
                 .padding(8.dp)
         ) {
             Text(
-                label,
+                "${Formatters.friendlyLocation(item.folderPath).title} / ${Formatters.formatBytes(item.sizeBytes)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
                 maxLines = 1,
