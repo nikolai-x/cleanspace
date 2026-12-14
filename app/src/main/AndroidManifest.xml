@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- Preserve and display unredacted GPS/location metadata in photos & shrunk videos -->
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
     <!-- Fallback for Android 11–12 (API 30–32) -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"

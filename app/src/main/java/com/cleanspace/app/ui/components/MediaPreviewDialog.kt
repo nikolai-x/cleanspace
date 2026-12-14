@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.mandatorySystemGestures
@@ -61,10 +62,14 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -121,6 +126,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.cleanspace.app.ui.Formatters
+import com.cleanspace.app.ui.MediaMetadataReader
+import com.cleanspace.app.ui.ViewerMetadata
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
@@ -162,6 +169,10 @@ fun MediaPreviewDialog(
     val context = LocalContext.current
     val ext = CleanSpaceTheme.extended
     val isPdf = item.displayName.lowercase().endsWith(".pdf") || item.mimeType == "application/pdf"
+    var metadata by remember(item.id) { mutableStateOf(MediaMetadataReader.initialFor(item)) }
+    LaunchedEffect(item.id) {
+        metadata = MediaMetadataReader.read(context, item)
+    }
 
     var fullscreen by remember(item.id) { mutableStateOf(false) }
     MediaViewerDialog(fullscreen, { if (fullscreen) fullscreen = false else onDismiss() }) { safeInsets ->
@@ -199,9 +210,8 @@ fun MediaPreviewDialog(
                         Text(
                             text = buildString {
                                 append(Formatters.formatBytes(item.sizeBytes))
-                                if (item.width > 0 && item.height > 0) append(" · ${item.width}×${item.height}")
+                                metadata.resolutionLabel?.let { append(" · $it") }
                                 if (item.durationMillis > 0L) append(" · ${Formatters.formatDuration(item.durationMillis)}")
-                                append(" · ${Formatters.formatShortDate(DateAndSourceRules.effectiveDateMillis(item))}")
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -223,6 +233,16 @@ fun MediaPreviewDialog(
                         icon = Icons.AutoMirrored.Outlined.OpenInNew,
                         contentDescription = "Open in external app",
                         onClick = { openItemExternally(context, item) }
+                    )
+                }
+
+                // Always-visible Date, Folder Location & GPS metadata strip
+                if (!fullscreen) {
+                    AlwaysVisibleMetadataStrip(
+                        metadata = metadata,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 2.dp)
                     )
                 }
 
@@ -264,10 +284,20 @@ fun MediaPreviewDialog(
                             )
                         }
                     }
+
+                    // Keep Date & Location clearly visible even in fullscreen playback!
+                    if (fullscreen) {
+                        FullscreenMetadataOverlay(
+                            metadata = metadata,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
                 }
 
                 // Clean frosted bottom dock (at most 2 well-spaced, single-line buttons — never cramped!)
-                Surface(
+                if (!fullscreen) Surface(
                     color = ext.panelMid.copy(alpha = 0.96f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -1045,11 +1075,16 @@ fun BeforeAfterVideoDialog(
     onDismiss: () -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
+    val context = LocalContext.current
     val hasOriginal = !beforeUri.isNullOrBlank()
     var showingAfter by remember(afterUri) { mutableStateOf(!hasOriginal) }
     var fullscreen by remember(afterUri) { mutableStateOf(false) }
     var confirmKeep by remember(afterUri) { mutableStateOf(false) }
     val activeUri = if (showingAfter) afterUri else beforeUri.orEmpty()
+    var activeMeta by remember(activeUri) { mutableStateOf<ViewerMetadata?>(null) }
+    LaunchedEffect(activeUri) {
+        activeMeta = if (activeUri.isNotBlank()) MediaMetadataReader.readVideoUri(context, activeUri) else null
+    }
 
     MediaViewerDialog(fullscreen, { if (fullscreen) fullscreen = false else onDismiss() }) { safeInsets ->
         Surface(
@@ -1103,6 +1138,17 @@ fun BeforeAfterVideoDialog(
                         onClick = { showingAfter = true },
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                activeMeta?.let { meta ->
+                    if (meta.dateMillis > 0L || meta.gpsLabel != null || meta.resolutionLabel != null) {
+                        AlwaysVisibleMetadataStrip(
+                            metadata = meta,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
                 InlineVideoPlayer(
@@ -1266,6 +1312,137 @@ private fun ZoomablePhotoStage(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AlwaysVisibleMetadataStrip(
+    metadata: ViewerMetadata,
+    modifier: Modifier = Modifier
+) {
+    val ext = CleanSpaceTheme.extended
+    val hasDate = metadata.dateMillis > 0L
+    val hasFolder = metadata.folderTitle.isNotBlank() || metadata.folderBreadcrumb.isNotBlank()
+    val hasGps = !metadata.gpsLabel.isNullOrBlank()
+    val hasCamera = !metadata.cameraLabel.isNullOrBlank()
+    if (!hasDate && !hasFolder && !hasGps && !hasCamera) return
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ext.panelMid.copy(alpha = 0.78f),
+        border = BorderStroke(1.dp, ext.glassBorder),
+        modifier = modifier
+    ) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (hasDate) {
+                MetadataBadgeItem(
+                    icon = Icons.Outlined.CalendarToday,
+                    text = Formatters.formatDateTime(metadata.dateMillis),
+                    tint = ext.teal
+                )
+            }
+            if (hasFolder) {
+                val folderLabel = if (metadata.folderBreadcrumb.isNotBlank() &&
+                    !metadata.folderBreadcrumb.equals(metadata.folderTitle, ignoreCase = true)
+                ) {
+                    "${metadata.folderTitle} · ${metadata.folderBreadcrumb}"
+                } else {
+                    metadata.folderTitle.ifBlank { metadata.folderBreadcrumb }
+                }
+                MetadataBadgeItem(
+                    icon = Icons.Outlined.Folder,
+                    text = folderLabel,
+                    tint = ext.blue
+                )
+            }
+            if (hasGps) {
+                MetadataBadgeItem(
+                    icon = Icons.Outlined.LocationOn,
+                    text = metadata.gpsLabel!!,
+                    tint = ext.success
+                )
+            }
+            if (hasCamera) {
+                MetadataBadgeItem(
+                    icon = Icons.Outlined.CameraAlt,
+                    text = metadata.cameraLabel!!,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetadataBadgeItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    tint: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun FullscreenMetadataOverlay(
+    metadata: ViewerMetadata,
+    modifier: Modifier = Modifier
+) {
+    val line = buildList {
+        if (metadata.dateMillis > 0L) add(Formatters.formatDateTime(metadata.dateMillis))
+        if (metadata.folderTitle.isNotBlank()) add(metadata.folderTitle)
+        metadata.gpsLabel?.let { add(it) }
+    }.joinToString(" · ")
+    if (line.isBlank()) return
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Black.copy(alpha = 0.62f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = if (metadata.gpsLabel != null) Icons.Outlined.LocationOn else Icons.Outlined.CalendarToday,
+                contentDescription = null,
+                tint = CleanSpaceTheme.extended.teal,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = line,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

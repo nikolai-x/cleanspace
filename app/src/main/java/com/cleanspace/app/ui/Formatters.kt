@@ -135,6 +135,17 @@ object Formatters {
         return SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(millis))
     }
 
+    fun formatDateTime(millis: Long): String {
+        if (millis <= 0L) return "Unknown date"
+        return SimpleDateFormat("d MMM yyyy · HH:mm", Locale.getDefault()).format(Date(millis))
+    }
+
+    fun formatCoordinates(latitude: Double, longitude: Double): String {
+        val ns = if (latitude >= 0.0) "N" else "S"
+        val ew = if (longitude >= 0.0) "E" else "W"
+        return String.format(Locale.US, "%.4f° %s, %.4f° %s", abs(latitude), ns, abs(longitude), ew)
+    }
+
     fun formatDayMonth(millis: Long): String {
         if (millis <= 0L) return "Unknown"
         return SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(millis))

@@ -340,6 +340,46 @@ class CoreRulesAndSafetyTest {
         assertEquals(expected, indexedMatches)
     }
 
+    @Test
+    fun crossFolderIdenticalPhotosAreProtectedWhenCrossFolderDuplicatesDisabled() {
+        val inCamera = photo(
+            id = "cam",
+            path = "/storage/emulated/0/DCIM/Camera/IMG_100.jpg",
+            sha256 = "same_bytes",
+            dHash = 123456L
+        )
+        val inAlbum = photo(
+            id = "album",
+            path = "/storage/emulated/0/Pictures/Vacation/IMG_100.jpg",
+            sha256 = "same_bytes",
+            dHash = 123456L
+        )
+        val sameFolderDup = photo(
+            id = "cam_copy",
+            path = "/storage/emulated/0/DCIM/Camera/IMG_100 (1).jpg",
+            sha256 = "same_bytes",
+            dHash = 123456L
+        )
+
+        val snap = DetectionEngine.analyzeLibrary(
+            allItems = listOf(inCamera, inAlbum, sameFolderDup),
+            decisions = emptyMap(),
+            doneMonths = emptySet(),
+            appUsage = emptyList(),
+            includeCrossFolderDuplicates = false,
+            nowMillis = nowMillis
+        )
+
+        // Only the two copies inside DCIM/Camera are grouped; the copy in Pictures/Vacation is untouched
+        assertEquals(1, snap.exactDuplicateGroups.size)
+        val dupMemberIds = snap.exactDuplicateGroups.single().members.map { it.itemId }.toSet()
+        assertEquals(setOf("cam", "cam_copy"), dupMemberIds)
+
+        // Pictures/Vacation copy is also never paired into Similar Sets with DCIM/Camera
+        val similarIds = snap.similarSetGroups.flatMap { g -> g.members.map { it.itemId } }.toSet()
+        assertFalse("album" in similarIds)
+    }
+
     private fun photo(
         id: String,
         path: String,

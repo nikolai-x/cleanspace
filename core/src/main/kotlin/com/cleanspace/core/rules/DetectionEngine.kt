@@ -51,6 +51,7 @@ object DetectionEngine {
         sensitivity: Sensitivity = Sensitivity.BROAD,
         isFullFlavor: Boolean = true,
         includeHiddenFolders: Boolean = false,
+        includeCrossFolderDuplicates: Boolean = true,
         nowMillis: Long,
         onlyNewSinceMillis: Long? = null
     ): AnalysisSnapshot {
@@ -77,7 +78,11 @@ object DetectionEngine {
             .toSet()
 
         // 1. Exact duplicates (NEVER excluded by 3-day recency rule per spec)
-        val duplicateGroups = detectExactDuplicates(visibleItems, decisions)
+        val duplicateGroups = detectExactDuplicates(
+            items = visibleItems,
+            decisions = decisions,
+            includeCrossFolderDuplicates = includeCrossFolderDuplicates
+        )
 
         // Non-duplicate suggestions exclude items from the last 3 days
         val nonRecentEligible = visibleItems.filter { item ->
@@ -101,7 +106,12 @@ object DetectionEngine {
         val screenshots = detectScreenshots(nonRecentEligible)
 
         // 7. Similar sets (needed before Probably Not Keepers for relative sharpness & big series)
-        val similarSets = detectSimilarSets(nonRecentEligible, decisions, t)
+        val similarSets = detectSimilarSets(
+            eligibleItems = nonRecentEligible,
+            decisions = decisions,
+            t = t,
+            includeCrossFolderDuplicates = includeCrossFolderDuplicates
+        )
 
         // 6. Probably not keepers (1 strong or 2 weak reasons + "Only photo from this moment")
         val (probablyNotKeepers, bigSeriesGroups) = detectProbablyNotKeepers(
@@ -155,11 +165,16 @@ object DetectionEngine {
      */
     fun detectExactDuplicates(
         items: List<MediaItem>,
-        decisions: Map<String, Decision>
+        decisions: Map<String, Decision>,
+        includeCrossFolderDuplicates: Boolean = true
     ): List<ItemGroup> {
         val byHash = items
             .filter { !it.fullSha256.isNullOrBlank() && it.sizeBytes > 0L }
-            .groupBy { "${it.sizeBytes}:${it.fullSha256}" }
+            .groupBy { item ->
+                val baseKey = "${item.sizeBytes}:${item.fullSha256}"
+                if (includeCrossFolderDuplicates) baseKey
+                else "${item.folderPath.replace('\\', '/').trimEnd('/').lowercase()}|$baseKey"
+            }
             .filterValues { it.size >= 2 }
 
         val groups = mutableListOf<ItemGroup>()
@@ -407,7 +422,8 @@ object DetectionEngine {
     fun detectSimilarSets(
         eligibleItems: List<MediaItem>,
         decisions: Map<String, Decision>,
-        t: DetectionThresholds
+        t: DetectionThresholds,
+        includeCrossFolderDuplicates: Boolean = true
     ): List<ItemGroup> {
         val photos = eligibleItems
             .filter { it.type == MediaType.PHOTO && !DateAndSourceRules.isScreenshot(it) && it.dHash != null }
@@ -423,6 +439,7 @@ object DetectionEngine {
             if (anchor.id in used) continue
             val anchorHash = anchor.dHash ?: continue
             val anchorTime = DateAndSourceRules.effectiveDateMillis(anchor)
+            val anchorFolder = anchor.folderPath.replace('\\', '/').trimEnd('/').lowercase()
 
             val cluster = mutableListOf(anchor)
             var allNearIdentical = true
@@ -433,6 +450,11 @@ object DetectionEngine {
                 val candTime = DateAndSourceRules.effectiveDateMillis(cand)
                 val gap = candTime - anchorTime
                 if (gap > broadGapMs) break
+
+                if (!includeCrossFolderDuplicates) {
+                    val candFolder = cand.folderPath.replace('\\', '/').trimEnd('/').lowercase()
+                    if (candFolder != anchorFolder) continue
+                }
 
                 val candHash = cand.dHash ?: continue
                 val dist = DateAndSourceRules.hammingDistance64(anchorHash, candHash)

@@ -82,10 +82,19 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
     private data class VideoFolder(val volume: String, val relativePath: String)
 
-    suspend fun saveCompressedVideo(file: File, name: String, dateTakenMillis: Long): Uri =
+    suspend fun saveCompressedVideo(
+        file: File,
+        name: String,
+        dateTakenMillis: Long,
+        isFavorite: Boolean = false
+    ): Uri =
         publishVideo(
-            VideoFolder(MediaStore.VOLUME_EXTERNAL_PRIMARY, "${Environment.DIRECTORY_MOVIES}/CleanSpace/"),
-            name, dateTakenMillis, file.length(), file::inputStream
+            folder = VideoFolder(MediaStore.VOLUME_EXTERNAL_PRIMARY, "${Environment.DIRECTORY_MOVIES}/CleanSpace/"),
+            name = name,
+            dateTakenMillis = dateTakenMillis,
+            expectedBytes = file.length(),
+            openSource = file::inputStream,
+            isFavorite = isFavorite
         )
 
     /** Places the verified output alongside its original, retaining a recovery copy if a transfer is needed. */
@@ -113,7 +122,10 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
             val resolver = context.contentResolver
             if (sourceFolder?.volume == folder.volume) {
-                val values = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, folder.relativePath) }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, folder.relativePath)
+                    if (original.isFavorite) put(MediaStore.MediaColumns.IS_FAVORITE, 1)
+                }
                 val moved = runCatching { resolver.update(outputUri, values, null, null) == 1 }.getOrDefault(false)
                 if (moved || videoFolder(outputUri) == folder) {
                     return@withContext VideoPlacement(verifyPlacement(outputUri, folder, output.sizeBytes), false)
@@ -129,7 +141,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                 dateTakenMillis = output.dateTakenMillis ?: original.dateTakenMillis ?: original.dateModifiedMillis,
                 expectedBytes = output.sizeBytes,
                 openSource = { resolver.openInputStream(outputUri) ?: error("Could not read the smaller copy.") },
-                relatedUri = originalUri.takeIf { it.scheme == "content" && it.authority == MediaStore.AUTHORITY }
+                relatedUri = originalUri.takeIf { it.scheme == "content" && it.authority == MediaStore.AUTHORITY },
+                isFavorite = original.isFavorite
             )
             try {
                 VideoPlacement(verifyPlacement(placedUri, folder, output.sizeBytes), true)
@@ -180,7 +193,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         dateTakenMillis: Long,
         expectedBytes: Long,
         openSource: () -> InputStream,
-        relatedUri: Uri? = null
+        relatedUri: Uri? = null,
+        isFavorite: Boolean = false
     ): Uri {
         val resolver = context.contentResolver
         val collection = MediaStore.Video.Media.getContentUri(folder.volume)
@@ -214,6 +228,12 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
             values.clear()
             values.put(MediaStore.Video.Media.IS_PENDING, 0)
             check(resolver.update(uri, values, null, null) == 1) { "Could not finish saving the smaller copy." }
+            if (isFavorite) {
+                runCatching {
+                    val favValues = ContentValues().apply { put(MediaStore.MediaColumns.IS_FAVORITE, 1) }
+                    resolver.update(uri, favValues, null, null)
+                }
+            }
             published = true
             return uri
         } finally {

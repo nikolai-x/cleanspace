@@ -22,6 +22,7 @@ data class CleanSpaceSettings(
     val cloudTestWarningShown: Boolean = false,
     val sensitivity: Sensitivity = Sensitivity.BROAD,
     val includeHiddenFolders: Boolean = false,
+    val includeCrossFolderDuplicates: Boolean = false,
     val monthlyReminderEnabled: Boolean = false,
     val lastScanEpochSeconds: Long = 0L,
     val lastCleanupCompletedMillis: Long? = null,
@@ -38,6 +39,7 @@ class SettingsStore(private val context: Context) {
         val CLOUD_WARNING_SHOWN = booleanPreferencesKey("cloud_warning_shown")
         val SENSITIVITY = stringPreferencesKey("sensitivity")
         val INCLUDE_HIDDEN = booleanPreferencesKey("include_hidden_folders")
+        val INCLUDE_CROSS_FOLDER_DUPES = booleanPreferencesKey("include_cross_folder_duplicates")
         val MONTHLY_REMINDER = booleanPreferencesKey("monthly_reminder")
         val LAST_SCAN_SEC = longPreferencesKey("last_scan_epoch_sec")
         val LAST_CLEANUP_MILLIS = longPreferencesKey("last_cleanup_completed_millis")
@@ -60,6 +62,7 @@ class SettingsStore(private val context: Context) {
                 runCatching { Sensitivity.valueOf(it) }.getOrDefault(Sensitivity.BROAD)
             } ?: Sensitivity.BROAD,
             includeHiddenFolders = p[Keys.INCLUDE_HIDDEN] ?: false,
+            includeCrossFolderDuplicates = p[Keys.INCLUDE_CROSS_FOLDER_DUPES] ?: false,
             monthlyReminderEnabled = p[Keys.MONTHLY_REMINDER] ?: false,
             lastScanEpochSeconds = p[Keys.LAST_SCAN_SEC] ?: 0L,
             lastCleanupCompletedMillis = p[Keys.LAST_CLEANUP_MILLIS],
@@ -91,6 +94,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setIncludeHiddenFolders(include: Boolean) {
         context.cleanSpaceDataStore.edit { it[Keys.INCLUDE_HIDDEN] = include }
+    }
+
+    suspend fun setIncludeCrossFolderDuplicates(include: Boolean) {
+        context.cleanSpaceDataStore.edit { it[Keys.INCLUDE_CROSS_FOLDER_DUPES] = include }
     }
 
     suspend fun setMonthlyReminder(enabled: Boolean) {

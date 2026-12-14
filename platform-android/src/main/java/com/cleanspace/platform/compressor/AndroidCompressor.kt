@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Trace
 import android.os.StatFs
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.MimeTypes
@@ -144,9 +145,10 @@ class AndroidCompressor(private val context: Context) : Compressor {
             val suffix = if (target == ShrinkTarget.ORIGINAL) "original_resolution" else "${target.heightPx}p"
             val shrunkBytes = outputFile.length()
             val savedUri = AndroidMediaLibrary(context).saveCompressedVideo(
-                outputFile,
-                "${stem}_${suffix}_hevc.mp4",
-                preFlight.captureMetadata?.recordedAtMillis ?: item.dateTakenMillis ?: item.dateModifiedMillis
+                file = outputFile,
+                name = "${stem}_${suffix}_hevc.mp4",
+                dateTakenMillis = preFlight.captureMetadata?.recordedAtMillis ?: item.dateTakenMillis ?: item.dateModifiedMillis,
+                isFavorite = item.isFavorite
             )
             ShrinkResult(
                 success = true,
@@ -196,8 +198,13 @@ class AndroidCompressor(private val context: Context) : Compressor {
         val retriever = MediaMetadataRetriever()
         return try {
             val uri = Uri.parse(item.uri)
-            if (uri.scheme == "content") retriever.setDataSource(context, uri)
-            else retriever.setDataSource(item.path)
+            if (uri.scheme == "content") {
+                val originalUri = runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
+                val openedOriginal = runCatching { retriever.setDataSource(context, originalUri) }.isSuccess
+                if (!openedOriginal) retriever.setDataSource(context, uri)
+            } else {
+                retriever.setDataSource(item.path)
+            }
 
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 ?.takeIf { it > 0L } ?: item.durationMillis
@@ -218,7 +225,11 @@ class AndroidCompressor(private val context: Context) : Compressor {
                     val fields = mapOf(
                         MediaMetadataRetriever.METADATA_KEY_TITLE to "com.apple.quicktime.title",
                         MediaMetadataRetriever.METADATA_KEY_ARTIST to "com.apple.quicktime.artist",
-                        MediaMetadataRetriever.METADATA_KEY_AUTHOR to "com.apple.quicktime.author"
+                        MediaMetadataRetriever.METADATA_KEY_AUTHOR to "com.apple.quicktime.author",
+                        MediaMetadataRetriever.METADATA_KEY_ALBUM to "com.apple.quicktime.album",
+                        MediaMetadataRetriever.METADATA_KEY_COMPOSER to "com.apple.quicktime.composer",
+                        MediaMetadataRetriever.METADATA_KEY_GENRE to "com.apple.quicktime.genre",
+                        MediaMetadataRetriever.METADATA_KEY_WRITER to "com.apple.quicktime.writer"
                     )
                     for ((key, name) in fields) {
                         retriever.extractMetadata(key)?.takeIf { it.isNotBlank() && it.length <= 4096 }?.let {

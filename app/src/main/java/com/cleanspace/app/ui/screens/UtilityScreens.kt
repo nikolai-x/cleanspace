@@ -816,6 +816,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onSetSensitivity: (Sensitivity) -> Unit,
     onSetHiddenFolders: (Boolean) -> Unit,
+    onSetCrossFolderDuplicates: (Boolean) -> Unit,
     onSetMonthlyReminder: (Boolean) -> Unit,
     onExportDecisions: () -> Unit,
     onImportDecisions: () -> Unit,
@@ -884,6 +885,27 @@ fun SettingsScreen(
                         Switch(
                             checked = state.settings.includeHiddenFolders,
                             onCheckedChange = onSetHiddenFolders
+                        )
+                    }
+
+                    HorizontalDivider(color = ext.cardBorder)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Duplicates across different folders", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Off by default so identical photos kept in separate folders are never suggested for deletion.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = state.settings.includeCrossFolderDuplicates,
+                            onCheckedChange = onSetCrossFolderDuplicates
                         )
                     }
 

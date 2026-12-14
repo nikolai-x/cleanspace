@@ -359,6 +359,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private data class AnalysisKey(
         val sensitivity: Sensitivity,
         val includeHiddenFolders: Boolean,
+        val includeCrossFolderDuplicates: Boolean,
         val lastCleanupCompletedMillis: Long?
     )
 
@@ -381,7 +382,12 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val analysisState: StateFlow<AnalysisState> = combine(
         libraryFlow,
         settingsStore.settings.map {
-            AnalysisKey(it.sensitivity, it.includeHiddenFolders, it.lastCleanupCompletedMillis)
+            AnalysisKey(
+                it.sensitivity,
+                it.includeHiddenFolders,
+                it.includeCrossFolderDuplicates,
+                it.lastCleanupCompletedMillis
+            )
         }.distinctUntilChanged(),
         _appUsage,
         _newOnly
@@ -402,6 +408,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                 sensitivity = key.sensitivity,
                 isFullFlavor = BuildConfig.IS_FULL_FLAVOR,
                 includeHiddenFolders = key.includeHiddenFolders,
+                includeCrossFolderDuplicates = key.includeCrossFolderDuplicates,
                 nowMillis = System.currentTimeMillis(),
                 onlyNewSinceMillis = if (newOnly) key.lastCleanupCompletedMillis else null
             )
@@ -1404,6 +1411,12 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(safeCoroutineHandler) {
             settingsStore.setIncludeHiddenFolders(include)
             quickScan(forceFull = true)
+        }
+    }
+
+    fun setIncludeCrossFolderDuplicates(include: Boolean) {
+        viewModelScope.launch(safeCoroutineHandler) {
+            settingsStore.setIncludeCrossFolderDuplicates(include)
         }
     }
 

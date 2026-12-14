@@ -650,6 +650,7 @@ class MainActivity : ComponentActivity() {
                                             onBack = { navController.popBackStack() },
                                             onSetSensitivity = viewModel::setSensitivity,
                                             onSetHiddenFolders = viewModel::setIncludeHiddenFolders,
+                                            onSetCrossFolderDuplicates = viewModel::setIncludeCrossFolderDuplicates,
                                             onSetMonthlyReminder = viewModel::setMonthlyReminder,
                                             onExportDecisions = { exportJsonLauncher.launch("cleanspace-decisions.json") },
                                             onImportDecisions = { importJsonLauncher.launch(arrayOf("application/json")) },
@@ -735,9 +736,11 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.READ_MEDIA_IMAGES)
                 add(Manifest.permission.READ_MEDIA_VIDEO)
+                add(Manifest.permission.ACCESS_MEDIA_LOCATION)
                 add(Manifest.permission.POST_NOTIFICATIONS)
             } else {
                 add(Manifest.permission.READ_EXTERNAL_STORAGE)
+                add(Manifest.permission.ACCESS_MEDIA_LOCATION)
             }
         }
         mediaPermissionsLauncher.launch(perms.toTypedArray())

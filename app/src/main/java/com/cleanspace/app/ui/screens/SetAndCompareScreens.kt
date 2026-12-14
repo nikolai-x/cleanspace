@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,6 +85,8 @@ import coil.compose.AsyncImage
 import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.LocationCategory
+import com.cleanspace.app.ui.MediaMetadataReader
+import com.cleanspace.app.ui.components.AlwaysVisibleMetadataStrip
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
@@ -196,11 +199,29 @@ fun SetReviewScreen(
         mutableStateOf<Pair<String, MediaItem>?>(null)
     }
 
-    fun removedIdsFor(group: ItemGroup): Set<String> =
-        removedIdsByGroup[group.id] ?: group.members
-            .filter { it.preSelectedRemove || it.itemId in state.selectedForRemoval }
-            .map { it.itemId }
+    fun isCrossFolderDuplicate(group: ItemGroup): Boolean {
+        if (group.kind != GroupKind.DUPLICATE) return false
+        val folders = group.members
+            .mapNotNull { state.allItemsById[it.itemId]?.folderPath }
+            .map { it.replace('\\', '/').trimEnd('/').lowercase() }
+            .filter { it.isNotBlank() }
             .toSet()
+        return folders.size > 1
+    }
+
+    fun removedIdsFor(group: ItemGroup): Set<String> =
+        removedIdsByGroup[group.id] ?: if (isCrossFolderDuplicate(group)) {
+            // Never pre-select copies in different folders for removal — user must opt in explicitly
+            group.members
+                .filter { it.itemId in state.selectedForRemoval }
+                .map { it.itemId }
+                .toSet()
+        } else {
+            group.members
+                .filter { it.preSelectedRemove || it.itemId in state.selectedForRemoval }
+                .map { it.itemId }
+                .toSet()
+        }
 
     fun setRemovedIdsFor(group: ItemGroup, updated: Set<String>) {
         removedIdsByGroup[group.id] = updated
@@ -370,7 +391,15 @@ fun SetReviewScreen(
 
             if (isExactDuplicate) {
                 // Dedicated Exact Duplicates view: 1 shared preview + clear list of ALL copy locations at once
+                val context = LocalContext.current
                 val sampleItem = focusedItem ?: group.members.firstNotNullOfOrNull { state.allItemsById[it.itemId] }
+                val crossFolder = isCrossFolderDuplicate(group)
+                var sampleMeta by remember(sampleItem?.id) {
+                    mutableStateOf(sampleItem?.let { MediaMetadataReader.initialFor(it) })
+                }
+                LaunchedEffect(sampleItem?.id) {
+                    sampleMeta = sampleItem?.let { MediaMetadataReader.read(context, it) }
+                }
                 val keptVideoForShrink = remember(group.members, removedIds, state.allItemsById, sampleItem) {
                     val keptVideo = group.members
                         .filter { it.itemId !in removedIds }
@@ -478,22 +507,41 @@ fun SetReviewScreen(
 
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = Color.Black.copy(alpha = 0.65f),
+                                color = Color.Black.copy(alpha = 0.68f),
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
                                     .padding(10.dp)
                             ) {
                                 Text(
                                     text = buildString {
-                                        append(Formatters.formatBytes(sampleItem.sizeBytes))
+                                        val dateMs = sampleMeta?.dateMillis ?: DateAndSourceRules.effectiveDateMillis(sampleItem)
+                                        if (dateMs > 0L) append(Formatters.formatDateTime(dateMs))
+                                        sampleMeta?.gpsLabel?.let { append(" · $it") }
+                                        append(" · ${Formatters.formatBytes(sampleItem.sizeBytes)}")
                                         if (sampleItem.width > 0 && sampleItem.height > 0) append(" · ${sampleItem.width}×${sampleItem.height}")
                                         if (sampleItem.durationMillis > 0L) append(" · ${Formatters.formatDuration(sampleItem.durationMillis)}")
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
+                        }
+                    }
+
+                    if (crossFolder) {
+                        CleanCard(
+                            containerColor = ext.warningContainer.copy(alpha = 0.52f),
+                            borderColor = ext.warning.copy(alpha = 0.45f)
+                        ) {
+                            Text(
+                                text = "Copies live in different folders — all start as Keep so nothing is deleted unless you choose it.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
                         }
                     }
 
@@ -834,7 +882,13 @@ fun SetReviewScreen(
                     }
 
                     if (focusedItem != null) {
-                        val location = remember(focusedItem.folderPath) { Formatters.friendlyLocation(focusedItem.folderPath) }
+                        val context = LocalContext.current
+                        var focusedMeta by remember(focusedItem.id) {
+                            mutableStateOf(MediaMetadataReader.initialFor(focusedItem))
+                        }
+                        LaunchedEffect(focusedItem.id) {
+                            focusedMeta = MediaMetadataReader.read(context, focusedItem)
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -848,19 +902,28 @@ fun SetReviewScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                Formatters.formatBytes(focusedItem.sizeBytes),
+                                buildString {
+                                    append(Formatters.formatBytes(focusedItem.sizeBytes))
+                                    if (focusedItem.width > 0 && focusedItem.height > 0) append(" · ${focusedItem.width}×${focusedItem.height}")
+                                    if (focusedItem.durationMillis > 0L) append(" · ${Formatters.formatDuration(focusedItem.durationMillis)}")
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            item {
-                                CompactTag(text = location.title)
+                        AlwaysVisibleMetadataStrip(
+                            metadata = focusedMeta,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp)
+                        )
+                        if (focusedMember.chips.isNotEmpty()) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(focusedMember.chips) { chip -> CompactTag(text = chip) }
                             }
-                            items(focusedMember.chips) { chip -> CompactTag(text = chip) }
                         }
                     }
 
@@ -1360,13 +1423,13 @@ private fun ComparePane(
         }
         if (item != null) Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color.Black.copy(alpha = 0.65f),
+            color = Color.Black.copy(alpha = 0.72f),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(8.dp)
         ) {
             Text(
-                "${Formatters.friendlyLocation(item.folderPath).title} / ${Formatters.formatBytes(item.sizeBytes)}",
+                "${Formatters.formatDateTime(DateAndSourceRules.effectiveDateMillis(item))} · ${Formatters.friendlyLocation(item.folderPath).title} · ${Formatters.formatBytes(item.sizeBytes)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
                 maxLines = 1,
