@@ -584,7 +584,7 @@ class MainActivity : ComponentActivity() {
                                             onCancelAllQueued = viewModel::cancelAllQueuedCompressions,
                                             onDismissFailed = viewModel::dismissFailedCompression,
                                             onClearHistory = viewModel::clearCompressionHistory,
-                                            onTrashReviewedOriginal = viewModel::trashReviewedOriginal,
+                                            onKeepCompressedCopy = viewModel::keepCompressedCopy,
                                             onRestoreTrashEntry = { entryId -> viewModel.restoreTrashEntries(listOf(entryId)) },
                                             onOpenLargeVideos = { viewModel.openCard(CleanupCard.LARGE_VIDEOS) }
                                         )

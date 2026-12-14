@@ -1,6 +1,7 @@
 package com.cleanspace.platform.compressor
 
 import android.content.Context
+import android.util.AtomicFile
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.VideoCompressionEstimator
@@ -175,12 +176,27 @@ class CompressionQueueStore private constructor(private val appContext: Context)
     }
 
     fun markCompleted(jobId: String, record: CompressedVideoRecord) {
-        _history.update { prev ->
-            (listOf(record) + prev.filterNot { it.id == record.id }).take(MAX_HISTORY)
+        synchronized(ioLock) {
+            val updated = (listOf(record) + _history.value.filterNot { it.id == record.id }).take(MAX_HISTORY)
+            persistHistory(updated)
+            _history.value = updated
         }
-        persistHistory()
         _queue.update { list -> list.filterNot { it.id == jobId } }
         persistQueue()
+    }
+
+    /** Save the new output before allowing either of the source copies to be removed. */
+    fun recordOutputPlacement(recordId: String, output: MediaItem): Boolean = synchronized(ioLock) {
+        val history = _history.value
+        if (history.none { it.id == recordId }) return@synchronized false
+        val updated = history.map { record ->
+            if (record.id == recordId) {
+                record.copy(outputUri = output.uri, outputPath = output.path, outputItem = output)
+            } else record
+        }
+        if (!persistHistory(updated)) return@synchronized false
+        _history.value = updated
+        true
     }
 
     fun markFailed(jobId: String, errorMessage: String) {
@@ -255,14 +271,13 @@ class CompressionQueueStore private constructor(private val appContext: Context)
     }
 
     fun clearHistory() {
-        _history.value = emptyList()
         synchronized(ioLock) {
-            runCatching {
-                val f = File(appContext.filesDir, HISTORY_FILE)
-                if (f.exists()) f.delete()
-            }
+            historyFile().delete()
+            _history.value = emptyList()
         }
     }
+
+    private fun historyFile() = AtomicFile(File(appContext.filesDir, HISTORY_FILE))
 
     private fun loadQueueRecoveringRunning(): List<CompressionJobRecord> = synchronized(ioLock) {
         runCatching {
@@ -282,9 +297,7 @@ class CompressionQueueStore private constructor(private val appContext: Context)
 
     private fun loadHistory(): List<CompressedVideoRecord> = synchronized(ioLock) {
         runCatching {
-            val file = File(appContext.filesDir, HISTORY_FILE)
-            if (!file.exists()) return emptyList()
-            json.decodeFromString<List<CompressedVideoRecord>>(file.readText())
+            json.decodeFromString<List<CompressedVideoRecord>>(historyFile().readFully().decodeToString())
                 .sortedByDescending { it.completedAtMillis }
         }.getOrDefault(emptyList())
     }
@@ -301,15 +314,17 @@ class CompressionQueueStore private constructor(private val appContext: Context)
         }
     }
 
-    private fun persistHistory() = synchronized(ioLock) {
-        runCatching {
-            val file = File(appContext.filesDir, HISTORY_FILE)
-            val tmp = File(appContext.filesDir, "$HISTORY_FILE.tmp")
-            tmp.writeText(json.encodeToString(_history.value))
-            if (!tmp.renameTo(file)) {
-                file.writeText(json.encodeToString(_history.value))
-                tmp.delete()
+    private fun persistHistory(records: List<CompressedVideoRecord>): Boolean {
+        return runCatching {
+            val file = historyFile()
+            val stream = file.startWrite()
+            try {
+                stream.write(json.encodeToString(records).encodeToByteArray())
+                file.finishWrite(stream)
+            } catch (error: Exception) {
+                file.failWrite(stream)
+                throw error
             }
-        }
+        }.isSuccess
     }
 }

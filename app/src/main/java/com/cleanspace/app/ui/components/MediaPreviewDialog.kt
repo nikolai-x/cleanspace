@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +71,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1015,7 +1017,7 @@ fun BeforeAfterVideoDialog(
     afterUri: String,
     beforeUri: String?,
     isHdrToneMapped: Boolean,
-    onTrashOriginal: (() -> Unit)?,
+    onKeepOutput: (() -> Unit)?,
     onDiscardOutput: (() -> Unit)?,
     restoreLabel: String,
     onRestoreOriginal: (() -> Unit)?,
@@ -1025,6 +1027,7 @@ fun BeforeAfterVideoDialog(
     val hasOriginal = !beforeUri.isNullOrBlank()
     var showingAfter by remember(afterUri) { mutableStateOf(!hasOriginal) }
     var fullscreen by remember(afterUri) { mutableStateOf(false) }
+    var confirmKeep by remember(afterUri) { mutableStateOf(false) }
     val activeUri = if (showingAfter) afterUri else beforeUri.orEmpty()
 
     Dialog(
@@ -1105,7 +1108,7 @@ fun BeforeAfterVideoDialog(
                         if (isHdrToneMapped) {
                             Text("The compressed copy was converted from HDR to SDR.", style = MaterialTheme.typography.bodySmall)
                         }
-                        if (onTrashOriginal != null || onDiscardOutput != null || onRestoreOriginal != null) {
+                        if (onKeepOutput != null || onDiscardOutput != null || onRestoreOriginal != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1119,15 +1122,19 @@ fun BeforeAfterVideoDialog(
                                 ) {
                                     Text(if (onDiscardOutput != null) "Trash smaller copy" else "Done")
                                 }
-                                if (onTrashOriginal != null || onRestoreOriginal != null) {
+                                if (onKeepOutput != null || onRestoreOriginal != null) {
                                     Button(
                                         onClick = {
-                                            (onTrashOriginal ?: onRestoreOriginal)?.invoke()
-                                            onDismiss()
+                                            if (onKeepOutput != null) {
+                                                confirmKeep = true
+                                            } else {
+                                                onRestoreOriginal?.invoke()
+                                                onDismiss()
+                                            }
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(if (onTrashOriginal != null) "Trash original" else restoreLabel)
+                                        Text(if (onKeepOutput != null) "Keep smaller copy" else restoreLabel)
                                     }
                                 }
                             }
@@ -1137,6 +1144,26 @@ fun BeforeAfterVideoDialog(
             }
         }
     }
+    if (confirmKeep && onKeepOutput != null) {
+        AlertDialog(
+            onDismissRequest = { confirmKeep = false },
+            title = { Text("Keep the smaller copy?") },
+            text = {
+                Text("The smaller video will go in the original folder. Once it is verified there, the old video will go to 30-day trash.")
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmKeep = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    confirmKeep = false
+                    onKeepOutput()
+                    onDismiss()
+                }) { Text("Move and keep") }
+            }
+        )
+    }
+
 }
 
 @Composable

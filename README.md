@@ -14,7 +14,7 @@ On-device, privacy-first Android storage cleaner designed for fast, confident hu
 
 Use the shrink control on a video in a set. The default caps the short edge at 1080p without upscaling. High-resolution footage also offers 1440p and **Original resolution**. The settings dialog reads the actual frame rate when the video reports one. HEVC variable bitrate adjusts to output pixel count and source frame rate. HDR is retained on supported devices and may be tone-mapped to SDR on other devices.
 
-Completed copies are saved to **Movies/CleanSpace**. Use **Review result** on the completion message or tap the completion notification to compare the original and the smaller copy at the same playback position. Both views support full screen. Either copy can go to 30-day trash while the other copy passes the safety checks.
+Completed copies are saved to **Movies/CleanSpace**. Use **Review result** on the completion message or tap the completion notification to compare the original and the smaller copy at the same playback position. Both views support full screen. To keep the compressed video, choose **Keep smaller copy** and confirm. CleanSpace verifies the smaller copy in the original folder before sending the old video to 30-day trash. If Android requests system confirmation, cancelling it leaves the original in place. You can also send the smaller copy to trash from the comparison.
 
 ## On-device checks
 

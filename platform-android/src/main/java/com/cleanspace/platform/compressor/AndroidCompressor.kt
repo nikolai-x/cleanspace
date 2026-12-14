@@ -1,17 +1,14 @@
 package com.cleanspace.platform.compressor
 
-import android.content.ContentValues
 import android.content.Context
 import android.graphics.Matrix
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Trace
 import android.os.StatFs
-import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.MimeTypes
@@ -33,12 +30,11 @@ import com.cleanspace.core.ports.Compressor
 import com.cleanspace.core.ports.ShrinkResult
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.VideoCompressionEstimator
+import com.cleanspace.platform.media.AndroidMediaLibrary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.ensureActive
-import kotlin.coroutines.coroutineContext
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.math.abs
@@ -123,7 +119,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
             val stem = item.displayName.substringBeforeLast('.').take(100)
             val suffix = if (target == ShrinkTarget.ORIGINAL) "original_resolution" else "${target.heightPx}p"
             val shrunkBytes = outputFile.length()
-            val savedUri = publishVideo(outputFile, "${stem}_${suffix}_hevc.mp4", item.dateTakenMillis ?: item.dateModifiedMillis)
+            val savedUri = AndroidMediaLibrary(context).saveCompressedVideo(outputFile, "${stem}_${suffix}_hevc.mp4", item.dateTakenMillis ?: item.dateModifiedMillis)
             ShrinkResult(
                 success = true,
                 outputUri = savedUri.toString(),
@@ -330,42 +326,6 @@ class AndroidCompressor(private val context: Context) : Compressor {
             "Output video could not be verified: ${e.localizedMessage}"
         } finally {
             runCatching { retriever.release() }
-        }
-    }
-
-    private suspend fun publishVideo(file: File, name: String, dateTakenMillis: Long): Uri {
-        val resolver = context.contentResolver
-        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, name)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/CleanSpace/")
-            put(MediaStore.Video.Media.IS_PENDING, 1)
-            if (dateTakenMillis > 0) put(MediaStore.Video.Media.DATE_TAKEN, dateTakenMillis)
-        }
-        val uri = resolver.insert(collection, values) ?: error("Could not create the smaller copy in Movies.")
-        var published = false
-        try {
-            val output = resolver.openOutputStream(uri, "w") ?: error("Could not write the smaller copy.")
-            output.use { dest ->
-                file.inputStream().use { source ->
-                    val buffer = ByteArray(128 * 1024)
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val size = source.read(buffer)
-                        if (size < 0) break
-                        dest.write(buffer, 0, size)
-                    }
-                }
-            }
-            coroutineContext.ensureActive()
-            values.clear()
-            values.put(MediaStore.Video.Media.IS_PENDING, 0)
-            check(resolver.update(uri, values, null, null) == 1) { "Could not finish saving the smaller copy." }
-            published = true
-            return uri
-        } finally {
-            if (!published) runCatching { resolver.delete(uri, null, null) }
         }
     }
 }

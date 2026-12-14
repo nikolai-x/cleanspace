@@ -11,6 +11,8 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.first
 import com.cleanspace.app.BuildConfig
 import com.cleanspace.core.model.BackupAnswer
@@ -1186,75 +1188,153 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         _events.tryEmit(UiEvent.Snackbar("Cleared compressed videos history"))
     }
 
-    fun trashReviewedOriginal(recordId: String) = trashComparedCopy(recordId, discardOutput = false)
+    private val comparisonActionMutex = Mutex()
+
+    fun keepCompressedCopy(recordId: String) = trashComparedCopy(recordId, discardOutput = false)
 
     fun discardCompressedCopy(recordId: String) = trashComparedCopy(recordId, discardOutput = true)
 
     private fun trashComparedCopy(recordId: String, discardOutput: Boolean) {
         viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
-            val record = compressionStore.history.value.firstOrNull { it.id == recordId } ?: return@launch
-            val original = record.originalItem ?: return@launch
-            val state = uiState.value
-            val currentOriginal = state.allItemsById[original.id]
-            val uri = Uri.parse(record.outputUri)
-            val output = mediaLibrary.readPublishedVideo(uri)
-                ?: record.outputItem
-                ?: state.allItemsById.values.firstOrNull { record.outputPath.isNotBlank() && it.path == record.outputPath }
-            val isSeparate = uri != Uri.parse(original.uri) &&
-                (record.outputPath.isBlank() || record.outputPath != original.path) &&
-                (output == null || output.id != original.id)
-            val keeper = if (discardOutput) original else record.outputItem
-            val otherIsReadable = if (keeper != null) {
-                val verification = mediaLibrary.verifyItems(listOf(keeper))[keeper.id]
-                verification?.existsAndReadable == true &&
-                    verification.currentSizeBytes == keeper.sizeBytes &&
-                    verification.currentModifiedMillis == keeper.dateModifiedMillis
-            } else runCatching {
-                getApplication<Application>().contentResolver.openFileDescriptor(uri, "r")?.use {
-                    it.statSize == record.shrunkBytes && it.statSize > 0
-                } == true
-            }.getOrDefault(false)
+            comparisonActionMutex.withLock {
+                val record = compressionStore.history.value.firstOrNull { it.id == recordId } ?: return@launch
+                val original = record.originalItem ?: return@launch
+                val state = uiState.value
+                val currentOriginal = state.allItemsById[original.id]
+                val uri = Uri.parse(record.outputUri)
+                val output = mediaLibrary.readPublishedVideo(uri)
+                    ?: record.outputItem
+                    ?: state.allItemsById.values.firstOrNull { record.outputPath.isNotBlank() && it.path == record.outputPath }
+                val isSeparate = uri != Uri.parse(original.uri) &&
+                    (record.outputPath.isBlank() || record.outputPath != original.path) &&
+                    (output == null || output.id != original.id)
+                val keeper = if (discardOutput) original else record.outputItem
+                val otherIsReadable = if (keeper != null) {
+                    val verification = mediaLibrary.verifyItems(listOf(keeper))[keeper.id]
+                    verification?.existsAndReadable == true &&
+                        verification.currentSizeBytes == keeper.sizeBytes &&
+                        verification.currentModifiedMillis == keeper.dateModifiedMillis
+                } else runCatching {
+                    getApplication<Application>().contentResolver.openFileDescriptor(uri, "r")?.use {
+                        it.statSize == record.shrunkBytes && it.statSize > 0
+                    } == true
+                }.getOrDefault(false)
 
-            val candidate = if (discardOutput) {
-                val snapshot = record.outputItem ?: output
-                snapshot?.takeIf { it.sizeBytes == record.shrunkBytes && output != null }
-                    ?.copy(isFavorite = output?.isFavorite == true)
-            } else currentOriginal?.takeUnless { it.isTrashed }?.let { original.copy(isFavorite = it.isFavorite) }
+                val candidate = if (discardOutput) {
+                    val snapshot = record.outputItem ?: output
+                    snapshot?.takeIf { it.sizeBytes == record.shrunkBytes && output != null }
+                        ?.copy(isFavorite = output?.isFavorite == true)
+                } else currentOriginal?.takeUnless { it.isTrashed }?.let { original.copy(isFavorite = it.isFavorite) }
 
-            if (!isSeparate || !otherIsReadable || candidate == null) {
-                _events.tryEmit(UiEvent.Snackbar("Both copies must be available and unchanged to move one to trash."))
-                return@launch
-            }
-
-            val plan = SafetyEngine.verifyBeforeTrash(
-                requestedRemovals = listOf(candidate),
-                decisions = state.decisions,
-                groups = emptyList(),
-                verifications = mediaLibrary.verifyItems(listOf(candidate))
-            )
-            if (plan.approvedToTrash.isEmpty()) {
-                val reason = plan.skipped.firstOrNull()?.reason ?: "Safety check failed"
-                _events.tryEmit(UiEvent.Snackbar("Copy kept. $reason"))
-                return@launch
-            }
-
-            val label = if (discardOutput) "Smaller video copy" else "Shrunk video original"
-            val card = CleanupCard.LARGE_VIDEOS
-            val result = trash.moveToTrash(plan.approvedToTrash, card, label)
-            if (result.trashedCount > 0) {
-                deselectAll(listOf(candidate.id))
-                _events.tryEmit(UiEvent.Snackbar("$label moved to 30-day trash", result.batchId))
-            } else if (result.requiresUserConfirmationUris.isNotEmpty()) {
-                val senders = trash.createMediaTrashIntentSenders(result.requiresUserConfirmationUris.map(Uri::parse), toTrash = true)
-                if (senders.isNotEmpty()) {
-                    _events.tryEmit(UiEvent.LaunchIntentSenders(senders, listOf(candidate), card, label))
-                } else {
-                    _events.tryEmit(UiEvent.Snackbar("Could not request trash confirmation. Copy kept."))
+                if (!isSeparate || !otherIsReadable || candidate == null) {
+                    _events.tryEmit(UiEvent.Snackbar("Both copies must be available and unchanged to move one to trash."))
+                    return@launch
                 }
-            } else {
-                _events.tryEmit(UiEvent.Snackbar("Could not move copy to trash"))
+
+                val plan = SafetyEngine.verifyBeforeTrash(
+                    requestedRemovals = listOf(candidate),
+                    decisions = state.decisions,
+                    groups = emptyList(),
+                    verifications = mediaLibrary.verifyItems(listOf(candidate))
+                )
+                if (plan.approvedToTrash.isEmpty()) {
+                    val reason = plan.skipped.firstOrNull()?.reason ?: "Safety check failed"
+                    _events.tryEmit(UiEvent.Snackbar("Copy kept. $reason"))
+                    return@launch
+                }
+
+                if (!discardOutput) {
+                    if (output == null || output.isTrashed || output.sizeBytes != record.shrunkBytes) {
+                        _events.tryEmit(UiEvent.Snackbar("Could not verify the smaller copy. Original kept."))
+                        return@launch
+                    }
+                    if (!placeReviewedCopy(record, original, output)) return@launch
+                    val fresh = if (original.isMediaStoreIndexed) {
+                        mediaLibrary.readPublishedVideo(Uri.parse(original.uri))
+                    } else candidate
+                    val stillApproved = fresh?.let {
+                        SafetyEngine.verifyBeforeTrash(
+                            requestedRemovals = listOf(original.copy(isFavorite = it.isFavorite)),
+                            decisions = uiState.value.decisions,
+                            groups = emptyList(),
+                            verifications = mediaLibrary.verifyItems(listOf(original))
+                        ).approvedToTrash.isNotEmpty()
+                    } == true
+                    if (!stillApproved) {
+                        _events.tryEmit(UiEvent.Snackbar("Smaller copy moved. The original changed and was kept."))
+                        return@launch
+                    }
+                }
+
+                val label = if (discardOutput) "Smaller video copy" else "Shrunk video original"
+                val card = CleanupCard.LARGE_VIDEOS
+                val result = trash.moveToTrash(plan.approvedToTrash, card, label)
+                if (result.trashedCount > 0) {
+                    deselectAll(listOf(candidate.id))
+                    val message = if (discardOutput) "Smaller copy moved to 30-day trash"
+                        else "Smaller copy kept in the original folder. Original moved to 30-day trash."
+                    _events.tryEmit(UiEvent.Snackbar(message, result.batchId))
+                } else if (result.requiresUserConfirmationUris.isNotEmpty()) {
+                    val senders = trash.createMediaTrashIntentSenders(result.requiresUserConfirmationUris.map(Uri::parse), toTrash = true)
+                    if (senders.isNotEmpty()) {
+                        _events.tryEmit(UiEvent.LaunchIntentSenders(senders, listOf(candidate), card, label))
+                    } else {
+                        _events.tryEmit(UiEvent.Snackbar("Could not request Android's confirmation. Both copies kept."))
+                    }
+                } else {
+                    _events.tryEmit(UiEvent.Snackbar("Could not move copy to trash"))
+                }
             }
         }
+    }
+
+    private suspend fun placeReviewedCopy(
+        record: CompressedVideoRecord,
+        original: MediaItem,
+        staged: MediaItem
+    ): Boolean {
+        val resolver = getApplication<Application>().contentResolver
+        val placement = try {
+            mediaLibrary.placeVideoBesideOriginal(original, staged)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            _events.tryEmit(UiEvent.Snackbar("Could not move the smaller copy to the original folder. Original kept."))
+            return false
+        }
+
+        val moved = placement.item
+        if (!compressionStore.recordOutputPlacement(record.id, moved)) {
+            if (placement.copiedAcrossFolders) runCatching { resolver.delete(Uri.parse(moved.uri), null, null) }
+            _events.tryEmit(UiEvent.Snackbar("Could not save the comparison update. Original kept."))
+            return false
+        }
+        db.mediaItemDao().upsertAll(listOf(moved.toEntity()))
+
+        if (placement.copiedAcrossFolders) {
+            val current = mediaLibrary.readPublishedVideo(Uri.parse(staged.uri))
+            val protected = current?.isFavorite == true ||
+                uiState.value.decisions[staged.id]?.state == DecisionState.PROTECTED
+            val removed = current == null || (!protected &&
+                current.sizeBytes == staged.sizeBytes &&
+                current.dateModifiedMillis == staged.dateModifiedMillis &&
+                runCatching { resolver.delete(Uri.parse(staged.uri), null, null) == 1 }.getOrDefault(false))
+            if (!removed) {
+                _events.tryEmit(UiEvent.Snackbar("The smaller copy is in the original folder. The original and the staging copy were kept."))
+                return false
+            }
+            db.mediaItemDao().deleteByIds(listOf(staged.id))
+            deselectAll(listOf(staged.id))
+        }
+
+        val verification = mediaLibrary.verifyItems(listOf(moved))[moved.id]
+        val ready = verification?.existsAndReadable == true && verification.currentSizeBytes == record.shrunkBytes
+        if (!ready) {
+            _events.tryEmit(UiEvent.Snackbar("Could not verify the smaller copy in the original folder. Original kept."))
+            return false
+        }
+        deselectAll(listOf(moved.id))
+        return true
     }
 
     // Setup & Cloud Test

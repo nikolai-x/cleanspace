@@ -86,7 +86,7 @@ fun CompressionsScreen(
     onCancelAllQueued: () -> Unit,
     onDismissFailed: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onTrashReviewedOriginal: (String) -> Unit,
+    onKeepCompressedCopy: (String) -> Unit,
     onRestoreTrashEntry: (String) -> Unit,
     onOpenLargeVideos: () -> Unit
 ) {
@@ -318,8 +318,7 @@ fun CompressionsScreen(
         val original = state.allItemsById[record.originalItemId]
         val canDiscardOutput = record.originalItem != null && outputTrash == null && trashEntry == null &&
             original != null && !original.isTrashed && afterUri.isNotBlank()
-        val canTrashOriginal = canDiscardOutput &&
-            original != null && !original.isFavorite &&
+        val canKeepOutput = canDiscardOutput && !original.isFavorite &&
             state.decisions[record.originalItemId]?.state != DecisionState.PROTECTED
 
         BeforeAfterVideoDialog(
@@ -331,7 +330,7 @@ fun CompressionsScreen(
             afterUri = afterUri,
             beforeUri = beforeUri,
             isHdrToneMapped = record.isHdrToneMapped,
-            onTrashOriginal = if (canTrashOriginal) { { onTrashReviewedOriginal(record.id) } } else null,
+            onKeepOutput = if (canKeepOutput) { { onKeepCompressedCopy(record.id) } } else null,
             onDiscardOutput = if (canDiscardOutput) { { onDiscardCompressedCopy(record.id) } } else null,
             restoreLabel = if (outputTrash != null) "Restore smaller copy" else "Restore original",
             onRestoreOriginal = (trashEntry ?: outputTrash)?.let { entry -> { onRestoreTrashEntry(entry.id) } },
