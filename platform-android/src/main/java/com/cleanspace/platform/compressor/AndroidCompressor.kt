@@ -14,6 +14,9 @@ import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.container.MdtaMetadataEntry
+import androidx.media3.container.Mp4LocationData
+import androidx.media3.container.Mp4TimestampData
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
@@ -22,6 +25,7 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.InAppMuxer
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
@@ -36,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.Instant
 import kotlin.coroutines.resume
 import kotlin.math.abs
 
@@ -56,7 +61,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
         var unfinishedOutput: File? = null
         Trace.beginAsyncSection("CleanSpace shrink video", 1)
         try {
-            val preFlight = inspectVideo(item)
+            val preFlight = inspectVideo(item, includeCaptureMetadata = true)
             val source = item.copy(width = preFlight.width, height = preFlight.height, durationMillis = preFlight.durationMs)
             val videoBitrate = VideoCompressionEstimator.targetVideoBitrate(source, target, preFlight.fps)
             val estimatedOutput = maxOf(
@@ -83,6 +88,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 outputPath = outputFile.absolutePath,
                 targetHeightPx = target.heightPx,
                 videoBitrate = videoBitrate,
+                captureMetadata = preFlight.captureMetadata,
                 onProgress = onProgress
             )
             if (transformError != null) {
@@ -103,9 +109,27 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 )
             }
 
+            val capture = preFlight.captureMetadata
             val outputInfo = inspectVideo(
-                item.copy(path = outputFile.absolutePath, uri = Uri.fromFile(outputFile).toString())
+                item.copy(path = outputFile.absolutePath, uri = Uri.fromFile(outputFile).toString(), dateTakenMillis = null),
+                includeCaptureMetadata = capture != null
             )
+            val sourceDate = capture?.recordedAtMillis
+            val outputDate = outputInfo.captureMetadata?.recordedAtMillis
+            if (sourceDate != null && (outputDate == null || abs(sourceDate - outputDate) >= 1_000L)) {
+                return@withContext ShrinkResult(
+                    success = false,
+                    originalBytes = item.sizeBytes,
+                    errorMessage = "The smaller copy did not preserve the recording date. Original kept."
+                )
+            }
+            if (capture?.location?.matchesMp4Location(outputInfo.captureMetadata?.location) == false) {
+                return@withContext ShrinkResult(
+                    success = false,
+                    originalBytes = item.sizeBytes,
+                    errorMessage = "The smaller copy did not preserve the recording location. Original kept."
+                )
+            }
             if (target == ShrinkTarget.ORIGINAL && source.width > 0 && source.height > 0 &&
                 (minOf(source.width, source.height) != minOf(outputInfo.width, outputInfo.height) ||
                     maxOf(source.width, source.height) != maxOf(outputInfo.width, outputInfo.height))
@@ -119,7 +143,11 @@ class AndroidCompressor(private val context: Context) : Compressor {
             val stem = item.displayName.substringBeforeLast('.').take(100)
             val suffix = if (target == ShrinkTarget.ORIGINAL) "original_resolution" else "${target.heightPx}p"
             val shrunkBytes = outputFile.length()
-            val savedUri = AndroidMediaLibrary(context).saveCompressedVideo(outputFile, "${stem}_${suffix}_hevc.mp4", item.dateTakenMillis ?: item.dateModifiedMillis)
+            val savedUri = AndroidMediaLibrary(context).saveCompressedVideo(
+                outputFile,
+                "${stem}_${suffix}_hevc.mp4",
+                preFlight.captureMetadata?.recordedAtMillis ?: item.dateTakenMillis ?: item.dateModifiedMillis
+            )
             ShrinkResult(
                 success = true,
                 outputUri = savedUri.toString(),
@@ -147,7 +175,8 @@ class AndroidCompressor(private val context: Context) : Compressor {
         val width: Int,
         val height: Int,
         val measuredFps: Double? = null,
-        val hasAudio: Boolean = false
+        val hasAudio: Boolean = false,
+        val captureMetadata: CaptureMetadata? = null
     ) {
         val fps: Double get() = measuredFps ?: 30.0
     }
@@ -157,7 +186,13 @@ class AndroidCompressor(private val context: Context) : Compressor {
         item.copy(width = metadata.width, height = metadata.height, durationMillis = metadata.durationMs) to metadata.measuredFps
     }
 
-    private fun inspectVideo(item: MediaItem): VideoPreFlight {
+    private data class CaptureMetadata(
+        val recordedAtMillis: Long?,
+        val location: VideoCaptureLocation?,
+        val tags: Map<String, String>
+    )
+
+    private fun inspectVideo(item: MediaItem, includeCaptureMetadata: Boolean = false): VideoPreFlight {
         val retriever = MediaMetadataRetriever()
         return try {
             val uri = Uri.parse(item.uri)
@@ -175,9 +210,33 @@ class AndroidCompressor(private val context: Context) : Compressor {
             val transfer = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER)?.toIntOrNull()
             val isHdr = transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG
             val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
-            VideoPreFlight(duration, isHdr, width, height, fps, hasAudio)
+            val capture = if (includeCaptureMetadata) {
+                val date = parseCaptureDate(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE))
+                    ?: item.dateTakenMillis?.takeIf { it > 0 }
+                val location = parseCaptureLocation(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION))
+                val tags = buildMap {
+                    val fields = mapOf(
+                        MediaMetadataRetriever.METADATA_KEY_TITLE to "com.apple.quicktime.title",
+                        MediaMetadataRetriever.METADATA_KEY_ARTIST to "com.apple.quicktime.artist",
+                        MediaMetadataRetriever.METADATA_KEY_AUTHOR to "com.apple.quicktime.author"
+                    )
+                    for ((key, name) in fields) {
+                        retriever.extractMetadata(key)?.takeIf { it.isNotBlank() && it.length <= 4096 }?.let {
+                            put(name, it)
+                        }
+                    }
+                }
+                CaptureMetadata(date, location, tags)
+                    .takeIf { date != null || location != null || tags.isNotEmpty() }
+            } else null
+            VideoPreFlight(duration, isHdr, width, height, fps, hasAudio, capture)
         } catch (_: Exception) {
-            VideoPreFlight(item.durationMillis, false, item.width, item.height)
+            VideoPreFlight(
+                item.durationMillis, false, item.width, item.height,
+                captureMetadata = if (includeCaptureMetadata) {
+                    CaptureMetadata(item.dateTakenMillis?.takeIf { it > 0 }, null, emptyMap())
+                } else null
+            )
         } finally {
             runCatching { retriever.release() }
         }
@@ -189,6 +248,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
         outputPath: String,
         targetHeightPx: Int,
         videoBitrate: Int,
+        captureMetadata: CaptureMetadata?,
         onProgress: (Float) -> Unit
     ): String? = suspendCancellableCoroutine { cont ->
         val thread = HandlerThread("CleanSpace video export").apply { start() }
@@ -229,12 +289,15 @@ class AndroidCompressor(private val context: Context) : Compressor {
                         finish(exportException.localizedMessage ?: "Video shrinking failed")
                     }
                 }
-                val exporter = Transformer.Builder(context)
+                val transformerBuilder = Transformer.Builder(context)
                     .setVideoMimeType(MimeTypes.VIDEO_H265)
                     .setLooper(thread.looper)
                     .setEncoderFactory(encoderFactory)
                     .addListener(listener)
-                    .build()
+                if (captureMetadata != null) {
+                    transformerBuilder.setMuxerFactory(recordingMuxer(captureMetadata))
+                }
+                val exporter = transformerBuilder.build()
                 transformer = exporter
                 val effects = if (targetHeightPx == Int.MAX_VALUE) emptyList() else listOf(LimitVideoResolution(targetHeightPx))
                 val edited = EditedMediaItem.Builder(Media3Item.fromUri(inputUri))
@@ -275,6 +338,35 @@ class AndroidCompressor(private val context: Context) : Compressor {
             }
         }
     }
+
+    @OptIn(UnstableApi::class)
+    private fun recordingMuxer(capture: CaptureMetadata): InAppMuxer.Factory =
+        InAppMuxer.Factory.Builder()
+            .setMetadataProvider { entries ->
+                val tags = capture.tags.toMutableMap()
+                capture.recordedAtMillis?.let { time ->
+                    val mp4Time = Mp4TimestampData.unixTimeToMp4TimeSeconds(time)
+                    if (mp4Time in 1..0xffff_ffffL) {
+                        entries.removeAll { it is Mp4TimestampData }
+                        entries.add(Mp4TimestampData(mp4Time, mp4Time))
+                    }
+                    tags["com.apple.quicktime.creationdate"] = Instant.ofEpochMilli(time).toString()
+                }
+                capture.location?.let { location ->
+                    entries.removeAll { it is Mp4LocationData }
+                    entries.add(Mp4LocationData(location.latitude, location.longitude))
+                    tags["com.apple.quicktime.location.ISO6709"] = location.iso6709
+                }
+                val existingKeys = entries.filterIsInstance<MdtaMetadataEntry>().map { it.key }.toSet()
+                for ((key, value) in tags) {
+                    if (key in existingKeys) continue
+                    entries.add(
+                        MdtaMetadataEntry(key, value.encodeToByteArray(),
+                            MdtaMetadataEntry.DEFAULT_LOCALE_INDICATOR, MdtaMetadataEntry.TYPE_INDICATOR_STRING)
+                    )
+                }
+            }
+            .build()
 
     /** Cap the displayed short edge for both portrait and landscape, without upscaling. */
     @OptIn(UnstableApi::class)

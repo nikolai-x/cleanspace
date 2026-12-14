@@ -21,6 +21,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.mandatorySystemGestures
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,10 +38,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -157,16 +164,7 @@ fun MediaPreviewDialog(
     val isPdf = item.displayName.lowercase().endsWith(".pdf") || item.mimeType == "application/pdf"
 
     var fullscreen by remember(item.id) { mutableStateOf(false) }
-    Dialog(
-        onDismissRequest = { if (fullscreen) fullscreen = false else onDismiss() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false
-        )
-    ) {
-        ImmersiveVideoBars(fullscreen)
+    MediaViewerDialog(fullscreen, { if (fullscreen) fullscreen = false else onDismiss() }) { safeInsets ->
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = if (fullscreen) Color.Black else Color(0xFF071014),
@@ -175,7 +173,7 @@ fun MediaPreviewDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (fullscreen) Modifier else Modifier.statusBarsPadding())
+                    .windowInsetsPadding(safeInsets)
             ) {
                 // Sleek frosted top bar
                 if (!fullscreen) Row(
@@ -279,7 +277,6 @@ fun MediaPreviewDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -982,6 +979,30 @@ fun InlineVideoPlayer(
     }
 }
 
+@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MediaViewerDialog(
+    fullscreen: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable (WindowInsets) -> Unit
+) {
+    // Floating dialog windows can report smaller bar insets than their edge-to-edge host.
+    val hostInsets = WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        ImmersiveVideoBars(fullscreen)
+        val currentInsets = WindowInsets.safeDrawing
+            .union(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom))
+        content(if (fullscreen) currentInsets else currentInsets.union(hostInsets))
+    }
+}
+
 @Composable
 private fun ImmersiveVideoBars(fullscreen: Boolean) {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
@@ -1030,15 +1051,7 @@ fun BeforeAfterVideoDialog(
     var confirmKeep by remember(afterUri) { mutableStateOf(false) }
     val activeUri = if (showingAfter) afterUri else beforeUri.orEmpty()
 
-    Dialog(
-        onDismissRequest = { if (fullscreen) fullscreen = false else onDismiss() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnClickOutside = false
-        )
-    ) {
-        ImmersiveVideoBars(fullscreen)
+    MediaViewerDialog(fullscreen, { if (fullscreen) fullscreen = false else onDismiss() }) { safeInsets ->
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = if (fullscreen) Color.Black else Color(0xFF071014),
@@ -1047,7 +1060,7 @@ fun BeforeAfterVideoDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (fullscreen) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
+                    .windowInsetsPadding(safeInsets)
             ) {
                 if (!fullscreen) {
                     Row(
