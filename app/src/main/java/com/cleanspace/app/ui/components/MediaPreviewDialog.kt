@@ -1016,6 +1016,8 @@ fun BeforeAfterVideoDialog(
     beforeUri: String?,
     isHdrToneMapped: Boolean,
     onTrashOriginal: (() -> Unit)?,
+    onDiscardOutput: (() -> Unit)?,
+    restoreLabel: String,
     onRestoreOriginal: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
@@ -1079,8 +1081,9 @@ fun BeforeAfterVideoDialog(
                     )
                     VideoComparisonTab(
                         title = "After / Compressed",
-                        size = "${Formatters.formatBytes(shrunkBytes)} / $targetLabel",
+                        size = if (afterUri.isBlank()) "Unavailable" else "${Formatters.formatBytes(shrunkBytes)} / $targetLabel",
                         selected = showingAfter,
+                        enabled = afterUri.isNotBlank(),
                         onClick = { showingAfter = true },
                         modifier = Modifier.weight(1f)
                     )
@@ -1102,22 +1105,30 @@ fun BeforeAfterVideoDialog(
                         if (isHdrToneMapped) {
                             Text("The compressed copy was converted from HDR to SDR.", style = MaterialTheme.typography.bodySmall)
                         }
-                        if (onTrashOriginal != null || onRestoreOriginal != null) {
+                        if (onTrashOriginal != null || onDiscardOutput != null || onRestoreOriginal != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
-                                    Text(if (onTrashOriginal != null) "Keep both" else "Done")
-                                }
-                                Button(
+                                OutlinedButton(
                                     onClick = {
-                                        (onTrashOriginal ?: onRestoreOriginal)?.invoke()
+                                        onDiscardOutput?.invoke()
                                         onDismiss()
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text(if (onTrashOriginal != null) "Trash original" else "Restore original")
+                                    Text(if (onDiscardOutput != null) "Trash smaller copy" else "Done")
+                                }
+                                if (onTrashOriginal != null || onRestoreOriginal != null) {
+                                    Button(
+                                        onClick = {
+                                            (onTrashOriginal ?: onRestoreOriginal)?.invoke()
+                                            onDismiss()
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(if (onTrashOriginal != null) "Trash original" else restoreLabel)
+                                    }
                                 }
                             }
                         }

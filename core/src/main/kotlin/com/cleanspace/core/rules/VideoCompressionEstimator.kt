@@ -34,7 +34,7 @@ object VideoCompressionEstimator {
 
     fun outputShortSide(item: MediaItem, target: ShrinkTarget): Int =
         minOf(item.width, item.height).takeIf { it > 0 }?.coerceAtMost(target.heightPx)
-            ?: target.heightPx
+            ?: if (target == ShrinkTarget.ORIGINAL) 1080 else target.heightPx
 
     /**
      * HEVC variable bitrate budget. Scale by pixel count and give high frame rate
@@ -48,7 +48,12 @@ object VideoCompressionEstimator {
         } else 16.0 / 9.0
         val pixelRatio = shortSide * shortSide * aspectRatio / (1920.0 * 1080.0)
         val frameRate = (fps.takeIf { it.isFinite() } ?: 30.0).coerceIn(24.0, 120.0)
-        return (9_000_000.0 * pixelRatio * (frameRate / 30.0)).roundToInt().coerceAtLeast(250_000)
+        val budget = 9_000_000.0 * pixelRatio * (frameRate / 30.0)
+        val adjusted = if (target == ShrinkTarget.ORIGINAL && item.durationMillis > 0 && item.sizeBytes > 0) {
+            val sourceTotalBps = item.sizeBytes * 8000.0 / item.durationMillis
+            minOf(budget, sourceTotalBps * 0.78 - AUDIO_BPS)
+        } else budget
+        return adjusted.roundToInt().coerceAtLeast(250_000)
     }
 
     /** Default to a 1080p cap without reducing already smaller clips to a lower tier. */
@@ -116,13 +121,14 @@ object VideoCompressionEstimator {
         )
     }
 
-    fun estimateAllTargets(item: MediaItem): List<VideoCompressionEstimate> =
+    fun estimateAllTargets(item: MediaItem, fps: Double = 30.0): List<VideoCompressionEstimate> =
         ShrinkTarget.entries
             .filter {
                 it.heightPx <= recommendedTarget(item).heightPx ||
-                    (it == ShrinkTarget.P1440 && minOf(item.width, item.height) > 1080)
+                    (it == ShrinkTarget.P1440 && minOf(item.width, item.height) > 1080) ||
+                    (it == ShrinkTarget.ORIGINAL && minOf(item.width, item.height) > 1440)
             }
-            .map { estimate(item, it) }
+            .map { estimate(item, it, fps) }
 
     fun estimateLibrarySavings(videos: Collection<MediaItem>): LibraryCompressionSummary {
         var count = 0
@@ -147,24 +153,26 @@ object VideoCompressionEstimator {
 
     private fun fallbackKeepFraction(shortSide: Int, target: ShrinkTarget): Double = when {
         shortSide >= 2160 -> when (target) {
+            ShrinkTarget.ORIGINAL -> 0.78
             ShrinkTarget.P1440 -> 0.48
             ShrinkTarget.P1080 -> 0.28
             ShrinkTarget.P720 -> 0.16
             ShrinkTarget.P480 -> 0.08
         }
         shortSide >= 1080 -> when (target) {
+            ShrinkTarget.ORIGINAL -> 0.78
             ShrinkTarget.P1440 -> 0.70
             ShrinkTarget.P1080 -> 0.52
             ShrinkTarget.P720 -> 0.32
             ShrinkTarget.P480 -> 0.16
         }
         shortSide >= 720 -> when (target) {
-            ShrinkTarget.P1440, ShrinkTarget.P1080 -> 0.78
+            ShrinkTarget.ORIGINAL, ShrinkTarget.P1440, ShrinkTarget.P1080 -> 0.78
             ShrinkTarget.P720 -> 0.55
             ShrinkTarget.P480 -> 0.30
         }
         else -> when (target) {
-            ShrinkTarget.P1440, ShrinkTarget.P1080 -> 0.85
+            ShrinkTarget.ORIGINAL, ShrinkTarget.P1440, ShrinkTarget.P1080 -> 0.85
             ShrinkTarget.P720 -> 0.65
             ShrinkTarget.P480 -> 0.40
         }

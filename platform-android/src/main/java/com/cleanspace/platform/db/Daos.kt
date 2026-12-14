@@ -38,6 +38,12 @@ interface MediaItemDao {
     @Query("SELECT * FROM media_item WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<String>): List<MediaItemEntity>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM media_item LIMIT 1)")
+    suspend fun hasItems(): Boolean
+
+    @Query("SELECT path FROM media_item WHERE isMediaStoreIndexed = 1 AND isTrashed = 0 AND path IN (:paths)")
+    suspend fun getIndexedPaths(paths: List<String>): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<MediaItemEntity>)
 

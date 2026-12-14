@@ -89,6 +89,7 @@ interface Trash {
 }
 
 enum class ShrinkTarget(val heightPx: Int, val label: String, val note: String) {
+    ORIGINAL(Int.MAX_VALUE, "Original resolution", "Preserves dimensions; quality still depends on the clip"),
     P1440(1440, "1440p HEVC", "Retains more detail from high-resolution footage"),
     P1080(1080, "1080p HEVC", "Balanced detail and size"),
     P720(720, "720p HEVC", "Smaller, with softer fine detail"),

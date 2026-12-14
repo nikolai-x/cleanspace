@@ -91,9 +91,17 @@ import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
+import com.cleanspace.platform.work.CleanSpaceWorkScheduler
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var notificationReviewId by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        notificationReviewId = intent.getStringExtra(CleanSpaceWorkScheduler.EXTRA_REVIEW_COMPRESSION)
+    }
+
     private val viewModel: CleanSpaceViewModel by viewModels()
 
     private var pendingTrashQueue: MutableList<android.content.IntentSender> = mutableListOf()
@@ -167,6 +175,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        notificationReviewId = intent.getStringExtra(CleanSpaceWorkScheduler.EXTRA_REVIEW_COMPRESSION)
+        intent.removeExtra(CleanSpaceWorkScheduler.EXTRA_REVIEW_COMPRESSION)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -175,6 +185,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             CleanSpaceTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
+                val requestedReview by viewModel.compressionReview.collectAsStateWithLifecycle()
                 val navController = rememberNavController()
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route ?: "home"
@@ -196,11 +207,17 @@ class MainActivity : ComponentActivity() {
                                     snackbarHostState.currentSnackbarData?.dismiss()
                                     val res = snackbarHostState.showSnackbar(
                                         message = event.message,
-                                        actionLabel = if (event.undoBatchId != null) "Undo" else null,
-                                        duration = if (event.undoBatchId != null) SnackbarDuration.Long else SnackbarDuration.Short
+                                        actionLabel = when {
+                                            event.undoBatchId != null -> "Undo"
+                                            event.reviewCompressionId != null -> "Review result"
+                                            else -> null
+                                        },
+                                        duration = if (event.undoBatchId != null || event.reviewCompressionId != null)
+                                            SnackbarDuration.Long else SnackbarDuration.Short
                                     )
-                                    if (res == SnackbarResult.ActionPerformed && event.undoBatchId != null) {
-                                        viewModel.undoBatch(event.undoBatchId)
+                                    if (res == SnackbarResult.ActionPerformed) {
+                                        event.undoBatchId?.let(viewModel::undoBatch)
+                                        event.reviewCompressionId?.let(viewModel::openCompressionReview)
                                     }
                                 }
                             }
@@ -251,6 +268,15 @@ class MainActivity : ComponentActivity() {
                     currentRoute != "trash" &&
                     !currentRoute.startsWith("compare/") &&
                     currentRoute != "compressions"
+
+                LaunchedEffect(notificationReviewId, state.settingsLoaded) {
+                    if (state.settingsLoaded) {
+                        notificationReviewId?.let { recordId ->
+                            viewModel.openCompressionReview(recordId)
+                            notificationReviewId = null
+                        }
+                    }
+                }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     CalmBackdrop()
@@ -550,6 +576,9 @@ class MainActivity : ComponentActivity() {
                                     composable("compressions") {
                                         CompressionsScreen(
                                             state = state,
+                                            requestedReviewId = requestedReview,
+                                            onReviewOpened = viewModel::clearCompressionReview,
+                                            onDiscardCompressedCopy = viewModel::discardCompressedCopy,
                                             onBack = { navController.popBackStack() },
                                             onCancelJob = viewModel::cancelCompressionJob,
                                             onCancelAllQueued = viewModel::cancelAllQueuedCompressions,

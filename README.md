@@ -12,9 +12,15 @@ On-device, privacy-first Android storage cleaner designed for fast, confident hu
 
 ## Video review
 
-Use the shrink control on a video in a set to make a smaller copy while reviewing what to keep or remove. The default caps the short edge at 1080p and never upscales. The 1440p option retains more detail on high-resolution footage, and 720p and 480p trade detail for size. The hardware encoder targets variable bitrate based on output pixel count and source frame rate. HDR is retained when the device supports it and may be tone-mapped to SDR on other devices.
+Use the shrink control on a video in a set. The default caps the short edge at 1080p without upscaling. High-resolution footage also offers 1440p and **Original resolution**. The settings dialog reads the actual frame rate when the video reports one. HEVC variable bitrate adjusts to output pixel count and source frame rate. HDR is retained on supported devices and may be tone-mapped to SDR on other devices.
 
-Open **Compressions** to compare the original and the smaller copy at the same playback position. Both views support full-screen playback. Once you are happy with the smaller copy, you can send the original to 30-day trash from the comparison.
+Completed copies are saved to **Movies/CleanSpace**. Use **Review result** on the completion message or tap the completion notification to compare the original and the smaller copy at the same playback position. Both views support full screen. Either copy can go to 30-day trash while the other copy passes the safety checks.
+
+## On-device checks
+
+On the same Android phone and media library, compare the previous APK and the new APK separately. Record median time to the first video results, time until a first scan finishes, time for an unchanged repeat scan, and frame timing while scrolling during analysis. With a debuggable build, Perfetto can capture the app's `CleanSpace scan`, `CleanSpace analyze library`, and `CleanSpace shrink video` trace sections.
+
+For export, use the same 1080p portrait clip, a 4K/60 HDR clip with motion, and an already-small clip. Compare export time, file size, and full-screen detail, motion, and colors at the same timestamps. Check first-scan results with and without all-files access, cancel an export, and check low storage and restricted source folders. Confirm the original can still be played after a failed export or after sending the smaller copy to trash.
 
 ## Cloud Builds (GitHub Actions)
 

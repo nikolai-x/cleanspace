@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +78,9 @@ import java.io.File
 @Composable
 fun CompressionsScreen(
     state: CleanSpaceUiState,
+    requestedReviewId: String?,
+    onReviewOpened: () -> Unit,
+    onDiscardCompressedCopy: (String) -> Unit,
     onBack: () -> Unit,
     onCancelJob: (String) -> Unit,
     onCancelAllQueued: () -> Unit,
@@ -93,6 +97,11 @@ fun CompressionsScreen(
     val history = state.compressedHistory
 
     var compareRecord by remember { mutableStateOf<CompressedVideoRecord?>(null) }
+    LaunchedEffect(requestedReviewId, history) {
+        val record = history.firstOrNull { it.id == requestedReviewId } ?: return@LaunchedEffect
+        compareRecord = record
+        onReviewOpened()
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -291,8 +300,11 @@ fun CompressionsScreen(
     }
 
     compareRecord?.let { record ->
-        val afterUri = record.outputUri.ifBlank {
-            if (record.outputPath.isNotBlank()) "file://${record.outputPath}" else ""
+        val outputTrash = state.activeTrash.firstOrNull {
+            it.itemId == record.outputItem?.id || (record.outputUri.isNotBlank() && it.uri == record.outputUri)
+        }
+        val afterUri = if (outputTrash != null) "" else record.outputUri.ifBlank {
+            if (record.outputPath.isNotBlank()) Uri.fromFile(File(record.outputPath)).toString() else ""
         }
         val trashEntry = state.activeTrash.firstOrNull { it.itemId == record.originalItemId }
         val beforeUri: String? = when {
@@ -304,8 +316,10 @@ fun CompressionsScreen(
         }
 
         val original = state.allItemsById[record.originalItemId]
-        val canTrashOriginal = record.originalItem != null && trashEntry == null &&
-            original != null && !original.isTrashed && !original.isFavorite &&
+        val canDiscardOutput = record.originalItem != null && outputTrash == null && trashEntry == null &&
+            original != null && !original.isTrashed && afterUri.isNotBlank()
+        val canTrashOriginal = canDiscardOutput &&
+            original != null && !original.isFavorite &&
             state.decisions[record.originalItemId]?.state != DecisionState.PROTECTED
 
         BeforeAfterVideoDialog(
@@ -318,7 +332,9 @@ fun CompressionsScreen(
             beforeUri = beforeUri,
             isHdrToneMapped = record.isHdrToneMapped,
             onTrashOriginal = if (canTrashOriginal) { { onTrashReviewedOriginal(record.id) } } else null,
-            onRestoreOriginal = trashEntry?.let { entry -> { onRestoreTrashEntry(entry.id) } },
+            onDiscardOutput = if (canDiscardOutput) { { onDiscardCompressedCopy(record.id) } } else null,
+            restoreLabel = if (outputTrash != null) "Restore smaller copy" else "Restore original",
+            onRestoreOriginal = (trashEntry ?: outputTrash)?.let { entry -> { onRestoreTrashEntry(entry.id) } },
             onDismiss = { compareRecord = null }
         )
     }

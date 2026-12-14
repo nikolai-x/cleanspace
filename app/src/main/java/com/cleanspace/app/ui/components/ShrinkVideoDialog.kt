@@ -29,11 +29,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +47,7 @@ import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.VideoCompressionEstimate
 import com.cleanspace.core.rules.VideoCompressionEstimator
+import com.cleanspace.platform.compressor.AndroidCompressor
 import java.util.Locale
 
 @Composable
@@ -55,13 +58,25 @@ fun ShrinkVideoDialog(
     onConfirmShrink: (ShrinkTarget) -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
-    val recommended = remember(video.id) { VideoCompressionEstimator.recommendedTarget(video) }
-    val estimates = remember(video.id) { VideoCompressionEstimator.estimateAllTargets(video) }
-    var chosen by remember(video.id) { mutableStateOf(recommended) }
-    val selectedEstimate = estimates.first { it.target == chosen }
+    val appContext = LocalContext.current.applicationContext
+    val compressor = remember(appContext) { AndroidCompressor(appContext) }
+    var inspected by remember(video) { mutableStateOf<Pair<MediaItem, Double?>?>(null) }
+    LaunchedEffect(video, compressor) {
+        inspected = compressor.readEstimateInput(video)
+    }
+    val source = inspected?.first ?: video
+    val measuredFps = inspected?.second
+    val checkingMetadata = inspected == null
+    val recommended = remember(source) { VideoCompressionEstimator.recommendedTarget(source) }
+    val estimates = remember(source, measuredFps) {
+        VideoCompressionEstimator.estimateAllTargets(source, measuredFps ?: 30.0)
+    }
+    var selectedTarget by remember(video.id) { mutableStateOf<ShrinkTarget?>(null) }
+    val selectedEstimate = estimates.firstOrNull { it.target == selectedTarget } ?: estimates.first { it.target == recommended }
+    val chosen = selectedEstimate.target
 
-    val resolutionTag = remember(video.id) {
-        val shortSide = minOf(video.width, video.height)
+    val resolutionTag = remember(source) {
+        val shortSide = minOf(source.width, source.height)
         when {
             shortSide >= 2160 -> "4K"
             shortSide >= 1440 -> "1440p"
@@ -102,7 +117,8 @@ fun ShrinkVideoDialog(
                         text = buildString {
                             append("Original: ${Formatters.formatBytes(video.sizeBytes)}")
                             resolutionTag?.let { append(" · $it") }
-                            if (video.durationMillis > 0L) append(" · ${Formatters.formatDuration(video.durationMillis)}")
+                            if (source.durationMillis > 0L) append(" · ${Formatters.formatDuration(source.durationMillis)}")
+                            measuredFps?.let { fps -> append(" / ${String.format(Locale.US, "%.0f", fps)} fps") }
                             selectedEstimate.originalBitrateMbps?.let {
                                 append(" · ${String.format(Locale.US, "%.1f", it)} Mbps")
                             }
@@ -117,12 +133,14 @@ fun ShrinkVideoDialog(
                         estimate = est,
                         isSelected = est.target == chosen,
                         isRecommended = est.target == recommended,
-                        onClick = { chosen = est.target }
+                        onClick = { selectedTarget = est.target }
                     )
                 }
 
                 Text(
-                    if (selectedEstimate.likelyWorthwhile) {
+                    if (checkingMetadata) {
+                        "Checking the video's frame rate..."
+                    } else if (selectedEstimate.likelyWorthwhile) {
                         "Estimated size ${Formatters.formatBytes(selectedEstimate.minOutputBytes)} to ${Formatters.formatBytes(selectedEstimate.maxOutputBytes)}."
                     } else {
                         "This setting may save very little. CleanSpace saves a copy only when it is at least 15% smaller."
@@ -140,6 +158,7 @@ fun ShrinkVideoDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirmShrink(chosen) },
+                enabled = !checkingMetadata,
                 shape = RoundedCornerShape(12.dp)
             ) {
                 val verb = if (isQueueBusy) "Add to queue" else "Shrink"
@@ -206,7 +225,8 @@ private fun ShrinkOptionCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("Up to ${estimate.target.label}", style = MaterialTheme.typography.titleSmall)
+                        val label = if (estimate.target == ShrinkTarget.ORIGINAL) estimate.target.label else "Up to ${estimate.target.label}"
+                        Text(label, style = MaterialTheme.typography.titleSmall)
                         if (isRecommended) {
                             CompactTag(
                                 text = "Default",

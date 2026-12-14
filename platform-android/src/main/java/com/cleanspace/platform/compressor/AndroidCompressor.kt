@@ -5,11 +5,11 @@ import android.content.Context
 import android.graphics.Matrix
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Environment
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
+import android.os.Trace
 import android.os.StatFs
 import android.provider.MediaStore
 import androidx.annotation.OptIn
@@ -37,6 +37,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.math.abs
@@ -56,38 +58,35 @@ class AndroidCompressor(private val context: Context) : Compressor {
         onProgress: (Float) -> Unit
     ): ShrinkResult = withContext(Dispatchers.IO) {
         var unfinishedOutput: File? = null
+        Trace.beginAsyncSection("CleanSpace shrink video", 1)
         try {
-            val srcFile = File(item.path)
-            val outputDir = srcFile.parentFile?.takeIf { it.exists() || it.mkdirs() }
-                ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
-            if (!outputDir.exists()) outputDir.mkdirs()
-
             val preFlight = inspectVideo(item)
             val source = item.copy(width = preFlight.width, height = preFlight.height, durationMillis = preFlight.durationMs)
-            val est = VideoCompressionEstimator.estimate(source, target, preFlight.fps)
-            val estimatedOutput = est.maxOutputBytes.coerceAtLeast(10L * 1024L * 1024L)
-            val requiredBytes = estimatedOutput + SAFETY_BUFFER_BYTES
-            val availableBytes = runCatching { StatFs(outputDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+            val videoBitrate = VideoCompressionEstimator.targetVideoBitrate(source, target, preFlight.fps)
+            val estimatedOutput = maxOf(
+                VideoCompressionEstimator.estimate(source, target, preFlight.fps).maxOutputBytes,
+                (videoBitrate.toLong() + 256_000L) * source.durationMillis / 8_000L,
+                10L * 1024L * 1024L
+            )
+            val outputDir = context.externalCacheDir ?: context.cacheDir
+            val requiredBytes = estimatedOutput * 2 + SAFETY_BUFFER_BYTES
+            val availableBytes = StatFs(outputDir.absolutePath).availableBytes
             if (availableBytes < requiredBytes) {
                 return@withContext ShrinkResult(
                     success = false,
                     originalBytes = item.sizeBytes,
-                    errorMessage = "Not enough free space (need ${(requiredBytes / (1024 * 1024))} MB free including 500 MB safety buffer)."
+                    errorMessage = "Not enough space to prepare and save a smaller copy (need about ${requiredBytes / (1024 * 1024)} MB free)."
                 )
             }
 
-            val baseName = srcFile.nameWithoutExtension.ifBlank { item.displayName.substringBeforeLast('.') }
-            val stem = "${baseName.take(100)}_${target.heightPx}p_hevc"
-            val outputFile = generateSequence(1) { it + 1 }
-                .map { File(outputDir, if (it == 1) "$stem.mp4" else "${stem}_$it.mp4") }
-                .first { it.createNewFile() }
+            val outputFile = File.createTempFile("shrink-", ".mp4", outputDir)
             unfinishedOutput = outputFile
 
             val transformError = runTransform(
                 inputUri = Uri.parse(item.uri),
                 outputPath = outputFile.absolutePath,
                 targetHeightPx = target.heightPx,
-                videoBitrate = VideoCompressionEstimator.targetVideoBitrate(source, target, preFlight.fps),
+                videoBitrate = videoBitrate,
                 onProgress = onProgress
             )
             if (transformError != null) {
@@ -108,28 +107,33 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 )
             }
 
-            // 5. Copy capture date & notify MediaStore
-            val dateToPreserve = item.dateTakenMillis ?: item.dateModifiedMillis
-            if (dateToPreserve > 0L) {
-                outputFile.setLastModified(dateToPreserve)
-            }
-            val scannedUri = scanAndApplyMetadata(outputFile, dateToPreserve)
-
             val outputInfo = inspectVideo(
                 item.copy(path = outputFile.absolutePath, uri = Uri.fromFile(outputFile).toString())
             )
-            unfinishedOutput = null
+            if (target == ShrinkTarget.ORIGINAL && source.width > 0 && source.height > 0 &&
+                (minOf(source.width, source.height) != minOf(outputInfo.width, outputInfo.height) ||
+                    maxOf(source.width, source.height) != maxOf(outputInfo.width, outputInfo.height))
+            ) {
+                return@withContext ShrinkResult(
+                    success = false,
+                    originalBytes = item.sizeBytes,
+                    errorMessage = "The phone's encoder could not keep the original dimensions. Try a smaller resolution."
+                )
+            }
+            val stem = item.displayName.substringBeforeLast('.').take(100)
+            val suffix = if (target == ShrinkTarget.ORIGINAL) "original_resolution" else "${target.heightPx}p"
+            val shrunkBytes = outputFile.length()
+            val savedUri = publishVideo(outputFile, "${stem}_${suffix}_hevc.mp4", item.dateTakenMillis ?: item.dateModifiedMillis)
             ShrinkResult(
                 success = true,
-                outputPath = outputFile.absolutePath,
-                outputUri = scannedUri?.toString() ?: Uri.fromFile(outputFile).toString(),
+                outputUri = savedUri.toString(),
                 originalBytes = item.sizeBytes,
-                shrunkBytes = outputFile.length(),
+                shrunkBytes = shrunkBytes,
                 isHdrToneMapped = preFlight.isHdr && !outputInfo.isHdr
             )
         } catch (ce: CancellationException) {
             throw ce
-        } catch (t: Throwable) {
+        } catch (t: Exception) {
             ShrinkResult(
                 success = false,
                 originalBytes = item.sizeBytes,
@@ -137,6 +141,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
             )
         } finally {
             unfinishedOutput?.delete()
+            Trace.endAsyncSection("CleanSpace shrink video", 1)
         }
     }
 
@@ -145,9 +150,16 @@ class AndroidCompressor(private val context: Context) : Compressor {
         val isHdr: Boolean,
         val width: Int,
         val height: Int,
-        val fps: Double = 30.0,
+        val measuredFps: Double? = null,
         val hasAudio: Boolean = false
-    )
+    ) {
+        val fps: Double get() = measuredFps ?: 30.0
+    }
+
+    suspend fun readEstimateInput(item: MediaItem): Pair<MediaItem, Double?> = withContext(Dispatchers.IO) {
+        val metadata = inspectVideo(item)
+        item.copy(width = metadata.width, height = metadata.height, durationMillis = metadata.durationMs) to metadata.measuredFps
+    }
 
     private fun inspectVideo(item: MediaItem): VideoPreFlight {
         val retriever = MediaMetadataRetriever()
@@ -163,7 +175,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
             val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
                 ?: item.height
             val frames = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toLongOrNull()
-            val fps = if (frames != null && frames > 0 && duration > 0) frames * 1000.0 / duration else 30.0
+            val fps = if (frames != null && frames > 0 && duration > 0) frames * 1000.0 / duration else null
             val transfer = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER)?.toIntOrNull()
             val isHdr = transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG
             val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
@@ -183,76 +195,87 @@ class AndroidCompressor(private val context: Context) : Compressor {
         videoBitrate: Int,
         onProgress: (Float) -> Unit
     ): String? = suspendCancellableCoroutine { cont ->
-        val mainHandler = Handler(Looper.getMainLooper())
-        mainHandler.post {
-            if (!cont.isActive) return@post
-            val encoderFactory = DefaultEncoderFactory.Builder(context)
-                .setRequestedVideoEncoderSettings(
-                    VideoEncoderSettings.Builder().setBitrate(videoBitrate).build()
-                )
-                .build()
-            val builder = Transformer.Builder(context)
-                .setVideoMimeType(MimeTypes.VIDEO_H265)
-                .setEncoderFactory(encoderFactory)
-            val progressHolder = ProgressHolder()
-            var finished = false
-
-            val listener = object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    finished = true
-                    onProgress(1f)
-                    if (cont.isActive) {
-                        val error = if (exportResult.videoMimeType == MimeTypes.VIDEO_H265) null
-                            else "This device could not export an HEVC copy with these settings."
-                        cont.resume(error)
-                    }
-                }
-
-                override fun onError(
-                    composition: Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException
-                ) {
-                    finished = true
-                    if (cont.isActive) cont.resume(exportException.localizedMessage ?: "Video shrinking failed")
-                }
-            }
-
-            val transformer = builder.addListener(listener).build()
-            val videoEffects = listOf(LimitVideoResolution(targetHeightPx))
-            val edited = EditedMediaItem.Builder(Media3Item.fromUri(inputUri))
-                .setEffects(Effects(emptyList(), videoEffects))
-                .build()
-
-            val compBuilder = Composition.Builder(
-                androidx.media3.transformer.EditedMediaItemSequence(edited)
-            ).setHdrMode(Composition.HDR_MODE_KEEP_HDR)
-
-            try {
-                transformer.start(compBuilder.build(), outputPath)
-            } catch (e: Exception) {
-                finished = true
-                if (cont.isActive) cont.resume(e.localizedMessage ?: "Could not start video shrinker")
+        val thread = HandlerThread("CleanSpace video export").apply { start() }
+        val exportHandler = Handler(thread.looper)
+        exportHandler.post {
+            if (!cont.isActive) {
+                thread.quitSafely()
                 return@post
             }
+            var finished = false
+            var transformer: Transformer? = null
 
-            val poller = object : Runnable {
-                override fun run() {
-                    if (finished) return
-                    val state = transformer.getProgress(progressHolder)
-                    if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                        onProgress(progressHolder.progress / 100f)
-                    }
-                    mainHandler.postDelayed(this, 400L)
-                }
+            fun finish(message: String?) {
+                if (finished) return
+                finished = true
+                exportHandler.removeCallbacksAndMessages(null)
+                thread.quitSafely()
+                if (cont.isActive) cont.resume(message)
             }
-            mainHandler.postDelayed(poller, 400L)
 
-            cont.invokeOnCancellation {
-                mainHandler.post {
-                    finished = true
-                    runCatching { transformer.cancel() }
+            try {
+                val encoderFactory = DefaultEncoderFactory.Builder(context)
+                    .setRequestedVideoEncoderSettings(
+                        VideoEncoderSettings.Builder().setBitrate(videoBitrate).build()
+                    )
+                    .build()
+                val listener = object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        finish(if (exportResult.videoMimeType == MimeTypes.VIDEO_H265) null
+                            else "This device could not export an HEVC copy with these settings.")
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException
+                    ) {
+                        finish(exportException.localizedMessage ?: "Video shrinking failed")
+                    }
                 }
+                val exporter = Transformer.Builder(context)
+                    .setVideoMimeType(MimeTypes.VIDEO_H265)
+                    .setLooper(thread.looper)
+                    .setEncoderFactory(encoderFactory)
+                    .addListener(listener)
+                    .build()
+                transformer = exporter
+                val effects = if (targetHeightPx == Int.MAX_VALUE) emptyList() else listOf(LimitVideoResolution(targetHeightPx))
+                val edited = EditedMediaItem.Builder(Media3Item.fromUri(inputUri))
+                    .setEffects(Effects(emptyList(), effects))
+                    .build()
+                val composition = Composition.Builder(
+                    androidx.media3.transformer.EditedMediaItemSequence(edited)
+                ).setHdrMode(Composition.HDR_MODE_KEEP_HDR).build()
+                exporter.start(composition, outputPath)
+
+                val progressHolder = ProgressHolder()
+                val poller = object : Runnable {
+                    override fun run() {
+                        if (finished || !cont.isActive) return
+                        try {
+                            if (exporter.getProgress(progressHolder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                                onProgress(progressHolder.progress / 100f)
+                            }
+                            exportHandler.postDelayed(this, 400L)
+                        } catch (error: Exception) {
+                            runCatching { exporter.cancel() }
+                            finish(error.localizedMessage ?: "Could not check export progress")
+                        }
+                    }
+                }
+                exportHandler.postDelayed(poller, 400L)
+                cont.invokeOnCancellation {
+                    exportHandler.post {
+                        finished = true
+                        exportHandler.removeCallbacks(poller)
+                        runCatching { exporter.cancel() }
+                        thread.quitSafely()
+                    }
+                }
+            } catch (error: Exception) {
+                runCatching { transformer?.cancel() }
+                finish(error.localizedMessage ?: "Could not start video shrinker")
             }
         }
     }
@@ -295,7 +318,13 @@ class AndroidCompressor(private val context: Context) : Compressor {
             } else if (source.durationMs > 0L && abs(outDuration - source.durationMs) > 1_000L) {
                 "Output duration differed by more than 1 second. Original kept."
             } else {
-                null
+                val frame = retriever.getScaledFrameAtTime(
+                    outDuration * 500L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 160, 160
+                )
+                if (frame == null) "Could not decode a frame from the smaller copy." else {
+                    frame.recycle()
+                    null
+                }
             }
         } catch (e: Exception) {
             "Output video could not be verified: ${e.localizedMessage}"
@@ -304,21 +333,39 @@ class AndroidCompressor(private val context: Context) : Compressor {
         }
     }
 
-    private suspend fun scanAndApplyMetadata(file: File, dateMillis: Long): Uri? =
-        suspendCancellableCoroutine { cont ->
-            MediaScannerConnection.scanFile(
-                context,
-                arrayOf(file.absolutePath),
-                arrayOf("video/mp4")
-            ) { _, uri ->
-                if (uri != null && dateMillis > 0L) {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Video.Media.DATE_TAKEN, dateMillis)
-                        put(MediaStore.Video.Media.DATE_MODIFIED, dateMillis / 1000L)
-                    }
-                    runCatching { context.contentResolver.update(uri, values, null, null) }
-                }
-                if (cont.isActive) cont.resume(uri)
-            }
+    private suspend fun publishVideo(file: File, name: String, dateTakenMillis: Long): Uri {
+        val resolver = context.contentResolver
+        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/CleanSpace/")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+            if (dateTakenMillis > 0) put(MediaStore.Video.Media.DATE_TAKEN, dateTakenMillis)
         }
+        val uri = resolver.insert(collection, values) ?: error("Could not create the smaller copy in Movies.")
+        var published = false
+        try {
+            val output = resolver.openOutputStream(uri, "w") ?: error("Could not write the smaller copy.")
+            output.use { dest ->
+                file.inputStream().use { source ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val size = source.read(buffer)
+                        if (size < 0) break
+                        dest.write(buffer, 0, size)
+                    }
+                }
+            }
+            coroutineContext.ensureActive()
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            check(resolver.update(uri, values, null, null) == 1) { "Could not finish saving the smaller copy." }
+            published = true
+            return uri
+        } finally {
+            if (!published) runCatching { resolver.delete(uri, null, null) }
+        }
+    }
 }

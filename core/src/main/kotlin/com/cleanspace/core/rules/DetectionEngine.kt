@@ -359,24 +359,14 @@ object DetectionEngine {
                 cameraHashes[cameraHashCount++] = h
             }
         }
-        val maxDist = t.nearIdenticalMaxDHashDistance
-
+        val matcher by lazy { CameraHashMatcher(cameraHashes, cameraHashCount, t.nearIdenticalMaxDHashDistance) }
         val result = mutableListOf<SuggestedItem>()
         for (item in eligibleItems) {
             val source = DateAndSourceRules.detectNonCameraSource(item) ?: continue
             val chips = mutableListOf("From $source")
             val itemHash = item.dHash
-            if (source == "WhatsApp Sent" && itemHash != null && cameraHashCount > 0) {
-                var hasCameraOriginal = false
-                for (i in 0 until cameraHashCount) {
-                    if (DateAndSourceRules.hammingDistance64(itemHash, cameraHashes[i]) <= maxDist) {
-                        hasCameraOriginal = true
-                        break
-                    }
-                }
-                if (hasCameraOriginal) {
-                    chips += "Original in Camera"
-                }
+            if (source == "WhatsApp Sent" && itemHash != null && matcher.matches(itemHash)) {
+                chips += "Original in Camera"
             }
             result += SuggestedItem(
                 item = item,
@@ -975,6 +965,59 @@ object DetectionEngine {
                     isDone = true
                 )
             }
+        }
+    }
+
+    private class CameraHashMatcher(
+        private val hashes: LongArray,
+        private val count: Int,
+        private val distance: Int
+    ) {
+        // With distance + 1 bands, at least one band must match exactly for a valid candidate.
+        private val bands = if (count >= 2_048 && distance in 4..8) {
+            val bandCount = distance + 1
+            List(bandCount) { index ->
+                val start = index * Long.SIZE_BITS / bandCount
+                val end = (index + 1) * Long.SIZE_BITS / bandCount
+                HashBand(hashes, count, start, end - start)
+            }
+        } else emptyList()
+
+        fun matches(query: Long): Boolean {
+            if (bands.isNotEmpty()) return bands.any { it.matches(query, distance) }
+            for (index in 0 until count) {
+                if (DateAndSourceRules.hammingDistance64(query, hashes[index]) <= distance) return true
+            }
+            return false
+        }
+    }
+
+    private class HashBand(
+        private val hashes: LongArray,
+        count: Int,
+        private val shift: Int,
+        width: Int
+    ) {
+        private val heads = IntArray(1 shl width) { -1 }
+        private val next = IntArray(count)
+
+        init {
+            for (index in 0 until count) {
+                val key = key(hashes[index])
+                next[index] = heads[key]
+                heads[key] = index
+            }
+        }
+
+        private fun key(hash: Long): Int = (hash ushr shift).toInt() and heads.lastIndex
+
+        fun matches(query: Long, distance: Int): Boolean {
+            var index = heads[key(query)]
+            while (index >= 0) {
+                if (DateAndSourceRules.hammingDistance64(query, hashes[index]) <= distance) return true
+                index = next[index]
+            }
+            return false
         }
     }
 

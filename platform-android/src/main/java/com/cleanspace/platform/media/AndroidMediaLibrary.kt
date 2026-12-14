@@ -32,46 +32,61 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         sinceEpochSeconds: Long,
         includeAllFiles: Boolean,
         includeHiddenFolders: Boolean
+    ): List<MediaItem> = scanIncremental(sinceEpochSeconds, includeAllFiles, includeHiddenFolders) {}
+        .map { addCameraMetadata(it) }
+
+    suspend fun scanIncremental(
+        sinceEpochSeconds: Long,
+        includeAllFiles: Boolean,
+        includeHiddenFolders: Boolean,
+        onEarlyItems: suspend (List<MediaItem>) -> Unit
     ): List<MediaItem> = withContext(Dispatchers.IO) {
         lastScanError = null
         val items = LinkedHashMap<String, MediaItem>()
+        val videos = queryMediaCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaType.VIDEO, sinceEpochSeconds)
+        videos.forEach { items[it.id] = it }
+        if (videos.isNotEmpty()) onEarlyItems(videos)
 
-        // 1. MediaStore Photos
-        queryMediaCollection(
-            collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            type = MediaType.PHOTO,
-            sinceEpochSeconds = sinceEpochSeconds
-        ).forEach { items[it.id] = it }
-
-        // 2. MediaStore Videos
-        queryMediaCollection(
-            collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            type = MediaType.VIDEO,
-            sinceEpochSeconds = sinceEpochSeconds
-        ).forEach { items[it.id] = it }
-
-        // 3. All-files scan (full flavor only, when MANAGE_EXTERNAL_STORAGE is granted)
+        // Collect paths before walking the filesystem to avoid indexing the same file twice.
+        val photos = queryMediaCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaType.PHOTO, sinceEpochSeconds)
+        photos.forEach { items[it.id] = it }
         if (includeAllFiles && Environment.isExternalStorageManager()) {
             val root = Environment.getExternalStorageDirectory()
-            if (root != null && root.exists()) {
+            if (root.exists()) {
+                val additions = LinkedHashMap<String, MediaItem>()
                 val existingPaths = items.values.mapNotNull { it.path.takeIf(String::isNotBlank) }.toHashSet()
-                scanFilesystem(
-                    root = root,
-                    existingPaths = existingPaths,
-                    includeHiddenFolders = includeHiddenFolders,
-                    sinceEpochMillis = sinceEpochSeconds * 1000L,
-                    out = items
-                )
+                scanFilesystem(root, existingPaths, includeHiddenFolders, sinceEpochSeconds * 1000L, additions)
+                items.putAll(additions)
+                val early = additions.values.filter { it.type != MediaType.PHOTO }
+                if (early.isNotEmpty()) onEarlyItems(early)
             }
         }
-
         items.values.toList()
+    }
+
+    suspend fun readPublishedVideo(uri: Uri): MediaItem? = withContext(Dispatchers.IO) {
+        if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY) return@withContext null
+        queryMediaCollection(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaType.VIDEO, 0,
+            itemUri = uri, recordScanError = false
+        ).singleOrNull()
+    }
+
+    suspend fun addCameraMetadata(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
+        if (item.type != MediaType.PHOTO || !item.isMediaStoreIndexed ||
+            DateAndSourceRules.isInCameraFolder(item.path) || isKnownFolderPath(item.path) ||
+            item.displayName.startsWith("screenshot", ignoreCase = true)
+        ) return@withContext item
+        val (make, model) = readExifCamera(Uri.parse(item.uri))
+        item.copy(cameraMake = make, cameraModel = model)
     }
 
     private fun queryMediaCollection(
         collection: Uri,
         type: MediaType,
-        sinceEpochSeconds: Long
+        sinceEpochSeconds: Long,
+        itemUri: Uri? = null,
+        recordScanError: Boolean = true
     ): List<MediaItem> {
         val result = mutableListOf<MediaItem>()
         val projection = mutableListOf(
@@ -101,14 +116,14 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
         runCatching {
             context.contentResolver.query(
-                collection,
+                itemUri ?: collection,
                 projection.toTypedArray(),
                 selection,
                 selectionArgs,
-                "${MediaStore.MediaColumns.SIZE} DESC"
+                null
             )?.use { cursor ->
                 val idIdx = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
-                if (idIdx < 0) return@use
+                check(idIdx >= 0) { "MediaStore did not return media IDs." }
                 val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                 val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
                 val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
@@ -126,7 +141,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idIdx)
-                    val uri = ContentUris.withAppendedId(collection, mediaId)
+                    val uri = itemUri ?: ContentUris.withAppendedId(collection, mediaId)
                     val rawName = if (nameIdx >= 0) cursor.getString(nameIdx) else null
                     val rawData = if (dataIdx >= 0) cursor.getString(dataIdx) else null
                     val relPath = if (relPathIdx >= 0) cursor.getString(relPathIdx) else null
@@ -150,16 +165,6 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                     val isFav = favIdx >= 0 && cursor.getInt(favIdx) == 1
                     val isTrashed = trashIdx >= 0 && cursor.getInt(trashIdx) == 1
 
-                    val needsExif = type == MediaType.PHOTO &&
-                        !DateAndSourceRules.isInCameraFolder(path) &&
-                        !isKnownFolderPath(path) &&
-                        !name.lowercase().startsWith("screenshot")
-                    val (make, model) = if (needsExif) {
-                        readExifCamera(uri)
-                    } else {
-                        null to null
-                    }
-
                     result += MediaItem(
                         id = "ms_${type.name.lowercase()}_$mediaId",
                         uri = uri.toString(),
@@ -173,17 +178,15 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                         width = width,
                         height = height,
                         durationMillis = duration,
-                        cameraMake = make,
-                        cameraModel = model,
                         isFavorite = isFav,
                         isTrashed = isTrashed,
                         isInHiddenFolder = false,
                         isMediaStoreIndexed = true
                     )
                 }
-            }
+            } ?: error("Android could not read the media collection.")
         }.onFailure { err ->
-            lastScanError = err.message ?: err.javaClass.simpleName
+            if (recordScanError) lastScanError = err.message ?: err.javaClass.simpleName
         }
         return result
     }
