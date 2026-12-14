@@ -22,6 +22,8 @@ data class ImageMetrics(
 
 data class VideoMetrics(
     val firstFrameDHash: Long?,
+    val midFrameDHash: Long? = null,
+    val endFrameDHash: Long? = null,
     val darkOrBlurryFrames: Int,
     val frameDiffMean: Double,
     val isShaky: Boolean
@@ -104,6 +106,8 @@ interface Compressor {
     suspend fun shrinkVideo(
         item: MediaItem,
         target: ShrinkTarget = ShrinkTarget.P1080,
+        trimStartMs: Long? = null,
+        trimEndMs: Long? = null,
         onProgress: (Float) -> Unit
     ): ShrinkResult
 }

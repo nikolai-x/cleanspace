@@ -118,6 +118,8 @@ data class MediaItem(
     val partialHash: String? = null,
     val fullSha256: String? = null,
     val dHash: Long? = null,
+    val videoMidDHash: Long? = null,
+    val videoEndDHash: Long? = null,
     val sharpness: Double? = null,
     val meanBrightness: Double? = null,
     val brightPixelRatio: Double? = null,

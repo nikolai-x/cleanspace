@@ -443,6 +443,7 @@ class MainActivity : ComponentActivity() {
                                             onClearDecision = viewModel::clearDecision,
                                             onShrinkVideo = viewModel::shrinkVideo,
                                             onShrinkVideosBatch = viewModel::shrinkVideosBatch,
+                                            onTrimVideo = viewModel::trimVideo,
                                             onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) },
                                             onOpenSetGroup = { c, gid -> viewModel.navigateTo(AppScreen.SetReview(c, gid)) }
                                         )
@@ -468,6 +469,7 @@ class MainActivity : ComponentActivity() {
                                             lastComparedGroupId = lastComparedGroupId,
                                             onConsumedComparedGroup = { lastComparedGroupId = null },
                                             state = state,
+                                            analyzer = viewModel.analyzer,
                                             onBack = {
                                                 adHocMomentGroup = null
                                                 activeCompareGroup = null
@@ -484,6 +486,13 @@ class MainActivity : ComponentActivity() {
                                                 activeCompareGroup = null
                                                 viewModel.jumpToCardFromCurrent(targetCard)
                                             },
+                                            onOpenVideoSets = {
+                                                val firstVideoGroup = viewModel.findGroupsForCard(CleanupCard.LARGE_VIDEOS).firstOrNull()
+                                                if (firstVideoGroup != null) {
+                                                    adHocMomentGroup = null
+                                                    viewModel.navigateTo(AppScreen.SetReview(CleanupCard.LARGE_VIDEOS, firstVideoGroup.id))
+                                                }
+                                            },
                                             onOpenCompare = { c, g ->
                                                 activeCompareGroup = g
                                                 viewModel.navigateTo(AppScreen.Compare(c, g.id))
@@ -491,6 +500,10 @@ class MainActivity : ComponentActivity() {
                                             onShrinkVideo = { item, target ->
                                                 viewModel.deselectAll(listOf(item.id))
                                                 viewModel.shrinkVideo(item, target)
+                                            },
+                                            onTrimVideo = { item, startMs, endMs, target ->
+                                                viewModel.deselectAll(listOf(item.id))
+                                                viewModel.trimVideo(item, startMs, endMs, target)
                                             },
                                             onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) },
                                             onConfirmSet = { g, rem ->

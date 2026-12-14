@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.InsertDriveFile
@@ -107,6 +108,7 @@ import com.cleanspace.app.ui.components.GuidedStepBanner
 import com.cleanspace.app.ui.components.LiveAnalysisBanner
 import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.components.ShrinkVideoDialog
+import com.cleanspace.app.ui.components.TrimVideoDialog
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.components.cardDependsOnDeepAnalysis
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
@@ -138,6 +140,7 @@ fun CardListScreen(
     onClearDecision: (String) -> Unit,
     onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
     onShrinkVideosBatch: (List<MediaItem>, ShrinkTarget?) -> Unit,
+    onTrimVideo: (MediaItem, Long, Long, ShrinkTarget) -> Unit,
     onOpenCompressions: () -> Unit,
     onOpenSetGroup: (CleanupCard, String) -> Unit
 ) {
@@ -155,6 +158,7 @@ fun CardListScreen(
     var protectDialogItem by remember { mutableStateOf<MediaItem?>(null) }
     var fullScreenItem by remember { mutableStateOf<MediaItem?>(null) }
     var shrinkDialogItem by remember { mutableStateOf<MediaItem?>(null) }
+    var trimDialogItem by remember { mutableStateOf<MediaItem?>(null) }
 
     val snap = state.snapshot
     val rawItems: List<SuggestedItem> = remember(snap, card, showSkippedOnly) {
@@ -544,50 +548,101 @@ fun CardListScreen(
                         }
                     }
 
-                    // Video takes section at top of Large Videos card
+                    // Similar videos & multiple takes section at top of Large Videos card
                     val takeGroups = snap?.videoTakeGroups.orEmpty()
                     if (card == CleanupCard.LARGE_VIDEOS && takeGroups.isNotEmpty()) {
                         item(key = "takes_hdr") {
-                            Text(
-                                "Multiple takes (compare side by side)",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "Similar videos (${takeGroups.size} set${if (takeGroups.size == 1) "" else "s"})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "Swipe through repeated clips, watch & keep the best take",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         items(takeGroups, key = { "take_${it.id}" }) { takeGroup ->
+                            val previewUris = remember(takeGroup.id, state.allItemsById) {
+                                takeGroup.members
+                                    .mapNotNull { state.allItemsById[it.itemId]?.uri }
+                                    .take(4)
+                            }
                             CleanCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(18.dp))
                                     .combinedClickable(onClick = { onOpenSetGroup(CleanupCard.LARGE_VIDEOS, takeGroup.id) })
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(takeGroup.title, style = MaterialTheme.typography.titleSmall)
-                                        Text(
-                                            takeGroup.subtitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(takeGroup.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                takeGroup.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                Formatters.formatBytes(takeGroup.totalReclaimableBytes),
+                                                fontWeight = FontWeight.Bold,
+                                                color = ext.success
+                                            )
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            Formatters.formatBytes(takeGroup.totalReclaimableBytes),
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Icon(
-                                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    if (previewUris.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            previewUris.forEach { uri ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(54.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    AsyncImage(
+                                                        model = Uri.parse(uri),
+                                                        contentDescription = null,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                    Icon(
+                                                        Icons.Default.PlayArrow,
+                                                        contentDescription = null,
+                                                        tint = Color.White.copy(alpha = 0.85f),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                            repeat((4 - previewUris.size).coerceAtLeast(0)) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -684,6 +739,10 @@ fun CardListScreen(
                                     onShrink = {
                                         if (state.compressionJobForItem(item.id) != null) onOpenCompressions()
                                         else shrinkDialogItem = item
+                                    },
+                                    onTrim = {
+                                        if (state.compressionJobForItem(item.id) != null) onOpenCompressions()
+                                        else trimDialogItem = item
                                     }
                                 )
                             }
@@ -725,7 +784,8 @@ fun CardListScreen(
             onDismiss = { fullScreenItem = null },
             onToggleSelect = { onToggleSelect(item.id) },
             onProtect = { onSetDecision(item, DecisionState.PROTECTED) },
-            onShrinkVideo = if (item.type == MediaType.VIDEO) { { shrinkDialogItem = item } } else null
+            onShrinkVideo = if (item.type == MediaType.VIDEO) { { shrinkDialogItem = item } } else null,
+            onTrimVideo = if (item.type == MediaType.VIDEO) { { trimDialogItem = item } } else null
         )
     }
 
@@ -738,6 +798,20 @@ fun CardListScreen(
             onConfirmShrink = { chosen ->
                 onShrinkVideo(video, chosen)
                 shrinkDialogItem = null
+            }
+        )
+    }
+
+    // Interactive Video Trim dialog with filmstrip, live preview & smart dead-ends suggestion
+    trimDialogItem?.let { video ->
+        TrimVideoDialog(
+            video = video,
+            analyzer = analyzer,
+            isQueueBusy = state.isCompressingOrQueued,
+            onDismiss = { trimDialogItem = null },
+            onConfirmTrim = { startMs, endMs, target ->
+                onTrimVideo(video, startMs, endMs, target)
+                trimDialogItem = null
             }
         )
     }
@@ -883,7 +957,8 @@ private fun SuggestedItemCard(
     onToggleSelect: () -> Unit,
     onLongPress: () -> Unit,
     onTapPreview: () -> Unit,
-    onShrink: () -> Unit
+    onShrink: () -> Unit,
+    onTrim: () -> Unit
 ) {
     val item = suggested.item
     val ext = CleanSpaceTheme.extended
@@ -968,33 +1043,45 @@ private fun SuggestedItemCard(
                 val quickEst = remember(item.id) {
                     VideoCompressionEstimator.estimate(item, VideoCompressionEstimator.recommendedTarget(item))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = onTapPreview,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(0.9f)
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Watch")
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Watch", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onTrim,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(0.85f)
+                    ) {
+                        Icon(Icons.Outlined.ContentCut, contentDescription = null, tint = ext.teal, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Trim", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = onShrink,
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.weight(1.25f)
                     ) {
                         Icon(
                             Icons.Default.Compress,
                             contentDescription = null,
                             tint = if (compressionJob != null) ext.purple else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text(
                             text = when (compressionJob?.status) {
-                                CompressionJobStatus.RUNNING -> "Compressing ${(compressionJob.progress * 100).toInt()}%"
-                                CompressionJobStatus.QUEUED -> "In queue"
-                                else -> if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Shrink"
+                                CompressionJobStatus.RUNNING -> "${(compressionJob.progress * 100).toInt()}%"
+                                CompressionJobStatus.QUEUED -> "Queued"
+                                else -> if (quickEst.likelyWorthwhile) "~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Shrink"
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

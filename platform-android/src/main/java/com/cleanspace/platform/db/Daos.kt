@@ -17,6 +17,8 @@ data class HashUpdate(
 data class VisualUpdate(
     val id: String,
     val dHash: Long?,
+    val videoMidDHash: Long? = null,
+    val videoEndDHash: Long? = null,
     val sharpness: Double? = null,
     val meanBrightness: Double? = null,
     val brightPixelRatio: Double? = null,
@@ -61,6 +63,15 @@ interface MediaItemDao {
     )
     suspend fun getPendingMediaAnalysis(limit: Int): List<MediaItemEntity>
 
+    @Query(
+        "SELECT * FROM media_item " +
+            "WHERE isTrashed = 0 AND type = 'VIDEO' AND analysisFailed = 0 " +
+            "AND dHash IS NOT NULL AND videoMidDHash IS NULL AND durationMillis >= 2000 " +
+            "ORDER BY sizeBytes DESC " +
+            "LIMIT :limit"
+    )
+    suspend fun getPendingVideoMultiHash(limit: Int): List<MediaItemEntity>
+
     @Query("SELECT COUNT(*) FROM media_item WHERE isTrashed = 0 AND dHash IS NULL AND analysisFailed = 0 AND type != 'FILE'")
     fun observePendingAnalysisCount(): Flow<Int>
 
@@ -78,7 +89,8 @@ interface MediaItemDao {
 
     @Query(
         "UPDATE media_item SET " +
-            "dHash = :dHash, sharpness = :sharpness, meanBrightness = :meanBrightness, " +
+            "dHash = :dHash, videoMidDHash = :videoMidDHash, videoEndDHash = :videoEndDHash, " +
+            "sharpness = :sharpness, meanBrightness = :meanBrightness, " +
             "brightPixelRatio = :brightPixelRatio, edgeDensity = :edgeDensity, " +
             "videoDarkOrBlurryFrames = :videoDarkOrBlurryFrames, videoFrameDiffMean = :videoFrameDiffMean, " +
             "videoIsShaky = :videoIsShaky, analysisFailed = :analysisFailed " +
@@ -87,6 +99,8 @@ interface MediaItemDao {
     suspend fun updateVisualMetrics(
         id: String,
         dHash: Long?,
+        videoMidDHash: Long?,
+        videoEndDHash: Long?,
         sharpness: Double?,
         meanBrightness: Double?,
         brightPixelRatio: Double?,
@@ -110,6 +124,8 @@ interface MediaItemDao {
             updateVisualMetrics(
                 id = u.id,
                 dHash = u.dHash,
+                videoMidDHash = u.videoMidDHash,
+                videoEndDHash = u.videoEndDHash,
                 sharpness = u.sharpness,
                 meanBrightness = u.meanBrightness,
                 brightPixelRatio = u.brightPixelRatio,

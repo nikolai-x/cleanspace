@@ -258,6 +258,8 @@ class ChargingAnalysisWorker(
                                         VisualUpdate(
                                             id = item.id,
                                             dHash = v.firstFrameDHash ?: 0L,
+                                            videoMidDHash = v.midFrameDHash ?: 0L,
+                                            videoEndDHash = v.endFrameDHash ?: 0L,
                                             videoDarkOrBlurryFrames = v.darkOrBlurryFrames,
                                             videoFrameDiffMean = v.frameDiffMean,
                                             videoIsShaky = v.isShaky
@@ -273,6 +275,44 @@ class ChargingAnalysisWorker(
                 }.awaitAll()
             }
             if (updates.isNotEmpty()) dao.applyVisualUpdates(updates)
+        }
+
+        // Step 2b: Lightweight backfill of multi-frame fingerprints for already-indexed videos
+        // so upgraded Similar Videos matching works on existing libraries without re-scanning photos.
+        while (!isStopped) {
+            val videoBatch = dao.getPendingVideoMultiHash(40).map { it.toCore() }
+            if (videoBatch.isEmpty()) break
+            val videoUpdates = coroutineScope {
+                videoBatch.map { item ->
+                    async(Dispatchers.IO) {
+                        videoPermits.withPermit {
+                            val v = analyzer.analyzeVideo(item)
+                            if (v != null) {
+                                VisualUpdate(
+                                    id = item.id,
+                                    dHash = v.firstFrameDHash ?: item.dHash ?: 0L,
+                                    videoMidDHash = v.midFrameDHash ?: 0L,
+                                    videoEndDHash = v.endFrameDHash ?: 0L,
+                                    videoDarkOrBlurryFrames = v.darkOrBlurryFrames,
+                                    videoFrameDiffMean = v.frameDiffMean,
+                                    videoIsShaky = v.isShaky
+                                )
+                            } else {
+                                VisualUpdate(
+                                    id = item.id,
+                                    dHash = item.dHash ?: 0L,
+                                    videoMidDHash = 0L,
+                                    videoEndDHash = 0L,
+                                    videoDarkOrBlurryFrames = item.videoDarkOrBlurryFrames,
+                                    videoFrameDiffMean = item.videoFrameDiffMean,
+                                    videoIsShaky = item.videoIsShaky
+                                )
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+            if (videoUpdates.isNotEmpty()) dao.applyVisualUpdates(videoUpdates)
         }
 
         return Result.success()
@@ -358,10 +398,11 @@ class VideoCompressionWorker(
             }.coerceAtLeast(1)
 
             store.markRunning(next.id)
+            val actionVerb = if (next.isTrim) "Trimming" else "Compressing"
             runCatching {
                 setForeground(
                     createCompressionForegroundInfo(
-                        title = "Compressing ${next.item.displayName}",
+                        title = "$actionVerb ${next.item.displayName}",
                         subtitle = "${next.targetLabel} · 0%" + if (queuedTotal > 1) " · ${queuedTotal - 1} more queued" else "",
                         progressPct = 0
                     )
@@ -372,7 +413,12 @@ class VideoCompressionWorker(
             val result = try {
                 coroutineScope {
                     val work = async {
-                        compressor.shrinkVideo(next.item, next.resolveTarget()) { progress ->
+                        compressor.shrinkVideo(
+                            item = next.item,
+                            target = next.resolveTarget(),
+                            trimStartMs = next.trimStartMs,
+                            trimEndMs = next.trimEndMs
+                        ) { progress ->
                             store.updateProgress(next.id, progress)
                             val pct = (progress * 100f).toInt().coerceIn(0, 100)
                             if (pct >= lastNotifiedPct + 3 || pct == 100) {
@@ -383,7 +429,7 @@ class VideoCompressionWorker(
                                     nm?.notify(
                                         1003,
                                         buildCompressionNotification(
-                                            title = "Compressing ${next.item.displayName}",
+                                            title = "$actionVerb ${next.item.displayName}",
                                             subtitle = sub,
                                             progressPct = pct
                                         )

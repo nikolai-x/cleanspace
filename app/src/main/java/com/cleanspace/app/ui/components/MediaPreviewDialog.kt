@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
@@ -164,6 +165,7 @@ fun MediaPreviewDialog(
     onToggleSelect: (() -> Unit)? = null,
     onProtect: (() -> Unit)? = null,
     onShrinkVideo: (() -> Unit)? = null,
+    onTrimVideo: (() -> Unit)? = null,
     isSetReview: Boolean = false
 ) {
     val context = LocalContext.current
@@ -378,6 +380,28 @@ fun MediaPreviewDialog(
                                     Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Open", maxLines = 1, softWrap = false)
+                                }
+                            }
+
+                            if (item.type == MediaType.VIDEO && onTrimVideo != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onTrimVideo()
+                                    },
+                                    shape = RoundedCornerShape(15.dp),
+                                    border = BorderStroke(1.dp, ext.glassBorderBright),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(0.85f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.Outlined.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Trim", maxLines = 1, softWrap = false)
                                 }
                             }
 

@@ -700,6 +700,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                         partialHash = old.partialHash,
                         fullSha256 = old.fullSha256,
                         dHash = old.dHash,
+                        videoMidDHash = old.videoMidDHash,
+                        videoEndDHash = old.videoEndDHash,
                         sharpness = old.sharpness,
                         meanBrightness = old.meanBrightness,
                         brightPixelRatio = old.brightPixelRatio,
@@ -1158,6 +1160,28 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             _events.tryEmit(UiEvent.Snackbar("Queued ${item.displayName} ($activeCount in compression queue)"))
         } else {
             _events.tryEmit(UiEvent.Snackbar("Compressing ${item.displayName} in background…"))
+        }
+        CleanSpaceWorkScheduler.enqueueVideoCompression(getApplication())
+    }
+
+    fun trimVideo(
+        item: MediaItem,
+        startMs: Long,
+        endMs: Long,
+        target: ShrinkTarget = ShrinkTarget.ORIGINAL
+    ) {
+        val wasBusy = compressionStore.queue.value.any {
+            it.status == CompressionJobStatus.RUNNING || it.status == CompressionJobStatus.QUEUED
+        }
+        val added = compressionStore.enqueueTrim(item, startMs, endMs, target)
+        if (added == null) {
+            _events.tryEmit(UiEvent.Snackbar("${item.displayName} is already in the video queue"))
+            return
+        }
+        if (wasBusy) {
+            _events.tryEmit(UiEvent.Snackbar("Queued trim for ${item.displayName}"))
+        } else {
+            _events.tryEmit(UiEvent.Snackbar("Trimming ${item.displayName} in background…"))
         }
         CleanSpaceWorkScheduler.enqueueVideoCompression(getApplication())
     }

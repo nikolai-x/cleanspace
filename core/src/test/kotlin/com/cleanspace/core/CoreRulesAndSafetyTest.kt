@@ -380,6 +380,66 @@ class CoreRulesAndSafetyTest {
         assertFalse("album" in similarIds)
     }
 
+    @Test
+    fun multiFrameSimilarVideosMatchesMidFramesAndRespectsFolderBoundary() {
+        val baseTime = 1_704_888_000_000L
+        val vid1 = MediaItem(
+            id = "v1",
+            uri = "content://media/v1",
+            path = "/storage/emulated/0/DCIM/Camera/VID_1.mp4",
+            displayName = "VID_1.mp4",
+            mimeType = "video/mp4",
+            type = MediaType.VIDEO,
+            sizeBytes = 90_000_000L,
+            dateTakenMillis = baseTime,
+            dateModifiedMillis = baseTime,
+            width = 1920,
+            height = 1080,
+            durationMillis = 20_000L,
+            dHash = 0x0F0F0F0F0F0F0F0FL, // Different opening frame
+            videoMidDHash = 0x123456789ABCDEF0L, // Same mid-scene!
+            videoEndDHash = 0x1111111111111111L,
+            videoIsShaky = true
+        )
+        val vid2 = MediaItem(
+            id = "v2",
+            uri = "content://media/v2",
+            path = "/storage/emulated/0/DCIM/Camera/VID_2.mp4",
+            displayName = "VID_2.mp4",
+            mimeType = "video/mp4",
+            type = MediaType.VIDEO,
+            sizeBytes = 110_000_000L,
+            dateTakenMillis = baseTime + 20 * 60_000L, // 20 min later (within 30-min session)
+            dateModifiedMillis = baseTime + 20 * 60_000L,
+            width = 3840,
+            height = 2160,
+            durationMillis = 25_000L,
+            dHash = -1L, // Completely different opening frame
+            videoMidDHash = 0x123456789ABCDEF3L, // Hamming distance 2 from vid1 midHash!
+            videoEndDHash = 0x2222222222222222L,
+            videoIsShaky = false
+        )
+        val vidOtherFolder = vid2.copy(
+            id = "v_other",
+            path = "/storage/emulated/0/Movies/Saved/VID_2.mp4"
+        )
+
+        val snap = DetectionEngine.analyzeLibrary(
+            allItems = listOf(vid1, vid2, vidOtherFolder),
+            decisions = emptyMap(),
+            doneMonths = emptySet(),
+            appUsage = emptyList(),
+            includeCrossFolderDuplicates = false,
+            nowMillis = nowMillis
+        )
+
+        assertEquals(1, snap.videoTakeGroups.size)
+        val group = snap.videoTakeGroups.single()
+        assertEquals(setOf("v1", "v2"), group.members.map { it.itemId }.toSet())
+        // Clean 4K non-shaky take should be ranked #1 (suggestedKeep)
+        assertEquals("v2", group.members.first { it.suggestedKeep }.itemId)
+    }
+
     private fun photo(
         id: String,
         path: String,

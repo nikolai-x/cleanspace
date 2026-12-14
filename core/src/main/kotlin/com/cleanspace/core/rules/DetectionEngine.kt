@@ -90,8 +90,12 @@ object DetectionEngine {
                 !DateAndSourceRules.isRecentExcluded(item, nowMillis, t.recentExcludeDays)
         }
 
-        // 2. Large videos + video takes
-        val (largeVideos, videoTakeGroups) = detectLargeVideosAndTakes(nonRecentEligible, t)
+        // 2. Large videos + similar videos / multiple takes
+        val (largeVideos, videoTakeGroups) = detectLargeVideosAndTakes(
+            eligibleItems = nonRecentEligible,
+            t = t,
+            includeCrossFolderDuplicates = includeCrossFolderDuplicates
+        )
 
         // 3. Biggest apps (full flavor only)
         val rankedApps = if (isFullFlavor) classifyApps(appUsage, nowMillis, t) else emptyList()
@@ -232,12 +236,16 @@ object DetectionEngine {
     }
 
     /**
-     * Card 2: Large videos (>= threshold) and multiple takes (within 10 min & first-frame dHash <= 14).
+     * Card 2: Large videos (>= threshold) and similar videos / multiple takes.
+     * Matches clips recorded in the same session (up to 30 min apart) using multi-frame visual
+     * fingerprints (start / middle / end dHashes), so clips still match even when the opening
+     * frame pans or starts slightly differently. Respects cross-folder protection.
      * Nothing starts pre-selected.
      */
     fun detectLargeVideosAndTakes(
         eligibleItems: List<MediaItem>,
-        t: DetectionThresholds
+        t: DetectionThresholds,
+        includeCrossFolderDuplicates: Boolean = true
     ): Pair<List<SuggestedItem>, List<ItemGroup>> {
         val videos = eligibleItems
             .filter { it.type == MediaType.VIDEO }
@@ -260,41 +268,85 @@ object DetectionEngine {
                 )
             }
 
-        // Multiple takes: videos within 10 min with similar first-frame dHash
+        // Similar videos / multiple takes: multi-frame dHash matching within a 30-min session
         val sortedByTime = videos.sortedBy { DateAndSourceRules.effectiveDateMillis(it) }
         val takeGroups = mutableListOf<ItemGroup>()
         val used = mutableSetOf<String>()
-        val maxGapMs = t.videoTakeMaxGapSeconds * 1000L
+        val maxGapMs = maxOf(t.videoTakeMaxGapSeconds, 1800) * 1000L // 30 minutes
+        val quickRetakeGapMs = 90_000L
+
+        fun videoHashes(v: MediaItem): List<Long> = listOfNotNull(
+            v.dHash?.takeIf { it != 0L },
+            v.videoMidDHash?.takeIf { it != 0L },
+            v.videoEndDHash?.takeIf { it != 0L }
+        )
+
+        fun minVideoHashDistance(aHashes: List<Long>, bHashes: List<Long>): Int {
+            var best = Int.MAX_VALUE
+            for (ah in aHashes) {
+                for (bh in bHashes) {
+                    val d = DateAndSourceRules.hammingDistance64(ah, bh)
+                    if (d < best) best = d
+                }
+            }
+            return best
+        }
 
         for (i in sortedByTime.indices) {
             val anchor = sortedByTime[i]
             if (anchor.id in used) continue
-            val anchorHash = anchor.dHash ?: continue
+            val anchorHashes = videoHashes(anchor)
+            if (anchorHashes.isEmpty()) continue
             val anchorTime = DateAndSourceRules.effectiveDateMillis(anchor)
+            val anchorFolder = anchor.folderPath.replace('\\', '/').trimEnd('/').lowercase()
 
             val cluster = mutableListOf(anchor)
             for (j in (i + 1) until sortedByTime.size) {
                 val candidate = sortedByTime[j]
                 if (candidate.id in used) continue
                 val candTime = DateAndSourceRules.effectiveDateMillis(candidate)
-                if (candTime - anchorTime > maxGapMs) break
-                val candHash = candidate.dHash ?: continue
-                if (DateAndSourceRules.hammingDistance64(anchorHash, candHash) <= t.videoTakeMaxDHashDistance) {
+                val gap = candTime - anchorTime
+                if (gap > maxGapMs) break
+
+                if (!includeCrossFolderDuplicates) {
+                    val candFolder = candidate.folderPath.replace('\\', '/').trimEnd('/').lowercase()
+                    if (candFolder != anchorFolder) continue
+                }
+
+                val candHashes = videoHashes(candidate)
+                if (candHashes.isEmpty()) continue
+                val dist = minVideoHashDistance(anchorHashes, candHashes)
+                val maxDist = if (gap <= quickRetakeGapMs) t.videoTakeMaxDHashDistance + 4 else t.videoTakeMaxDHashDistance
+                if (dist <= maxDist) {
                     cluster += candidate
                 }
             }
             if (cluster.size >= 2) {
                 cluster.forEach { used += it.id }
-                val ordered = cluster.sortedByDescending { it.durationMillis }
+                // Rank best take: clean (not shaky / dark) first, then higher resolution, then longer duration
+                val ordered = cluster.sortedWith(
+                    compareByDescending<MediaItem> { !it.videoIsShaky && (it.videoDarkOrBlurryFrames ?: 0) < t.darkOrBlurryVideoMinFrames }
+                        .thenByDescending { it.width.toLong() * it.height.toLong() }
+                        .thenByDescending { it.durationMillis }
+                        .thenByDescending { it.sizeBytes }
+                )
                 val groupId = "takes_${ordered.first().id}"
                 val members = ordered.mapIndexed { idx, v ->
+                    val chips = buildList {
+                        if (idx == 0) add("★ Best take") else add("Similar clip ${idx + 1}")
+                        if (v.width >= 3840 || v.height >= 3840) add("4K")
+                        else if (v.width >= 1920 || v.height >= 1920) add("1080p")
+                        if (v.durationMillis >= 1000L) add("${v.durationMillis / 1000L} s")
+                        val mb = v.sizeBytes / MB
+                        if (mb > 0L) add("$mb MB")
+                    }
                     GroupMember(
                         groupId = groupId,
                         itemId = v.id,
                         rank = idx,
                         suggestedKeep = idx == 0,
                         preSelectedRemove = false,
-                        chips = listOf("Take ${idx + 1}", "${v.sizeBytes / MB} MB")
+                        chips = chips
                     )
                 }
                 val reclaimable = ordered.drop(1).sumOf { it.sizeBytes }
@@ -302,8 +354,8 @@ object DetectionEngine {
                     id = groupId,
                     kind = GroupKind.VIDEO_TAKES,
                     card = CleanupCard.LARGE_VIDEOS,
-                    title = "${ordered.size} video takes",
-                    subtitle = ordered.first().displayName,
+                    title = "${ordered.size} similar videos",
+                    subtitle = DateAndSourceRules.epochMillisToYearMonth(anchorTime).label + " · " + ordered.first().displayName,
                     members = members,
                     totalReclaimableBytes = reclaimable,
                     preSelectedBytes = 0L

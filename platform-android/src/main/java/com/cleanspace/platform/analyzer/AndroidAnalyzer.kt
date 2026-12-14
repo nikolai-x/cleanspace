@@ -178,7 +178,9 @@ class AndroidAnalyzer(private val context: Context) : Analyzer {
                 if (canSkipPhaseB) {
                     val approxMeanDiff = (diff02 + diff24) / 2.0
                     return@withContext VideoMetrics(
-                        firstFrameDHash = phaseASamples.first().dHash,
+                        firstFrameDHash = s0?.dHash ?: phaseASamples.first().dHash,
+                        midFrameDHash = s2?.dHash,
+                        endFrameDHash = s4?.dHash,
                         darkOrBlurryFrames = 0,
                         frameDiffMean = approxMeanDiff,
                         isShaky = false
@@ -193,7 +195,9 @@ class AndroidAnalyzer(private val context: Context) : Analyzer {
                 val ordered = results.filterNotNull()
                 if (ordered.isEmpty()) return@withContext null
 
-                val firstHash = ordered.first().dHash
+                val firstHash = results[0]?.dHash ?: ordered.first().dHash
+                val midHash = results[2]?.dHash ?: results[3]?.dHash
+                val endHash = results[4]?.dHash ?: results[5]?.dHash
                 var darkOrBlurry = 0
                 var sumDiff = 0.0
                 var diffCount = 0
@@ -213,6 +217,8 @@ class AndroidAnalyzer(private val context: Context) : Analyzer {
 
                 VideoMetrics(
                     firstFrameDHash = firstHash,
+                    midFrameDHash = midHash,
+                    endFrameDHash = endHash,
                     darkOrBlurryFrames = darkOrBlurry,
                     frameDiffMean = meanDiff,
                     isShaky = isShaky
@@ -266,6 +272,83 @@ class AndroidAnalyzer(private val context: Context) : Analyzer {
                 result
             }
         }
+    }
+
+    /**
+     * On-demand helper (only runs for the single video the user opens in TrimVideoDialog):
+     * samples up to 10 lightweight frames to detect clearly dark/blurry/pocket or completely
+     * static footage at the start or end of a clip (>= 10 s), returning an optional suggested
+     * [startMs, endMs] range only when it cleanly trims >= 2 s and >= 15% of the video.
+     */
+    suspend fun suggestSmartTrimRange(item: MediaItem): Pair<Long, Long>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                setDataSource(retriever, item)
+                val durationMs = item.durationMillis.takeIf { it > 0L }
+                    ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                    ?: 0L
+                if (durationMs < 10_000L) return@withContext null
+
+                val sampleCount = 10
+                val timesMs = LongArray(sampleCount) { i ->
+                    ((durationMs * i) / (sampleCount - 1)).coerceIn(0L, durationMs)
+                }
+                val isBad = BooleanArray(sampleCount)
+                val lumas = arrayOfNulls<IntArray>(sampleCount)
+
+                for (i in 0 until sampleCount) {
+                    val frame = retriever.getScaledFrameAtTime(
+                        timesMs[i] * 1000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        160,
+                        160
+                    ) ?: continue
+                    val computed = try {
+                        computeBitmapMetrics(frame, needLumaGrid32 = true)
+                    } finally {
+                        frame.recycle()
+                    }
+                    isBad[i] = computed.metrics.meanBrightness < 28.0 || computed.metrics.sharpness < 18.0
+                    lumas[i] = computed.lumaGrid32
+                }
+
+                // Mark trailing/leading completely frozen frames (diff <= 1.2) as dead ends too
+                val isStaticHead = BooleanArray(sampleCount)
+                for (i in 0 until sampleCount - 1) {
+                    val a = lumas[i]; val b = lumas[i + 1]
+                    if (a != null && b != null && meanAbsDiff(a, b) <= 1.2) {
+                        isStaticHead[i] = true
+                    } else break
+                }
+                val isStaticTail = BooleanArray(sampleCount)
+                for (i in (sampleCount - 1) downTo 1) {
+                    val a = lumas[i]; val b = lumas[i - 1]
+                    if (a != null && b != null && meanAbsDiff(a, b) <= 1.2) {
+                        isStaticTail[i] = true
+                    } else break
+                }
+
+                var startIdx = 0
+                while (startIdx < sampleCount - 2 && (isBad[startIdx] || isStaticHead[startIdx])) {
+                    startIdx++
+                }
+                var endIdx = sampleCount - 1
+                while (endIdx > startIdx + 1 && (isBad[endIdx] || isStaticTail[endIdx])) {
+                    endIdx--
+                }
+
+                val startMs = timesMs[startIdx]
+                val endMs = timesMs[endIdx]
+                val keptMs = endMs - startMs
+                val trimmedMs = durationMs - keptMs
+                if (keptMs >= 3_000L && trimmedMs >= 2_000L && (trimmedMs * 100L / durationMs) >= 15L) {
+                    startMs to endMs
+                } else null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.getOrNull()
     }
 
     private data class ComputedBitmapResult(

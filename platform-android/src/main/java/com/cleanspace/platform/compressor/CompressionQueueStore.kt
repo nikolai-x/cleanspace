@@ -31,6 +31,8 @@ data class CompressionJobRecord(
     val targetHeightPx: Int,
     val targetLabel: String,
     val estimatedSavedBytes: Long,
+    val trimStartMs: Long? = null,
+    val trimEndMs: Long? = null,
     val status: CompressionJobStatus = CompressionJobStatus.QUEUED,
     val progress: Float = 0f,
     val originalBytes: Long = item.sizeBytes,
@@ -44,6 +46,9 @@ data class CompressionJobRecord(
 ) {
     val target: ShrinkTarget
         get() = resolveTarget()
+
+    val isTrim: Boolean
+        get() = trimStartMs != null && trimEndMs != null && trimEndMs > trimStartMs
 
     fun resolveTarget(): ShrinkTarget =
         ShrinkTarget.entries.firstOrNull { it.heightPx == targetHeightPx } ?: ShrinkTarget.P1080
@@ -124,6 +129,51 @@ class CompressionQueueStore private constructor(private val appContext: Context)
         _queue.update { it + job }
         persistQueue()
         return job
+    }
+
+    fun enqueueTrim(
+        item: MediaItem,
+        startMs: Long,
+        endMs: Long,
+        target: ShrinkTarget
+    ): CompressionJobRecord? {
+        val alreadyActive = _queue.value.any {
+            it.item.id == item.id &&
+                (it.status == CompressionJobStatus.QUEUED || it.status == CompressionJobStatus.RUNNING)
+        }
+        if (alreadyActive) return null
+
+        val keptMs = (endMs - startMs).coerceAtLeast(500L)
+        val trimmedSource = item.copy(durationMillis = keptMs)
+        val ratio = if (item.durationMillis > 0L) {
+            (keptMs.toDouble() / item.durationMillis.toDouble()).coerceIn(0.05, 1.0)
+        } else 0.7
+        val estOutBytes = if (target == ShrinkTarget.ORIGINAL) {
+            (item.sizeBytes * ratio * 0.85).toLong()
+        } else {
+            VideoCompressionEstimator.estimate(trimmedSource, target).estimatedOutputBytes
+        }
+        val estSaved = (item.sizeBytes - estOutBytes).coerceAtLeast(0L)
+        val rangeLabel = "${formatClockShort(startMs)}–${formatClockShort(endMs)}"
+        val label = if (target == ShrinkTarget.ORIGINAL) "Trim $rangeLabel" else "Trim $rangeLabel · ${target.label}"
+
+        val job = CompressionJobRecord(
+            id = "trm_${UUID.randomUUID().toString().take(8)}",
+            item = item,
+            targetHeightPx = target.heightPx,
+            targetLabel = label,
+            estimatedSavedBytes = estSaved,
+            trimStartMs = startMs,
+            trimEndMs = endMs
+        )
+        _queue.update { it + job }
+        persistQueue()
+        return job
+    }
+
+    private fun formatClockShort(ms: Long): String {
+        val sec = (ms / 1000L).coerceAtLeast(0L)
+        return "%d:%02d".format(sec / 60L, sec % 60L)
     }
 
     fun enqueueBatch(items: List<MediaItem>, target: ShrinkTarget? = null): List<CompressionJobRecord> {

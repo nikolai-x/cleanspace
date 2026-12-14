@@ -57,6 +57,8 @@ class AndroidCompressor(private val context: Context) : Compressor {
     override suspend fun shrinkVideo(
         item: MediaItem,
         target: ShrinkTarget,
+        trimStartMs: Long?,
+        trimEndMs: Long?,
         onProgress: (Float) -> Unit
     ): ShrinkResult = withContext(Dispatchers.IO) {
         var unfinishedOutput: File? = null
@@ -64,10 +66,18 @@ class AndroidCompressor(private val context: Context) : Compressor {
         try {
             val preFlight = inspectVideo(item, includeCaptureMetadata = true)
             val source = item.copy(width = preFlight.width, height = preFlight.height, durationMillis = preFlight.durationMs)
+            val safeTrimRange = if (trimStartMs != null && trimEndMs != null && preFlight.durationMs > 0L) {
+                val start = trimStartMs.coerceIn(0L, preFlight.durationMs)
+                val end = trimEndMs.coerceIn(start, preFlight.durationMs)
+                if (end - start >= 500L && (preFlight.durationMs - (end - start)) >= 500L) start to end else null
+            } else null
+            val isTrimmed = safeTrimRange != null
+            val expectedDurationMs = safeTrimRange?.let { (s, e) -> e - s } ?: preFlight.durationMs
+
             val videoBitrate = VideoCompressionEstimator.targetVideoBitrate(source, target, preFlight.fps)
             val estimatedOutput = maxOf(
                 VideoCompressionEstimator.estimate(source, target, preFlight.fps).maxOutputBytes,
-                (videoBitrate.toLong() + 256_000L) * source.durationMillis / 8_000L,
+                (videoBitrate.toLong() + 256_000L) * expectedDurationMs / 8_000L,
                 10L * 1024L * 1024L
             )
             val outputDir = context.externalCacheDir ?: context.cacheDir
@@ -90,6 +100,8 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 targetHeightPx = target.heightPx,
                 videoBitrate = videoBitrate,
                 captureMetadata = preFlight.captureMetadata,
+                trimStartMs = safeTrimRange?.first,
+                trimEndMs = safeTrimRange?.second,
                 onProgress = onProgress
             )
             if (transformError != null) {
@@ -100,8 +112,14 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 )
             }
 
-            // 4. Verify output plays, duration within +-1s, and meaningful size reduction (at least 15%)
-            val verification = verifyOutput(outputFile, preFlight, item.sizeBytes)
+            // 4. Verify output plays, duration matches (full or trimmed), and saves space
+            val verification = verifyOutput(
+                outputFile = outputFile,
+                source = preFlight,
+                originalBytes = item.sizeBytes,
+                expectedDurationMs = expectedDurationMs,
+                isTrimmed = isTrimmed
+            )
             if (verification != null) {
                 return@withContext ShrinkResult(
                     success = false,
@@ -142,11 +160,16 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 )
             }
             val stem = item.displayName.substringBeforeLast('.').take(100)
-            val suffix = if (target == ShrinkTarget.ORIGINAL) "original_resolution" else "${target.heightPx}p"
+            val suffix = when {
+                isTrimmed && target == ShrinkTarget.ORIGINAL -> "trimmed"
+                isTrimmed -> "trimmed_${target.heightPx}p_hevc"
+                target == ShrinkTarget.ORIGINAL -> "original_resolution_hevc"
+                else -> "${target.heightPx}p_hevc"
+            }
             val shrunkBytes = outputFile.length()
             val savedUri = AndroidMediaLibrary(context).saveCompressedVideo(
                 file = outputFile,
-                name = "${stem}_${suffix}_hevc.mp4",
+                name = "${stem}_${suffix}.mp4",
                 dateTakenMillis = preFlight.captureMetadata?.recordedAtMillis ?: item.dateTakenMillis ?: item.dateModifiedMillis,
                 isFavorite = item.isFavorite
             )
@@ -260,6 +283,8 @@ class AndroidCompressor(private val context: Context) : Compressor {
         targetHeightPx: Int,
         videoBitrate: Int,
         captureMetadata: CaptureMetadata?,
+        trimStartMs: Long? = null,
+        trimEndMs: Long? = null,
         onProgress: (Float) -> Unit
     ): String? = suspendCancellableCoroutine { cont ->
         val thread = HandlerThread("CleanSpace video export").apply { start() }
@@ -311,7 +336,16 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 val exporter = transformerBuilder.build()
                 transformer = exporter
                 val effects = if (targetHeightPx == Int.MAX_VALUE) emptyList() else listOf(LimitVideoResolution(targetHeightPx))
-                val edited = EditedMediaItem.Builder(Media3Item.fromUri(inputUri))
+                val media3ItemBuilder = Media3Item.Builder().setUri(inputUri)
+                if (trimStartMs != null && trimEndMs != null && trimEndMs > trimStartMs) {
+                    media3ItemBuilder.setClippingConfiguration(
+                        Media3Item.ClippingConfiguration.Builder()
+                            .setStartPositionMs(trimStartMs)
+                            .setEndPositionMs(trimEndMs)
+                            .build()
+                    )
+                }
+                val edited = EditedMediaItem.Builder(media3ItemBuilder.build())
                     .setEffects(Effects(emptyList(), effects))
                     .build()
                 val composition = Composition.Builder(
@@ -397,12 +431,24 @@ class AndroidCompressor(private val context: Context) : Compressor {
             checkNotNull(presentation).getMatrix(presentationTimeUs)
     }
 
-    private fun verifyOutput(outputFile: File, source: VideoPreFlight, originalBytes: Long): String? {
+    private fun verifyOutput(
+        outputFile: File,
+        source: VideoPreFlight,
+        originalBytes: Long,
+        expectedDurationMs: Long,
+        isTrimmed: Boolean
+    ): String? {
         if (!outputFile.exists() || outputFile.length() == 0L) {
             return "Output file was not created."
         }
-        if (originalBytes > 0L && outputFile.length() > (originalBytes * MAX_SAVED_RATIO).toLong()) {
-            return "Shrunk file did not save enough space (<15% reduction). Original kept."
+        if (originalBytes > 0L) {
+            if (isTrimmed) {
+                if (outputFile.length() >= originalBytes) {
+                    return "Trimmed video was not smaller than the original. Original kept."
+                }
+            } else if (outputFile.length() > (originalBytes * MAX_SAVED_RATIO).toLong()) {
+                return "Shrunk file did not save enough space (<15% reduction). Original kept."
+            }
         }
         val retriever = MediaMetadataRetriever()
         return try {
@@ -410,12 +456,13 @@ class AndroidCompressor(private val context: Context) : Compressor {
             val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
             val outDuration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+            val allowedDurationDelta = if (isTrimmed) 1_800L else 1_000L
             if (hasVideo != "yes") {
                 "Output video track verification failed."
             } else if (source.hasAudio && !hasAudio) {
                 "Output audio track verification failed."
-            } else if (source.durationMs > 0L && abs(outDuration - source.durationMs) > 1_000L) {
-                "Output duration differed by more than 1 second. Original kept."
+            } else if (expectedDurationMs > 0L && abs(outDuration - expectedDurationMs) > allowedDurationDelta) {
+                "Output duration did not match expected length. Original kept."
             } else {
                 val frame = retriever.getScaledFrameAtTime(
                     outDuration * 500L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 160, 160

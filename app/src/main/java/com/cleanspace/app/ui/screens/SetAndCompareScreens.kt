@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Forum
@@ -93,6 +94,7 @@ import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.GuidedStepBanner
 import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.components.ShrinkVideoDialog
+import com.cleanspace.app.ui.components.TrimVideoDialog
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
@@ -104,6 +106,7 @@ import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.VideoCompressionEstimator
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.safety.SafetyEngine
+import com.cleanspace.platform.analyzer.AndroidAnalyzer
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,11 +119,14 @@ fun SetReviewScreen(
     lastComparedGroupId: String?,
     onConsumedComparedGroup: () -> Unit,
     state: CleanSpaceUiState,
+    analyzer: AndroidAnalyzer,
     onBack: () -> Unit,
     onNextGuidedStep: () -> Unit,
     onJumpToCard: (CleanupCard) -> Unit,
+    onOpenVideoSets: (() -> Unit)? = null,
     onOpenCompare: (CleanupCard, ItemGroup) -> Unit,
     onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
+    onTrimVideo: (MediaItem, Long, Long, ShrinkTarget) -> Unit,
     onOpenCompressions: () -> Unit,
     onConfirmSet: (ItemGroup, Set<String>) -> Unit
 ) {
@@ -198,6 +204,9 @@ fun SetReviewScreen(
     var shrinkDialogGroupAndItem by remember(card, initialGroupId, adHocGroup?.id) {
         mutableStateOf<Pair<String, MediaItem>?>(null)
     }
+    var trimDialogGroupAndItem by remember(card, initialGroupId, adHocGroup?.id) {
+        mutableStateOf<Pair<String, MediaItem>?>(null)
+    }
 
     fun isCrossFolderDuplicate(group: ItemGroup): Boolean {
         if (group.kind != GroupKind.DUPLICATE) return false
@@ -234,6 +243,14 @@ fun SetReviewScreen(
             onOpenCompressions()
         } else {
             shrinkDialogGroupAndItem = groupId to item
+        }
+    }
+
+    fun openTrimOptions(groupId: String, item: MediaItem) {
+        if (state.compressionJobForItem(item.id) != null) {
+            onOpenCompressions()
+        } else {
+            trimDialogGroupAndItem = groupId to item
         }
     }
 
@@ -749,7 +766,8 @@ fun SetReviewScreen(
                                 video = keptVideoForShrink,
                                 state = state,
                                 labelPrefix = "Or shrink kept video",
-                                onClick = { openShrinkOptions(group.id, keptVideoForShrink) }
+                                onShrink = { openShrinkOptions(group.id, keptVideoForShrink) },
+                                onTrim = { openTrimOptions(group.id, keptVideoForShrink) }
                             )
                         }
                     }
@@ -764,12 +782,43 @@ fun SetReviewScreen(
                             .mapNotNull { state.allItemsById[it.itemId] }
                             .firstOrNull { it.type == MediaType.VIDEO }
                 }
+                val videoSetCount = state.snapshot?.videoTakeGroups?.size ?: 0
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (card == CleanupCard.SIMILAR_SETS && videoSetCount > 0 && onOpenVideoSets != null) {
+                        Surface(
+                            onClick = onOpenVideoSets,
+                            shape = RoundedCornerShape(12.dp),
+                            color = ext.purpleContainer.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, ext.purple.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "Also found $videoSetCount similar video set${if (videoSetCount == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "Review videos →",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ext.purple,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                     if (guided != null) {
                         GuidedStepBanner(
                             stepNumber = guided.stepIndex + 1,
@@ -1080,8 +1129,9 @@ fun SetReviewScreen(
                             SecondarySetVideoShrinkStrip(
                                 video = shrinkCandidateVideo,
                                 state = state,
-                                labelPrefix = if (shrinkCandidateVideo.id == focusedItem?.id) "Or shrink this video" else "Or shrink kept video",
-                                onClick = { openShrinkOptions(group.id, shrinkCandidateVideo) }
+                                labelPrefix = if (shrinkCandidateVideo.id == focusedItem?.id) "Shrink" else "Shrink kept",
+                                onShrink = { openShrinkOptions(group.id, shrinkCandidateVideo) },
+                                onTrim = { openTrimOptions(group.id, shrinkCandidateVideo) }
                             )
                         }
                     }
@@ -1104,6 +1154,7 @@ fun SetReviewScreen(
                 }
             },
             onShrinkVideo = if (item.type == MediaType.VIDEO) { { openShrinkOptions(gid, item) } } else null,
+            onTrimVideo = if (item.type == MediaType.VIDEO) { { openTrimOptions(gid, item) } } else null,
             isSetReview = true
         )
     }
@@ -1120,6 +1171,23 @@ fun SetReviewScreen(
                 }
                 onShrinkVideo(video, target)
                 shrinkDialogGroupAndItem = null
+            }
+        )
+    }
+
+    trimDialogGroupAndItem?.let { (gid, video) ->
+        val group = sessionGroups.firstOrNull { it.id == gid }
+        TrimVideoDialog(
+            video = video,
+            analyzer = analyzer,
+            isQueueBusy = state.isCompressingOrQueued,
+            onDismiss = { trimDialogGroupAndItem = null },
+            onConfirmTrim = { startMs, endMs, target ->
+                if (group != null) {
+                    setRemovedIdsFor(group, removedIdsFor(group) - video.id)
+                }
+                onTrimVideo(video, startMs, endMs, target)
+                trimDialogGroupAndItem = null
             }
         )
     }
@@ -1173,7 +1241,8 @@ private fun SecondarySetVideoShrinkStrip(
     video: MediaItem,
     state: CleanSpaceUiState,
     labelPrefix: String,
-    onClick: () -> Unit
+    onShrink: () -> Unit,
+    onTrim: () -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
     val activeJob = state.compressionJobForItem(video.id)
@@ -1183,40 +1252,75 @@ private fun SecondarySetVideoShrinkStrip(
         VideoCompressionEstimator.estimate(video, target)
     }
     val text = when {
-        activeJob != null -> "Video queued for compression · View progress"
-        hasCompressedCopy -> "Compressed copy ready · Compare before & after"
+        activeJob != null -> "Queued · View progress"
+        hasCompressedCopy -> "Before / After"
         estimate.likelyWorthwhile -> "$labelPrefix (~save ${Formatters.formatBytes(estimate.estimatedSavedBytes)})"
         else -> "$labelPrefix…"
     }
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = ext.glassSurface.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, ext.glassBorder),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+        Surface(
+            onClick = onShrink,
+            shape = RoundedCornerShape(12.dp),
+            color = ext.glassSurface.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, ext.glassBorder),
+            modifier = Modifier.weight(1.3f)
         ) {
-            Icon(
-                imageVector = if (hasCompressedCopy && activeJob == null) Icons.Default.Compare else Icons.Default.Compress,
-                contentDescription = null,
-                tint = ext.teal,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(7.dp))
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = if (hasCompressedCopy && activeJob == null) Icons.Default.Compare else Icons.Default.Compress,
+                    contentDescription = null,
+                    tint = ext.teal,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Surface(
+            onClick = onTrim,
+            shape = RoundedCornerShape(12.dp),
+            color = ext.glassSurface.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, ext.glassBorder),
+            modifier = Modifier.weight(0.7f)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ContentCut,
+                    contentDescription = null,
+                    tint = ext.teal,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "Trim",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
