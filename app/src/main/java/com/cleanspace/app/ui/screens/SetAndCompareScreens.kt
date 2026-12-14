@@ -1,15 +1,15 @@
 package com.cleanspace.app.ui.screens
 
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,15 +22,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CameraAlt
@@ -52,13 +58,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +89,7 @@ import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.GuidedStepBanner
 import com.cleanspace.app.ui.components.MediaPreviewDialog
+import com.cleanspace.app.ui.components.ShrinkVideoDialog
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
@@ -89,29 +98,57 @@ import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.rules.DateAndSourceRules
+import com.cleanspace.core.rules.VideoCompressionEstimator
+import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.safety.SafetyEngine
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SetReviewScreen(
     card: CleanupCard,
-    group: ItemGroup?,
-    groupIndex: Int,
-    totalGroups: Int,
+    initialGroupId: String,
+    liveGroups: List<ItemGroup>,
+    adHocGroup: ItemGroup?,
+    lastComparedGroupId: String?,
+    onConsumedComparedGroup: () -> Unit,
     state: CleanSpaceUiState,
     onBack: () -> Unit,
-    onSkipSet: () -> Unit,
     onNextGuidedStep: () -> Unit,
     onJumpToCard: (CleanupCard) -> Unit,
-    onOpenCompare: (CleanupCard, String) -> Unit,
+    onOpenCompare: (CleanupCard, ItemGroup) -> Unit,
+    onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
+    onOpenCompressions: () -> Unit,
     onConfirmSet: (ItemGroup, Set<String>) -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
+    val scope = rememberCoroutineScope()
 
-    if (group == null) {
+    // Freeze the set list for this review session so confirming a set or background analysis
+    // updates NEVER shift indices, shrink the list under the user, or make the counter jump.
+    var sessionGroups by remember(card, initialGroupId, adHocGroup?.id) {
+        mutableStateOf(
+            when {
+                adHocGroup != null -> listOf(adHocGroup)
+                liveGroups.isNotEmpty() -> liveGroups
+                else -> emptyList()
+            }
+        )
+    }
+    LaunchedEffect(liveGroups, adHocGroup) {
+        if (adHocGroup != null) {
+            if (sessionGroups.firstOrNull()?.id != adHocGroup.id) {
+                sessionGroups = listOf(adHocGroup)
+            }
+        } else if (sessionGroups.isEmpty() && liveGroups.isNotEmpty()) {
+            sessionGroups = liveGroups
+        }
+    }
+
+    if (sessionGroups.isEmpty()) {
         Scaffold(
             containerColor = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onBackground,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
                 TopAppBar(
                     colors = calmTopAppBarColors(),
@@ -135,26 +172,83 @@ fun SetReviewScreen(
         return
     }
 
-    var removedIds by remember(group.id) {
-        mutableStateOf(
-            group.members
-                .filter { it.preSelectedRemove || it.itemId in state.selectedForRemoval }
-                .map { it.itemId }
-                .toSet()
-        )
+    val initialPage = remember(sessionGroups, initialGroupId) {
+        sessionGroups.indexOfFirst { it.id == initialGroupId }.coerceAtLeast(0)
     }
-    var focusedIndex by remember(group.id) { mutableIntStateOf(0) }
-    var previewModalItem by remember(group.id) { mutableStateOf<MediaItem?>(null) }
+    val pagerState = rememberPagerState(
+        initialPage = initialPage,
+        pageCount = { sessionGroups.size }
+    )
 
-    val isExactDuplicate = group.kind == GroupKind.DUPLICATE
-    val focusedMember = group.members.getOrNull(focusedIndex) ?: group.members.first()
-    val focusedItem = state.allItemsById[focusedMember.itemId]
-    val keptCount = group.members.size - removedIds.size
-    val removeBytes = removedIds.sumOf { state.allItemsById[it]?.sizeBytes ?: 0L }
-    val canConfirm = SafetyEngine.canConfirmSet(group, removedIds)
-    val nextBiggerCard = remember(state.snapshot, card, group.totalReclaimableBytes) {
-        if (group.totalReclaimableBytes < 1024L * 1024L) state.nextBiggestOtherCard(card) else null
+    val removedIdsByGroup = remember(card, initialGroupId, adHocGroup?.id) {
+        mutableStateMapOf<String, Set<String>>()
     }
+    val focusedIndexByGroup = remember(card, initialGroupId, adHocGroup?.id) {
+        mutableStateMapOf<String, Int>()
+    }
+    var reviewedGroupIds by remember(card, initialGroupId, adHocGroup?.id) {
+        mutableStateOf(emptySet<String>())
+    }
+    var previewModalGroupAndItem by remember(card, initialGroupId, adHocGroup?.id) {
+        mutableStateOf<Pair<String, MediaItem>?>(null)
+    }
+    var shrinkDialogGroupAndItem by remember(card, initialGroupId, adHocGroup?.id) {
+        mutableStateOf<Pair<String, MediaItem>?>(null)
+    }
+
+    fun removedIdsFor(group: ItemGroup): Set<String> =
+        removedIdsByGroup[group.id] ?: group.members
+            .filter { it.preSelectedRemove || it.itemId in state.selectedForRemoval }
+            .map { it.itemId }
+            .toSet()
+
+    fun setRemovedIdsFor(group: ItemGroup, updated: Set<String>) {
+        removedIdsByGroup[group.id] = updated
+    }
+
+    fun openShrinkOptions(groupId: String, item: MediaItem) {
+        if (state.compressionJobForItem(item.id) != null ||
+            state.compressedHistory.any { it.originalItemId == item.id }
+        ) {
+            onOpenCompressions()
+        } else {
+            shrinkDialogGroupAndItem = groupId to item
+        }
+    }
+
+    fun advanceAfterConfirm(confirmedGroupId: String) {
+        val nextReviewed = reviewedGroupIds + confirmedGroupId
+        reviewedGroupIds = nextReviewed
+        if (sessionGroups.size <= 1) {
+            onBack()
+            return
+        }
+        val cur = pagerState.currentPage
+        val nextAfter = ((cur + 1) until sessionGroups.size).firstOrNull { sessionGroups[it].id !in nextReviewed }
+        val nextBefore = (0 until cur).firstOrNull { sessionGroups[it].id !in nextReviewed }
+        val target = nextAfter ?: nextBefore
+        if (target != null) {
+            scope.launch { pagerState.animateScrollToPage(target) }
+        } else {
+            onBack()
+        }
+    }
+
+    LaunchedEffect(lastComparedGroupId) {
+        val doneId = lastComparedGroupId ?: return@LaunchedEffect
+        onConsumedComparedGroup()
+        if (sessionGroups.any { it.id == doneId }) {
+            advanceAfterConfirm(doneId)
+        }
+    }
+
+    val currentPage = pagerState.currentPage.coerceIn(0, sessionGroups.lastIndex)
+    val currentGroup = sessionGroups[currentPage]
+    val isCurrentExactDuplicate = currentGroup.kind == GroupKind.DUPLICATE
+    val isCurrentReviewed = currentGroup.id in reviewedGroupIds
+    val currentFocusedIdx = (focusedIndexByGroup[currentGroup.id] ?: 0).coerceIn(0, (currentGroup.members.size - 1).coerceAtLeast(0))
+    val currentFocusedMember = currentGroup.members.getOrNull(currentFocusedIdx) ?: currentGroup.members.first()
+    val currentFocusedItem = state.allItemsById[currentFocusedMember.itemId]
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -164,19 +258,38 @@ fun SetReviewScreen(
                 colors = calmTopAppBarColors(),
                 title = {
                     Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                if (sessionGroups.size > 1) {
+                                    if (isCurrentExactDuplicate) "Duplicate ${currentPage + 1} of ${sessionGroups.size}"
+                                    else "Set ${currentPage + 1} of ${sessionGroups.size}"
+                                } else {
+                                    if (isCurrentExactDuplicate) "Exact duplicate" else "Pick what to keep"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (isCurrentReviewed) {
+                                CompactTag(
+                                    text = "Reviewed",
+                                    containerColor = ext.successContainer,
+                                    contentColor = ext.success
+                                )
+                            }
+                        }
                         Text(
-                            if (totalGroups > 1 && groupIndex >= 0) {
-                                if (isExactDuplicate) "Duplicate ${groupIndex + 1} of $totalGroups"
-                                else "Set ${groupIndex + 1} of $totalGroups"
-                            } else {
-                                if (isExactDuplicate) "Exact duplicate" else "Pick what to keep"
+                            buildString {
+                                if (isCurrentExactDuplicate) {
+                                    append("${currentGroup.members.size} identical copies")
+                                    currentFocusedItem?.let { append(" · ${Formatters.formatBytes(it.sizeBytes)}") }
+                                } else {
+                                    append(currentGroup.title)
+                                }
+                                if (sessionGroups.size > 1) append(" · Swipe ↔")
                             },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            if (isExactDuplicate) "${group.members.size} identical copies · ${focusedItem?.let { Formatters.formatBytes(it.sizeBytes) } ?: ""}"
-                            else group.title,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -190,15 +303,41 @@ fun SetReviewScreen(
                     }
                 },
                 actions = {
-                    if (totalGroups > 1 && groupIndex in 0 until totalGroups - 1) {
-                        TextButton(onClick = onSkipSet) {
-                            Text("Skip")
+                    if (sessionGroups.size > 1) {
+                        IconButton(
+                            onClick = {
+                                if (currentPage > 0) {
+                                    scope.launch { pagerState.animateScrollToPage(currentPage - 1) }
+                                }
+                            },
+                            enabled = currentPage > 0
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Previous set"
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (currentPage < sessionGroups.lastIndex) {
+                                    scope.launch { pagerState.animateScrollToPage(currentPage + 1) }
+                                }
+                            },
+                            enabled = currentPage < sessionGroups.lastIndex
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Next set"
+                            )
                         }
                     }
                     TextButton(onClick = {
-                        val bestId = group.members.firstOrNull { it.suggestedKeep }?.itemId
-                            ?: group.members.first().itemId
-                        removedIds = group.members.map { it.itemId }.filter { it != bestId }.toSet()
+                        val bestId = currentGroup.members.firstOrNull { it.suggestedKeep }?.itemId
+                            ?: currentGroup.members.first().itemId
+                        setRemovedIdsFor(
+                            currentGroup,
+                            currentGroup.members.map { it.itemId }.filter { it != bestId }.toSet()
+                        )
                     }) {
                         Icon(Icons.Default.Star, contentDescription = null, tint = ext.warning, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -208,607 +347,679 @@ fun SetReviewScreen(
             )
         }
     ) { padding ->
-        if (isExactDuplicate) {
-            // Dedicated Exact Duplicates view: 1 shared preview + clear list of ALL copy locations at once
-            val sampleItem = focusedItem ?: group.members.firstNotNullOfOrNull { state.allItemsById[it.itemId] }
-            val guided = state.guidedProgress?.takeIf { it.currentCard == card }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (guided != null) {
-                    GuidedStepBanner(
-                        stepNumber = guided.stepIndex + 1,
-                        totalSteps = guided.totalSteps,
-                        nextLabel = guided.nextCard?.let { nc ->
-                            if (guided.nextCardBytes > 0L) "${nc.title} (${Formatters.formatBytes(guided.nextCardBytes)})"
-                            else nc.title
-                        },
-                        onNextStep = onNextGuidedStep
-                    )
+        HorizontalPager(
+            state = pagerState,
+            key = { sessionGroups[it].id },
+            beyondViewportPageCount = 1,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) { pageIdx ->
+            val group = sessionGroups[pageIdx]
+            val removedIds = removedIdsFor(group)
+            val focusedIndex = (focusedIndexByGroup[group.id] ?: 0).coerceIn(0, (group.members.size - 1).coerceAtLeast(0))
+            val isExactDuplicate = group.kind == GroupKind.DUPLICATE
+            val focusedMember = group.members.getOrNull(focusedIndex) ?: group.members.first()
+            val focusedItem = state.allItemsById[focusedMember.itemId]
+            val keptCount = group.members.size - removedIds.size
+            val removeBytes = removedIds.sumOf { state.allItemsById[it]?.sizeBytes ?: 0L }
+            val canConfirm = SafetyEngine.canConfirmSet(group, removedIds)
+            val nextBiggerCard = remember(state.snapshot, card, group.totalReclaimableBytes) {
+                if (group.totalReclaimableBytes < 1024L * 1024L) state.nextBiggestOtherCard(card) else null
+            }
+
+            if (isExactDuplicate) {
+                // Dedicated Exact Duplicates view: 1 shared preview + clear list of ALL copy locations at once
+                val sampleItem = focusedItem ?: group.members.firstNotNullOfOrNull { state.allItemsById[it.itemId] }
+                val keptVideoForShrink = remember(group.members, removedIds, state.allItemsById, sampleItem) {
+                    val keptVideo = group.members
+                        .filter { it.itemId !in removedIds }
+                        .mapNotNull { state.allItemsById[it.itemId] }
+                        .firstOrNull { it.type == MediaType.VIDEO }
+                    keptVideo ?: sampleItem?.takeIf { it.type == MediaType.VIDEO }
                 }
-                // Single crisp preview (since every copy is byte-identical)
-                if (sampleItem != null) {
+                val guided = state.guidedProgress?.takeIf { it.currentCard == card }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (guided != null) {
+                        GuidedStepBanner(
+                            stepNumber = guided.stepIndex + 1,
+                            totalSteps = guided.totalSteps,
+                            nextLabel = guided.nextCard?.let { nc ->
+                                if (guided.nextCardBytes > 0L) "${nc.title} (${Formatters.formatBytes(guided.nextCardBytes)})"
+                                else nc.title
+                            },
+                            onNextStep = onNextGuidedStep
+                        )
+                    }
+                    // Single crisp preview (since every copy is byte-identical)
+                    if (sampleItem != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(210.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFF0E1412))
+                                .clickable { previewModalGroupAndItem = group.id to sampleItem },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (sampleItem.type == MediaType.FILE) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.InsertDriveFile,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(44.dp)
+                                    )
+                                    Text(
+                                        sampleItem.displayName,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                }
+                            } else {
+                                AsyncImage(
+                                    model = Uri.parse(sampleItem.uri),
+                                    contentDescription = sampleItem.displayName,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (sampleItem.type == MediaType.VIDEO) {
+                                    val shrinkTargetItem = keptVideoForShrink ?: sampleItem
+                                    SetVideoShrinkPill(
+                                        item = shrinkTargetItem,
+                                        state = state,
+                                        onClick = { openShrinkOptions(group.id, shrinkTargetItem) },
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+                                    )
+                                    Surface(
+                                        onClick = { previewModalGroupAndItem = group.id to sampleItem },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.Black.copy(alpha = 0.72f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = "Watch", tint = Color.White)
+                                            Text("Watch video", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.Black.copy(alpha = 0.58f),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Outlined.ZoomIn, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                            Text("Tap to zoom", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append(Formatters.formatBytes(sampleItem.sizeBytes))
+                                        if (sampleItem.width > 0 && sampleItem.height > 0) append(" · ${sampleItem.width}×${sampleItem.height}")
+                                        if (sampleItem.durationMillis > 0L) append(" · ${Formatters.formatDuration(sampleItem.durationMillis)}")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Where these copies are saved (tap to toggle Keep / Remove)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    // All copy locations listed clearly at once
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        itemsIndexed(group.members, key = { idx, m -> "dup_${group.id}_${idx}_${m.itemId}" }) { _, member ->
+                            val item = state.allItemsById[member.itemId] ?: return@itemsIndexed
+                            val isRemoved = member.itemId in removedIds
+                            val loc = remember(item.folderPath) { Formatters.friendlyLocation(item.folderPath) }
+                            val (locIcon, locAccent, locContainer) = locationVisualFor(loc.category)
+
+                            CleanCard(
+                                containerColor = if (isRemoved) {
+                                    ext.dangerContainer.copy(alpha = 0.36f)
+                                } else {
+                                    ext.successContainer.copy(alpha = 0.32f)
+                                },
+                                borderColor = if (isRemoved) ext.danger.copy(alpha = 0.55f) else ext.success.copy(alpha = 0.55f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        setRemovedIdsFor(
+                                            group,
+                                            if (isRemoved) removedIds - member.itemId else removedIds + member.itemId
+                                        )
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(locContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = locIcon,
+                                            contentDescription = null,
+                                            tint = locAccent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = loc.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (member.suggestedKeep) {
+                                                CompactTag(
+                                                    text = "★ Best copy",
+                                                    containerColor = ext.warningContainer,
+                                                    contentColor = ext.warning
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = loc.breadcrumb,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${item.displayName} · ${Formatters.formatShortDate(DateAndSourceRules.effectiveDateMillis(item))}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (isRemoved) ext.danger else ext.success
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isRemoved) Icons.Default.Close else Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (isRemoved) "Remove" else "Keep",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Footer: Keep / Delete stays primary; Shrink video is a clean secondary option
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (nextBiggerCard != null) {
+                            CleanCard(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Only tiny savings (< 1 MB) left here",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "${nextBiggerCard.card.title} can save ${Formatters.formatBytes(nextBiggerCard.reclaimableBytes)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(onClick = { onJumpToCard(nextBiggerCard.card) }) {
+                                        Text("Jump →")
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Keep $keptCount · Remove ${removedIds.size}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (removeBytes > 0L) {
+                                CompactTag(
+                                    text = "Save ${Formatters.formatBytes(removeBytes)}",
+                                    containerColor = ext.successContainer,
+                                    contentColor = ext.success
+                                )
+                            }
+                        }
+                        if (!canConfirm) {
+                            Text(
+                                "Safety rule: keep at least one copy.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.danger
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                onConfirmSet(group, removedIds)
+                                advanceAfterConfirm(group.id)
+                            },
+                            enabled = canConfirm,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text(
+                                if (removedIds.isNotEmpty()) {
+                                    "Keep $keptCount & mark ${removedIds.size} for trash"
+                                } else {
+                                    "Keep all copies"
+                                }
+                            )
+                        }
+                        if (keptVideoForShrink != null) {
+                            SecondarySetVideoShrinkStrip(
+                                video = keptVideoForShrink,
+                                state = state,
+                                labelPrefix = "Or shrink kept video",
+                                onClick = { openShrinkOptions(group.id, keptVideoForShrink) }
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Similar sets / Video takes / Moments view
+                val guided = state.guidedProgress?.takeIf { it.currentCard == card }
+                val shrinkCandidateVideo = remember(focusedItem, group.members, removedIds, state.allItemsById) {
+                    focusedItem?.takeIf { it.type == MediaType.VIDEO }
+                        ?: group.members
+                            .filter { it.itemId !in removedIds }
+                            .mapNotNull { state.allItemsById[it.itemId] }
+                            .firstOrNull { it.type == MediaType.VIDEO }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (guided != null) {
+                        GuidedStepBanner(
+                            stepNumber = guided.stepIndex + 1,
+                            totalSteps = guided.totalSteps,
+                            nextLabel = guided.nextCard?.let { nc ->
+                                if (guided.nextCardBytes > 0L) "${nc.title} (${Formatters.formatBytes(guided.nextCardBytes)})"
+                                else nc.title
+                            },
+                            onNextStep = onNextGuidedStep
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(210.dp)
+                            .weight(1f)
                             .clip(RoundedCornerShape(18.dp))
                             .background(Color(0xFF0E1412))
-                            .clickable { previewModalItem = sampleItem },
+                            .clickable(enabled = focusedItem != null) {
+                                focusedItem?.let { previewModalGroupAndItem = group.id to it }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (sampleItem.type == MediaType.FILE) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    Icons.Outlined.InsertDriveFile,
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.8f),
-                                    modifier = Modifier.size(44.dp)
-                                )
-                                Text(
-                                    sampleItem.displayName,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                )
-                            }
-                        } else {
+                        if (focusedItem != null) {
                             AsyncImage(
-                                model = Uri.parse(sampleItem.uri),
-                                contentDescription = sampleItem.displayName,
+                                model = Uri.parse(focusedItem.uri),
+                                contentDescription = focusedItem.displayName,
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            if (sampleItem.type == MediaType.VIDEO) {
+                            if (focusedItem.type == MediaType.VIDEO) {
                                 Surface(
-                                    onClick = { previewModalItem = sampleItem },
+                                    onClick = { previewModalGroupAndItem = group.id to focusedItem },
                                     shape = RoundedCornerShape(999.dp),
                                     color = Color.Black.copy(alpha = 0.72f)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = "Watch", tint = Color.White)
+                                        Icon(Icons.Default.PlayArrow, contentDescription = "Watch video", tint = Color.White)
                                         Text("Watch video", color = Color.White, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
-                            } else {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color.Black.copy(alpha = 0.58f),
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.ZoomIn, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                        Text("Tap to zoom", style = MaterialTheme.typography.labelSmall, color = Color.White)
-                                    }
-                                }
                             }
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color.Black.copy(alpha = 0.65f),
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(10.dp)
+                        val isFocusedRemoved = focusedMember.itemId in removedIds
+                        Row(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = buildString {
-                                    append(Formatters.formatBytes(sampleItem.sizeBytes))
-                                    if (sampleItem.width > 0 && sampleItem.height > 0) append(" · ${sampleItem.width}×${sampleItem.height}")
-                                    if (sampleItem.durationMillis > 0L) append(" · ${Formatters.formatDuration(sampleItem.durationMillis)}")
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Where these copies are saved (tap to toggle Keep / Remove)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                // All copy locations listed clearly at once
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    itemsIndexed(group.members, key = { idx, m -> "dup_${idx}_${m.itemId}" }) { _, member ->
-                        val item = state.allItemsById[member.itemId] ?: return@itemsIndexed
-                        val isRemoved = member.itemId in removedIds
-                        val loc = remember(item.folderPath) { Formatters.friendlyLocation(item.folderPath) }
-                        val (locIcon, locAccent, locContainer) = locationVisualFor(loc.category)
-
-                        CleanCard(
-                            containerColor = if (isRemoved) {
-                                ext.dangerContainer.copy(alpha = 0.36f)
-                            } else {
-                                ext.successContainer.copy(alpha = 0.32f)
-                            },
-                            borderColor = if (isRemoved) ext.danger.copy(alpha = 0.55f) else ext.success.copy(alpha = 0.55f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable {
-                                    removedIds = if (isRemoved) removedIds - member.itemId else removedIds + member.itemId
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(locContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = locIcon,
-                                        contentDescription = null,
-                                        tint = locAccent,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = loc.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (member.suggestedKeep) {
-                                            CompactTag(
-                                                text = "★ Best copy",
-                                                containerColor = ext.warningContainer,
-                                                contentColor = ext.warning
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = loc.breadcrumb,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${item.displayName} · ${Formatters.formatShortDate(DateAndSourceRules.effectiveDateMillis(item))}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (isRemoved) ext.danger else ext.success
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isRemoved) Icons.Default.Close else Icons.Default.Check,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = if (isRemoved) "Remove" else "Keep",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
-                                    }
-                                }
+                            if (focusedItem?.type == MediaType.VIDEO) {
+                                SetVideoShrinkPill(
+                                    item = focusedItem,
+                                    state = state,
+                                    onClick = { openShrinkOptions(group.id, focusedItem) }
+                                )
                             }
-                        }
-                    }
-                }
-
-                // Footer
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (nextBiggerCard != null) {
-                        CleanCard(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "Only tiny savings (< 1 MB) left here",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "${nextBiggerCard.card.title} can save ${Formatters.formatBytes(nextBiggerCard.reclaimableBytes)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                TextButton(onClick = { onJumpToCard(nextBiggerCard.card) }) {
-                                    Text("Jump →")
-                                }
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Keep $keptCount · Remove ${removedIds.size}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (removeBytes > 0L) {
-                            CompactTag(
-                                text = "Save ${Formatters.formatBytes(removeBytes)}",
-                                containerColor = ext.successContainer,
-                                contentColor = ext.success
-                            )
-                        }
-                    }
-                    if (!canConfirm) {
-                        Text(
-                            "Safety rule: keep at least one copy.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ext.danger
-                        )
-                    }
-                    Button(
-                        onClick = { onConfirmSet(group, removedIds) },
-                        enabled = canConfirm,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) {
-                        Text(
-                            if (removedIds.isNotEmpty()) {
-                                "Keep $keptCount & mark ${removedIds.size} for trash"
-                            } else {
-                                "Keep all copies"
-                            }
-                        )
-                    }
-                }
-            }
-        } else {
-            // Similar sets / Video takes / Moments view
-            val guided = state.guidedProgress?.takeIf { it.currentCard == card }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (guided != null) {
-                    GuidedStepBanner(
-                        stepNumber = guided.stepIndex + 1,
-                        totalSteps = guided.totalSteps,
-                        nextLabel = guided.nextCard?.let { nc ->
-                            if (guided.nextCardBytes > 0L) "${nc.title} (${Formatters.formatBytes(guided.nextCardBytes)})"
-                            else nc.title
-                        },
-                        onNextStep = onNextGuidedStep
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFF0E1412))
-                        .clickable(enabled = focusedItem != null) { previewModalItem = focusedItem },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (focusedItem != null) {
-                        AsyncImage(
-                            model = Uri.parse(focusedItem.uri),
-                            contentDescription = focusedItem.displayName,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (focusedItem.type == MediaType.VIDEO) {
                             Surface(
-                                onClick = { previewModalItem = focusedItem },
+                                onClick = {
+                                    setRemovedIdsFor(
+                                        group,
+                                        if (isFocusedRemoved) removedIds - focusedMember.itemId else removedIds + focusedMember.itemId
+                                    )
+                                },
                                 shape = RoundedCornerShape(999.dp),
-                                color = Color.Black.copy(alpha = 0.72f)
+                                color = if (isFocusedRemoved) ext.danger else ext.success
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = "Watch video", tint = Color.White)
-                                    Text("Watch video", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Icon(
+                                        if (isFocusedRemoved) Icons.Default.Close else Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        if (isFocusedRemoved) "Remove" else "Keep",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+
+                        if (focusedMember.suggestedKeep) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(14.dp))
+                                    Text("Recommended", style = MaterialTheme.typography.labelSmall, color = Color.White)
                                 }
                             }
                         }
                     }
 
-                    val isFocusedRemoved = focusedMember.itemId in removedIds
-                    Surface(
-                        onClick = {
-                            removedIds = if (isFocusedRemoved) removedIds - focusedMember.itemId else removedIds + focusedMember.itemId
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isFocusedRemoved) ext.danger else ext.success,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp)
-                    ) {
+                    if (focusedItem != null) {
+                        val location = remember(focusedItem.folderPath) { Formatters.friendlyLocation(focusedItem.folderPath) }
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                if (isFocusedRemoved) Icons.Default.Close else Icons.Default.Check,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp)
+                            Text(
+                                focusedItem.displayName,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                if (isFocusedRemoved) "Remove" else "Keep",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                Formatters.formatBytes(focusedItem.sizeBytes),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-
-                    if (focusedMember.suggestedKeep) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color.Black.copy(alpha = 0.65f),
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(12.dp)
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(14.dp))
-                                Text("Recommended", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            item {
+                                CompactTag(text = location.title)
                             }
+                            items(focusedMember.chips) { chip -> CompactTag(text = chip) }
                         }
                     }
-                }
 
-                if (focusedItem != null) {
-                    val loc = remember(focusedItem.folderPath) { Formatters.friendlyLocation(focusedItem.folderPath) }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            "${focusedItem.displayName} · ${Formatters.formatBytes(focusedItem.sizeBytes)}",
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            "${loc.title} · ${loc.breadcrumb}",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (focusedMember.chips.isNotEmpty()) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                focusedMember.chips.forEach { chip -> CompactTag(text = chip) }
-                            }
-                        }
-                    }
-                }
-
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
-                ) {
-                    itemsIndexed(group.members, key = { idx, m -> "set_${idx}_${m.itemId}" }) { idx, member ->
-                        val item = state.allItemsById[member.itemId]
-                        val isRemoved = member.itemId in removedIds
-                        val isFocused = idx == focusedIndex
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(84.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .border(
-                                    width = if (isFocused) 2.dp else 1.dp,
-                                    color = when {
-                                        isFocused -> MaterialTheme.colorScheme.primary
-                                        isRemoved -> ext.danger.copy(alpha = 0.5f)
-                                        else -> ext.cardBorder
-                                    },
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                .clickable {
-                                    if (focusedIndex == idx) {
-                                        removedIds = if (isRemoved) removedIds - member.itemId else removedIds + member.itemId
-                                    } else {
-                                        focusedIndex = idx
-                                    }
-                                }
-                                .padding(5.dp)
-                        ) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        itemsIndexed(group.members, key = { idx, member -> "set_${group.id}_${idx}_${member.itemId}" }) { idx, member ->
+                            val item = state.allItemsById[member.itemId]
+                            val isRemoved = member.itemId in removedIds
+                            val isFocused = idx == focusedIndex
+                            val shape = RoundedCornerShape(10.dp)
                             Box(
                                 modifier = Modifier
-                                    .size(72.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .size(width = 72.dp, height = 56.dp)
+                                    .clip(shape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .border(
+                                        width = if (isFocused) 2.dp else 1.dp,
+                                        color = when {
+                                            isFocused -> MaterialTheme.colorScheme.primary
+                                            isRemoved -> ext.danger
+                                            else -> ext.cardBorder
+                                        },
+                                        shape = shape
+                                    )
+                                    .clickable(
+                                        onClickLabel = if (!isFocused) "Preview item"
+                                            else if (isRemoved) "Keep item" else "Mark item to remove"
+                                    ) {
+                                        if (isFocused) {
+                                            setRemovedIdsFor(
+                                                group,
+                                                if (isRemoved) removedIds - member.itemId else removedIds + member.itemId
+                                            )
+                                        } else {
+                                            focusedIndexByGroup[group.id] = idx
+                                        }
+                                    }
+                                    .padding(3.dp)
                             ) {
                                 if (item != null) {
                                     AsyncImage(
                                         model = Uri.parse(item.uri),
-                                        contentDescription = null,
+                                        contentDescription = item.displayName,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
+                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp))
                                     )
                                 }
                                 if (member.suggestedKeep) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(4.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.Black.copy(alpha = 0.65f))
-                                            .padding(2.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Star,
-                                            contentDescription = "Best",
-                                            tint = Color(0xFFFBBF24),
-                                            modifier = Modifier.size(12.dp)
+                                    Icon(
+                                        Icons.Default.Star,
+                                        contentDescription = "Recommended",
+                                        tint = Color(0xFFFBBF24),
+                                        modifier = Modifier.align(Alignment.TopStart).padding(3.dp).size(12.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isRemoved) ext.dangerContainer else ext.successContainer,
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (isRemoved) "Remove" else "Keep",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isRemoved) ext.danger else ext.success,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (nextBiggerCard != null) {
+                            CleanCard(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Only tiny savings (< 1 MB) left here",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
                                         )
+                                        Text(
+                                            "${nextBiggerCard.card.title} can save ${Formatters.formatBytes(nextBiggerCard.reclaimableBytes)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(onClick = { onJumpToCard(nextBiggerCard.card) }) {
+                                        Text("Jump →")
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(5.dp))
-                            Surface(
-                                onClick = {
-                                    removedIds = if (isRemoved) removedIds - member.itemId else removedIds + member.itemId
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (isRemoved) ext.dangerContainer else ext.successContainer
-                            ) {
-                                Text(
-                                    text = if (isRemoved) "Remove" else "Keep",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isRemoved) ext.danger else ext.success,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Keep $keptCount · Remove ${removedIds.size}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (removeBytes > 0L) {
+                                CompactTag(
+                                    text = "Save ${Formatters.formatBytes(removeBytes)}",
+                                    containerColor = ext.successContainer,
+                                    contentColor = ext.success
                                 )
                             }
                         }
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (nextBiggerCard != null) {
-                        CleanCard(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "Only tiny savings (< 1 MB) left here",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "${nextBiggerCard.card.title} can save ${Formatters.formatBytes(nextBiggerCard.reclaimableBytes)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                TextButton(onClick = { onJumpToCard(nextBiggerCard.card) }) {
-                                    Text("Jump →")
-                                }
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Keep $keptCount · Remove ${removedIds.size}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (removeBytes > 0L) {
-                            CompactTag(
-                                text = "Save ${Formatters.formatBytes(removeBytes)}",
-                                containerColor = ext.successContainer,
-                                contentColor = ext.success
+                        if (!canConfirm) {
+                            Text(
+                                "Safety rule: keep at least one item in this set.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.danger
                             )
                         }
-                    }
-                    if (!canConfirm) {
-                        Text(
-                            "Safety rule: keep at least one item in this set.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ext.danger
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { onOpenCompare(card, group.id) },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) {
-                            Icon(Icons.Default.Compare, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Compare")
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { onOpenCompare(card, group) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Default.Compare, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Compare")
+                            }
+                            Button(
+                                onClick = {
+                                    onConfirmSet(group, removedIds)
+                                    advanceAfterConfirm(group.id)
+                                },
+                                enabled = canConfirm,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Text("Confirm")
+                            }
                         }
-                        Button(
-                            onClick = { onConfirmSet(group, removedIds) },
-                            enabled = canConfirm,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) {
-                            Text("Confirm")
+                        if (shrinkCandidateVideo != null) {
+                            SecondarySetVideoShrinkStrip(
+                                video = shrinkCandidateVideo,
+                                state = state,
+                                labelPrefix = if (shrinkCandidateVideo.id == focusedItem?.id) "Or shrink this video" else "Or shrink kept video",
+                                onClick = { openShrinkOptions(group.id, shrinkCandidateVideo) }
+                            )
                         }
                     }
                 }
@@ -816,16 +1027,134 @@ fun SetReviewScreen(
         }
     }
 
-    previewModalItem?.let { item ->
-        val isRem = item.id in removedIds
+    previewModalGroupAndItem?.let { (gid, item) ->
+        val group = sessionGroups.firstOrNull { it.id == gid }
+        val currentRemoved = group?.let { removedIdsFor(it) } ?: emptySet()
+        val isRem = item.id in currentRemoved
         MediaPreviewDialog(
             item = item,
             isSelected = isRem,
-            onDismiss = { previewModalItem = null },
+            onDismiss = { previewModalGroupAndItem = null },
             onToggleSelect = {
-                removedIds = if (isRem) removedIds - item.id else removedIds + item.id
+                if (group != null) {
+                    setRemovedIdsFor(group, if (isRem) currentRemoved - item.id else currentRemoved + item.id)
+                }
+            },
+            onShrinkVideo = if (item.type == MediaType.VIDEO) { { openShrinkOptions(gid, item) } } else null,
+            isSetReview = true
+        )
+    }
+
+    shrinkDialogGroupAndItem?.let { (gid, video) ->
+        val group = sessionGroups.firstOrNull { it.id == gid }
+        ShrinkVideoDialog(
+            video = video,
+            isQueueBusy = state.isCompressingOrQueued,
+            onDismiss = { shrinkDialogGroupAndItem = null },
+            onConfirmShrink = { target ->
+                if (group != null) {
+                    setRemovedIdsFor(group, removedIdsFor(group) - video.id)
+                }
+                onShrinkVideo(video, target)
+                shrinkDialogGroupAndItem = null
             }
         )
+    }
+}
+
+@Composable
+private fun SetVideoShrinkPill(
+    item: MediaItem,
+    state: CleanSpaceUiState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = CleanSpaceTheme.extended
+    val activeJob = state.compressionJobForItem(item.id)
+    val hasCompressedCopy = state.compressedHistory.any { it.originalItemId == item.id }
+    val label = when {
+        activeJob != null -> if (activeJob.progress > 0f) "Shrinking ${(activeJob.progress * 100).toInt()}%" else "Queued"
+        hasCompressedCopy -> "Before / After"
+        else -> "Shrink"
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Black.copy(alpha = 0.68f),
+        border = BorderStroke(1.dp, ext.glassBorderBright),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = if (hasCompressedCopy && activeJob == null) Icons.Default.Compare else Icons.Default.Compress,
+                contentDescription = label,
+                tint = ext.teal,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+private fun SecondarySetVideoShrinkStrip(
+    video: MediaItem,
+    state: CleanSpaceUiState,
+    labelPrefix: String,
+    onClick: () -> Unit
+) {
+    val ext = CleanSpaceTheme.extended
+    val activeJob = state.compressionJobForItem(video.id)
+    val hasCompressedCopy = state.compressedHistory.any { it.originalItemId == video.id }
+    val estimate = remember(video) {
+        val target = VideoCompressionEstimator.recommendedTarget(video)
+        VideoCompressionEstimator.estimate(video, target)
+    }
+    val text = when {
+        activeJob != null -> "Video queued for compression · View progress"
+        hasCompressedCopy -> "Compressed copy ready · Compare before & after"
+        estimate.likelyWorthwhile -> "$labelPrefix (~save ${Formatters.formatBytes(estimate.estimatedSavedBytes)})"
+        else -> "$labelPrefix…"
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = ext.glassSurface.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, ext.glassBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = if (hasCompressedCopy && activeJob == null) Icons.Default.Compare else Icons.Default.Compress,
+                contentDescription = null,
+                tint = ext.teal,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -911,15 +1240,18 @@ fun CompareScreen(
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().padding(padding)
         ) {
-            Row(
-                modifier = Modifier
+            val stacked = maxHeight > maxWidth
+            val firstLabel = if (stacked) "Drop top" else "Drop left"
+            val secondLabel = if (stacked) "Drop bottom" else "Drop right"
+
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val previewModifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .pointerInput(Unit) {
@@ -928,56 +1260,69 @@ fun CompareScreen(
                             scale = newScale
                             offset = if (newScale > 1f) offset + pan else Offset.Zero
                         }
-                    },
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ComparePane(
-                    uri = leftItem?.uri,
-                    label = leftItem?.let {
-                        "${Formatters.friendlyLocation(it.folderPath).title} · ${Formatters.formatBytes(it.sizeBytes)}"
-                    } ?: "",
-                    scale = scale,
-                    offset = offset,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onTapWeaker = { eliminate(loserIsLeft = true) }
-                )
-                ComparePane(
-                    uri = rightItem?.uri,
-                    label = rightItem?.let {
-                        "${Formatters.friendlyLocation(it.folderPath).title} · ${Formatters.formatBytes(it.sizeBytes)}"
-                    } ?: "",
-                    scale = scale,
-                    offset = offset,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onTapWeaker = { eliminate(loserIsLeft = false) }
-                )
-            }
+                    }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = { eliminate(loserIsLeft = true) },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) { Text("Drop Left") }
+                val panes: @Composable (Modifier) -> Unit = { paneModifier ->
+                    ComparePane(
+                        item = leftItem,
+                        scale = scale,
+                        offset = offset,
+                        modifier = paneModifier,
+                        actionLabel = firstLabel,
+                        onTapWeaker = { eliminate(loserIsLeft = true) }
+                    )
+                    ComparePane(
+                        item = rightItem,
+                        scale = scale,
+                        offset = offset,
+                        modifier = paneModifier,
+                        actionLabel = secondLabel,
+                        onTapWeaker = { eliminate(loserIsLeft = false) }
+                    )
+                }
 
-                Button(
-                    onClick = {
-                        if (nextQueueIdx < allIds.size) {
-                            rightIdx = nextQueueIdx
-                            nextQueueIdx++
-                        } else {
-                            onFinishCompare(group, removedIds)
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) { Text("Keep both") }
+                if (stacked) {
+                    Column(previewModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        panes(Modifier.weight(1f).fillMaxWidth())
+                    }
+                } else {
+                    Row(previewModifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        panes(Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
 
-                OutlinedButton(
-                    onClick = { eliminate(loserIsLeft = false) },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) { Text("Drop Right") }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { eliminate(loserIsLeft = true) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text(firstLabel) }
+
+                    Button(
+                        onClick = {
+                            if (nextQueueIdx < allIds.size) {
+                                rightIdx = nextQueueIdx
+                                nextQueueIdx++
+                            } else {
+                                onFinishCompare(group, removedIds)
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Keep both") }
+
+                    OutlinedButton(
+                        onClick = { eliminate(loserIsLeft = false) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text(secondLabel) }
+                }
             }
         }
     }
@@ -985,23 +1330,23 @@ fun CompareScreen(
 
 @Composable
 private fun ComparePane(
-    uri: String?,
-    label: String,
+    item: MediaItem?,
     scale: Float,
     offset: Offset,
     modifier: Modifier = Modifier,
+    actionLabel: String,
     onTapWeaker: () -> Unit
 ) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF0E1412))
-            .clickable(onClick = onTapWeaker)
+            .clickable(onClickLabel = actionLabel, onClick = onTapWeaker)
     ) {
-        if (uri != null) {
+        if (item != null) {
             AsyncImage(
-                model = Uri.parse(uri),
-                contentDescription = null,
+                model = Uri.parse(item.uri),
+                contentDescription = item.displayName,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
@@ -1013,7 +1358,7 @@ private fun ComparePane(
                     )
             )
         }
-        Surface(
+        if (item != null) Surface(
             shape = RoundedCornerShape(999.dp),
             color = Color.Black.copy(alpha = 0.65f),
             modifier = Modifier
@@ -1021,7 +1366,7 @@ private fun ComparePane(
                 .padding(8.dp)
         ) {
             Text(
-                label,
+                "${Formatters.friendlyLocation(item.folderPath).title} / ${Formatters.formatBytes(item.sizeBytes)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
                 maxLines = 1,

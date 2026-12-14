@@ -91,9 +91,17 @@ import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
+import com.cleanspace.platform.work.CleanSpaceWorkScheduler
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var notificationReviewId by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        notificationReviewId = intent.getStringExtra(CleanSpaceWorkScheduler.EXTRA_REVIEW_COMPRESSION)
+    }
+
     private val viewModel: CleanSpaceViewModel by viewModels()
 
     private var pendingTrashQueue: MutableList<android.content.IntentSender> = mutableListOf()
@@ -167,6 +175,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        notificationReviewId = intent.getStringExtra(CleanSpaceWorkScheduler.EXTRA_REVIEW_COMPRESSION)
+        intent.removeExtra(CleanSpaceWorkScheduler.EXTRA_REVIEW_COMPRESSION)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -175,16 +185,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             CleanSpaceTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
+                val requestedReview by viewModel.compressionReview.collectAsStateWithLifecycle()
                 val navController = rememberNavController()
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route ?: "home"
                 val snackbarHostState = remember { SnackbarHostState() }
                 var adHocMomentGroup by remember { mutableStateOf<ItemGroup?>(null) }
+                var activeCompareGroup by remember { mutableStateOf<ItemGroup?>(null) }
+                var lastComparedGroupId by remember { mutableStateOf<String?>(null) }
 
                 LaunchedEffect(currentRoute) {
                     val mapped = routeToAppScreen(currentRoute)
                     viewModel.onNavRouteChanged(mapped)
-                    if (mapped == AppScreen.Home) adHocMomentGroup = null
+                    if (mapped == AppScreen.Home) {
+                        adHocMomentGroup = null
+                        activeCompareGroup = null
+                        lastComparedGroupId = null
+                    }
                 }
 
                 LaunchedEffect(Unit) {
@@ -196,11 +213,17 @@ class MainActivity : ComponentActivity() {
                                     snackbarHostState.currentSnackbarData?.dismiss()
                                     val res = snackbarHostState.showSnackbar(
                                         message = event.message,
-                                        actionLabel = if (event.undoBatchId != null) "Undo" else null,
-                                        duration = if (event.undoBatchId != null) SnackbarDuration.Long else SnackbarDuration.Short
+                                        actionLabel = when {
+                                            event.undoBatchId != null -> "Undo"
+                                            event.reviewCompressionId != null -> "Review result"
+                                            else -> null
+                                        },
+                                        duration = if (event.undoBatchId != null || event.reviewCompressionId != null)
+                                            SnackbarDuration.Long else SnackbarDuration.Short
                                     )
-                                    if (res == SnackbarResult.ActionPerformed && event.undoBatchId != null) {
-                                        viewModel.undoBatch(event.undoBatchId)
+                                    if (res == SnackbarResult.ActionPerformed) {
+                                        event.undoBatchId?.let(viewModel::undoBatch)
+                                        event.reviewCompressionId?.let(viewModel::openCompressionReview)
                                     }
                                 }
                             }
@@ -251,6 +274,15 @@ class MainActivity : ComponentActivity() {
                     currentRoute != "trash" &&
                     !currentRoute.startsWith("compare/") &&
                     currentRoute != "compressions"
+
+                LaunchedEffect(notificationReviewId, state.settingsLoaded) {
+                    if (state.settingsLoaded) {
+                        notificationReviewId?.let { recordId ->
+                            viewModel.openCompressionReview(recordId)
+                            notificationReviewId = null
+                        }
+                    }
+                }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     CalmBackdrop()
@@ -426,41 +458,43 @@ class MainActivity : ComponentActivity() {
                                         val cardName = entry.arguments?.getString("cardName").orEmpty()
                                         val card = CleanupCard.entries.firstOrNull { it.name == cardName } ?: CleanupCard.EXACT_DUPLICATES
                                         val groupId = Uri.decode(entry.arguments?.getString("groupId").orEmpty())
-                                        val groups = viewModel.findGroupsForCard(card)
-                                        val group = adHocMomentGroup?.takeIf { it.id == groupId }
-                                            ?: groups.firstOrNull { it.id == groupId }
-                                        val idx = groups.indexOfFirst { it.id == groupId }
+                                        val liveGroups = viewModel.findGroupsForCard(card)
+                                        val adHoc = adHocMomentGroup?.takeIf { it.id == groupId }
                                         SetReviewScreen(
                                             card = card,
-                                            group = group,
-                                            groupIndex = idx,
-                                            totalGroups = groups.size,
+                                            initialGroupId = groupId,
+                                            liveGroups = liveGroups,
+                                            adHocGroup = adHoc,
+                                            lastComparedGroupId = lastComparedGroupId,
+                                            onConsumedComparedGroup = { lastComparedGroupId = null },
                                             state = state,
                                             onBack = {
                                                 adHocMomentGroup = null
+                                                activeCompareGroup = null
+                                                lastComparedGroupId = null
                                                 navController.popBackStack()
-                                            },
-                                            onSkipSet = {
-                                                adHocMomentGroup = null
-                                                val next = groups.getOrNull(idx + 1)
-                                                if (next != null) {
-                                                    viewModel.replaceSetReview(card, next.id)
-                                                } else {
-                                                    navController.popBackStack()
-                                                }
                                             },
                                             onNextGuidedStep = {
                                                 adHocMomentGroup = null
+                                                activeCompareGroup = null
                                                 viewModel.advanceGuidedStep()
                                             },
                                             onJumpToCard = { targetCard ->
                                                 adHocMomentGroup = null
+                                                activeCompareGroup = null
                                                 viewModel.jumpToCardFromCurrent(targetCard)
                                             },
-                                            onOpenCompare = { c, gid -> viewModel.navigateTo(AppScreen.Compare(c, gid)) },
+                                            onOpenCompare = { c, g ->
+                                                activeCompareGroup = g
+                                                viewModel.navigateTo(AppScreen.Compare(c, g.id))
+                                            },
+                                            onShrinkVideo = { item, target ->
+                                                viewModel.deselectAll(listOf(item.id))
+                                                viewModel.shrinkVideo(item, target)
+                                            },
+                                            onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) },
                                             onConfirmSet = { g, rem ->
-                                                adHocMomentGroup = null
-                                                viewModel.confirmSetDecisions(g, rem)
+                                                viewModel.confirmSetDecisions(g, rem, autoNavigate = false)
                                             }
                                         )
                                     }
@@ -475,15 +509,21 @@ class MainActivity : ComponentActivity() {
                                         val cardName = entry.arguments?.getString("cardName").orEmpty()
                                         val card = CleanupCard.entries.firstOrNull { it.name == cardName } ?: CleanupCard.SIMILAR_SETS
                                         val groupId = Uri.decode(entry.arguments?.getString("groupId").orEmpty())
-                                        val group = adHocMomentGroup?.takeIf { it.id == groupId }
+                                        val group = activeCompareGroup?.takeIf { it.id == groupId }
+                                            ?: adHocMomentGroup?.takeIf { it.id == groupId }
                                             ?: viewModel.findGroupsForCard(card).firstOrNull { it.id == groupId }
                                         CompareScreen(
                                             group = group,
                                             state = state,
-                                            onBack = { navController.popBackStack() },
-                                            onFinishCompare = { g, rem ->
+                                            onBack = {
+                                                activeCompareGroup = null
                                                 navController.popBackStack()
-                                                viewModel.confirmSetDecisions(g, rem)
+                                            },
+                                            onFinishCompare = { g, rem ->
+                                                activeCompareGroup = null
+                                                lastComparedGroupId = g.id
+                                                viewModel.confirmSetDecisions(g, rem, autoNavigate = false)
+                                                navController.popBackStack()
                                             }
                                         )
                                     }
@@ -545,12 +585,15 @@ class MainActivity : ComponentActivity() {
                                     composable("compressions") {
                                         CompressionsScreen(
                                             state = state,
+                                            requestedReviewId = requestedReview,
+                                            onReviewOpened = viewModel::clearCompressionReview,
+                                            onDiscardCompressedCopy = viewModel::discardCompressedCopy,
                                             onBack = { navController.popBackStack() },
                                             onCancelJob = viewModel::cancelCompressionJob,
                                             onCancelAllQueued = viewModel::cancelAllQueuedCompressions,
                                             onDismissFailed = viewModel::dismissFailedCompression,
                                             onClearHistory = viewModel::clearCompressionHistory,
-                                            onTrashPendingOriginals = viewModel::trashPendingCompressedOriginals,
+                                            onKeepCompressedCopy = viewModel::keepCompressedCopy,
                                             onRestoreTrashEntry = { entryId -> viewModel.restoreTrashEntries(listOf(entryId)) },
                                             onOpenLargeVideos = { viewModel.openCard(CleanupCard.LARGE_VIDEOS) }
                                         )

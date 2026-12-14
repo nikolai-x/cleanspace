@@ -11,6 +11,8 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.first
 import com.cleanspace.app.BuildConfig
 import com.cleanspace.core.model.BackupAnswer
@@ -52,6 +54,8 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -94,7 +98,11 @@ sealed interface AppScreen {
 }
 
 sealed interface UiEvent {
-    data class Snackbar(val message: String, val undoBatchId: String? = null) : UiEvent
+    data class Snackbar(
+        val message: String,
+        val undoBatchId: String? = null,
+        val reviewCompressionId: String? = null
+    ) : UiEvent
     data class Navigate(
         val screen: AppScreen,
         val replaceCurrent: Boolean = false,
@@ -157,7 +165,6 @@ data class CleanSpaceUiState(
     val shrinkProgress: ShrinkProgressState? = null,
     val compressionQueue: List<CompressionJob> = emptyList(),
     val compressedHistory: List<CompressedVideoRecord> = emptyList(),
-    val pendingCompressedOriginalsToTrash: List<MediaItem> = emptyList(),
     val keptAppPackages: Set<String> = emptySet(),
     val cloudTestPhoto: MediaItem? = null,
     val cloudTestTrashedBatchId: String? = null,
@@ -191,7 +198,7 @@ data class CleanSpaceUiState(
     val failedCompressionJobs: List<CompressionJob>
         get() = compressionQueue.filter { it.status == CompressionJobStatus.FAILED }
 
-    val totalCompressionSavedBytes: Long
+    val totalCompressionReductionBytes: Long
         get() = compressedHistory.sumOf { it.savedBytes }
 
     val isCompressingOrQueued: Boolean
@@ -289,8 +296,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _permissions = MutableStateFlow(readPermissionSnapshot())
     private val _lastScanError = MutableStateFlow<String?>(null)
     private val _lastCrashLog = MutableStateFlow(CrashLogStore.readLastCrash(application))
-    private var scanPendingFullRescan = false
-    private var lastKnownHistorySize = compressionStore.history.value.size
+    private val scanRequests = Channel<Unit>(Channel.CONFLATED)
+    private val pendingFullScan = AtomicBoolean(false)
+    private val _compressionReview = MutableStateFlow<String?>(null)
+    val compressionReview = _compressionReview.asStateFlow()
 
     private val safeCoroutineHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable is CancellationException) return@CoroutineExceptionHandler
@@ -302,28 +311,31 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 16)
     val events = _events.asSharedFlow()
 
-    private val dbFlow = combine(
-        db.mediaItemDao().observeAll().conflate(),
-        db.decisionDao().observeAll(),
-        db.progressDao().observeMonthStatus(),
-        db.trashEntryDao().observeActive(),
-        db.batchDao().observeAll()
-    ) { items, decisions, months, trashEntries, batches ->
-        DbBundle(
-            items = items.map { it.toCore() },
-            decisions = decisions.associate { it.itemId to it.toCore() },
-            doneMonths = months.filter { it.isDone }.map { it.monthKey }.toSet(),
-            activeTrash = trashEntries.map { it.toCore() },
-            batches = batches.map { it.toCore() }
-        )
-    }.conflate()
+    private val libraryFlow = combine(
+        db.mediaItemDao().observeAll().conflate().map { rows -> rows.map { it.toCore() } },
+        db.decisionDao().observeAll().map { rows -> rows.associate { it.itemId to it.toCore() } },
+        db.progressDao().observeMonthStatus().map { rows ->
+            rows.filter { it.isDone }.map { it.monthKey }.toSet()
+        }.distinctUntilChanged()
+    ) { items, decisions, doneMonths -> LibraryBundle(items, decisions, doneMonths) }.conflate()
 
-    private data class DbBundle(
+    private val cleanupHistoryFlow = combine(
+        db.trashEntryDao().observeActive().map { rows -> rows.map { it.toCore() } },
+        db.batchDao().observeAll().map { rows -> rows.map { it.toCore() } },
+        db.trashEntryDao().observePermanentlyFreedBytes()
+    ) { trash, batches, freedBytes -> CleanupHistory(trash, batches, freedBytes) }
+        .flowOn(Dispatchers.Default)
+
+    private data class LibraryBundle(
         val items: List<MediaItem>,
         val decisions: Map<String, Decision>,
-        val doneMonths: Set<String>,
+        val doneMonths: Set<String>
+    )
+
+    private data class CleanupHistory(
         val activeTrash: List<TrashEntry>,
-        val batches: List<Batch>
+        val batches: List<Batch>,
+        val freedBytes: Long
     )
 
     private val uiControlsFlow = combine(
@@ -352,7 +364,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     private data class AnalysisState(
         val loaded: Boolean = false,
-        val bundle: DbBundle = DbBundle(emptyList(), emptyMap(), emptySet(), emptyList(), emptyList()),
+        val bundle: LibraryBundle = LibraryBundle(emptyList(), emptyMap(), emptySet()),
         val itemsById: Map<String, MediaItem> = emptyMap(),
         val snapshot: AnalysisSnapshot? = null
     )
@@ -367,19 +379,20 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     // Includes cooldown throttling during background analysis bursts + never overwrites a valid
     // snapshot with null (eliminates "everything drops to 0" flicker and reduces heap churn).
     private val analysisState: StateFlow<AnalysisState> = combine(
-        dbFlow,
+        libraryFlow,
         settingsStore.settings.map {
             AnalysisKey(it.sensitivity, it.includeHiddenFolders, it.lastCleanupCompletedMillis)
         }.distinctUntilChanged(),
         _appUsage,
         _newOnly
     ) { bundle, key, apps, newOnly ->
-        val elapsedSinceLast = System.currentTimeMillis() - lastAnalysisFinishedAtMs
+        val elapsedSinceLast = android.os.SystemClock.elapsedRealtime() - lastAnalysisFinishedAtMs
         // During rapid background DB writes, coalesce bursts to avoid continuous GC/OOM churn
         if (lastGoodSnapshot != null && elapsedSinceLast in 0L..2_200L && bundle.items.size > 500) {
             delay((2_200L - elapsedSinceLast).coerceIn(150L, 2_200L))
         }
 
+        android.os.Trace.beginSection("CleanSpace analyze library")
         val computed = try {
             DetectionEngine.analyzeLibrary(
                 allItems = bundle.items,
@@ -394,8 +407,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             )
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
+        } finally {
+            android.os.Trace.endSection()
         }
 
         val safeSnap = if (computed != null) {
@@ -404,7 +419,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             lastGoodSnapshot
         }
-        lastAnalysisFinishedAtMs = System.currentTimeMillis()
+        lastAnalysisFinishedAtMs = android.os.SystemClock.elapsedRealtime()
 
         AnalysisState(
             loaded = true,
@@ -422,13 +437,9 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     private val extraBundleFlow = combine(
         _newOnly,
-        combine(
-            compressionStore.queue,
-            compressionStore.history,
-            compressionStore.pendingManualTrash
-        ) { q, h, pendingTrash -> Triple(q, h, pendingTrash) },
+        combine(compressionStore.queue, compressionStore.history) { queue, history -> queue to history },
         _monthSortNewest,
-        db.trashEntryDao().observePermanentlyFreedBytes(),
+        cleanupHistoryFlow,
         combine(
             db.mediaItemDao().observePendingAnalysisCount(),
             db.mediaItemDao().observeTotalMediaCount(),
@@ -438,8 +449,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         ) { pending, total, perms, scanErr, loadingApps ->
             StatusMeta(pending, total, perms, scanErr, loadingApps)
         }
-    ) { newOnly, (queue, history, pendingTrash), newest, freed, status ->
-        ExtraBundle(newOnly, queue, history, pendingTrash, newest, freed, status)
+    ) { newOnly, (queue, history), newest, cleanupHistory, status ->
+        ExtraBundle(newOnly, queue, history, newest, cleanupHistory, status)
     }
 
     val uiState: StateFlow<CleanSpaceUiState> = combine(
@@ -495,15 +506,14 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             decisions = bundle.decisions,
             snapshot = snap,
             selectedForRemoval = controls.selected.filterTo(LinkedHashSet()) { it in itemsById },
-            activeTrash = bundle.activeTrash,
-            batches = bundle.batches,
-            permanentlyFreedBytes = extra.freedBytes,
+            activeTrash = extra.cleanupHistory.activeTrash,
+            batches = extra.cleanupHistory.batches,
+            permanentlyFreedBytes = extra.cleanupHistory.freedBytes,
             showApplySheet = controls.showApplySheet,
             newSinceLastCleanupOnly = extra.newOnly,
             shrinkProgress = activeProgress,
             compressionQueue = extra.compressionQueue,
             compressedHistory = extra.compressedHistory,
-            pendingCompressedOriginalsToTrash = extra.pendingCompressedTrash,
             keptAppPackages = cg.keptAppPackages,
             cloudTestPhoto = cg.cloudPhoto,
             cloudTestTrashedBatchId = cg.cloudBatch,
@@ -545,9 +555,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val newOnly: Boolean,
         val compressionQueue: List<CompressionJob>,
         val compressedHistory: List<CompressedVideoRecord>,
-        val pendingCompressedTrash: List<MediaItem>,
         val monthSortNewest: Boolean,
-        val freedBytes: Long,
+        val cleanupHistory: CleanupHistory,
         val status: StatusMeta
     )
 
@@ -564,15 +573,19 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         if (compressionStore.nextQueuedJob() != null) {
             CleanSpaceWorkScheduler.enqueueVideoCompression(application)
         }
-        // Refresh library index whenever foreground VideoCompressionWorker finishes a video
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+            for (request in scanRequests) {
+                runScan(pendingFullScan.getAndSet(false))
+            }
+        }
         viewModelScope.launch(safeCoroutineHandler) {
-            compressionStore.history.collect { list ->
-                if (list.size > lastKnownHistorySize) {
-                    lastKnownHistorySize = list.size
-                    quickScan(forceFull = false)
-                } else {
-                    lastKnownHistorySize = list.size
+            var knownIds = compressionStore.history.value.mapTo(HashSet()) { it.id }
+            compressionStore.history.collect { history ->
+                val latest = history.firstOrNull()
+                if (latest != null && latest.id !in knownIds) {
+                    _events.tryEmit(UiEvent.Snackbar("Smaller copy ready", reviewCompressionId = latest.id))
                 }
+                knownIds = history.mapTo(HashSet()) { it.id }
             }
         }
     }
@@ -628,92 +641,117 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun quickScan(forceFull: Boolean = false) {
-        if (_isScanning.value) {
-            if (forceFull) scanPendingFullRescan = true
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+        if (forceFull) pendingFullScan.set(true)
+        scanRequests.trySend(Unit)
+    }
+
+    private suspend fun runScan(forceFull: Boolean) {
+        _isScanning.value = true
+        _lastScanError.value = null
+        android.os.Trace.beginAsyncSection("CleanSpace scan", 1)
+
+        try {
             val perms = readPermissionSnapshot()
             _permissions.value = perms
-            if (!perms.hasAnyScanPermission) {
-                return@launch
-            }
-
-            _isScanning.value = true
-            _lastScanError.value = null
-            try {
-                runCatching {
-                    val settings = settingsStore.settings.first()
-                    val existing = db.mediaItemDao().getAll().associateBy { it.id }
-                    val doFullScan = forceFull || existing.isEmpty() || settings.lastScanEpochSeconds <= 0L
-                    val sinceSec = if (doFullScan) 0L else settings.lastScanEpochSeconds
-                    val scanStartedSec = System.currentTimeMillis() / 1000L
-
-                    val scanned = mediaLibrary.scanIncremental(
-                        sinceEpochSeconds = sinceSec,
-                        includeAllFiles = BuildConfig.IS_FULL_FLAVOR,
-                        includeHiddenFolders = settings.includeHiddenFolders
-                    )
-                    _lastScanError.value = mediaLibrary.lastScanError
-
-                    if (scanned.isNotEmpty()) {
-                        // Preserve existing computed hashes/metrics when upserting metadata updates
-                        val merged = scanned.map { item ->
-                            val prev = existing[item.id]
-                            if (prev != null && prev.sizeBytes == item.sizeBytes && prev.dateModifiedMillis == item.dateModifiedMillis) {
-                                item.copy(
-                                    partialHash = prev.partialHash,
-                                    fullSha256 = prev.fullSha256,
-                                    dHash = prev.dHash,
-                                    sharpness = prev.sharpness,
-                                    meanBrightness = prev.meanBrightness,
-                                    brightPixelRatio = prev.brightPixelRatio,
-                                    edgeDensity = prev.edgeDensity,
-                                    videoDarkOrBlurryFrames = prev.videoDarkOrBlurryFrames,
-                                    videoFrameDiffMean = prev.videoFrameDiffMean,
-                                    videoIsShaky = prev.videoIsShaky,
-                                    analysisFailed = prev.analysisFailed
-                                )
-                            } else item
-                        }
-                        // Commit all scan updates + stale pruning inside ONE single Room transaction
-                        // so observeAll() fires once cleanly instead of 20+ intermediate half-scanned states!
-                        db.withTransaction {
-                            merged.chunked(500).forEach { chunk ->
-                                db.mediaItemDao().upsertAll(chunk.map { it.toEntity() })
-                            }
-
-                            // Only prune stale rows on a clean full scan (never if scan reported an error)
-                            if (doFullScan && mediaLibrary.lastScanError == null) {
-                                val scannedIds = scanned.mapTo(HashSet(scanned.size)) { it.id }
-                                val staleIds = existing.values
-                                    .filter { !it.isTrashed && it.id !in scannedIds }
-                                    .map { it.id }
-                                staleIds.chunked(400).forEach { chunk ->
-                                    db.mediaItemDao().deleteByIds(chunk)
-                                }
-                            }
-                        }
-
-                        settingsStore.setLastScanEpochSeconds(scanStartedSec)
-                        CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
-                    } else if (existing.isNotEmpty()) {
-                        settingsStore.setLastScanEpochSeconds(scanStartedSec)
-                        CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
-                    }
-                }.onFailure { err ->
-                    _lastScanError.value = err.message ?: err.javaClass.simpleName
+            if (!perms.hasAnyScanPermission) return
+            val settings = settingsStore.settings.first()
+            val dao = db.mediaItemDao()
+            val doFullScan = forceFull || settings.lastScanEpochSeconds <= 0L || !dao.hasItems()
+            val existing = if (doFullScan) dao.getAll() else emptyList()
+            val sinceSec = if (doFullScan) 0L else settings.lastScanEpochSeconds
+            val scanStartedSec = System.currentTimeMillis() / 1000L
+            val earlyIds = mutableSetOf<String>()
+            val showEarlyResults = existing.isEmpty() && doFullScan
+            val scanned = mediaLibrary.scanIncremental(
+                sinceEpochSeconds = sinceSec,
+                includeAllFiles = BuildConfig.IS_FULL_FLAVOR,
+                includeHiddenFolders = settings.includeHiddenFolders
+            ) { batch ->
+                if (showEarlyResults) {
+                    batch.chunked(500).forEach { dao.upsertAll(it.map { item -> item.toEntity() }) }
+                    earlyIds += batch.map { it.id }
                 }
-            } finally {
-                _permissions.value = readPermissionSnapshot()
-                _isScanning.value = false
+            }
+            _lastScanError.value = mediaLibrary.lastScanError
+
+            // An incremental walk can see an indexed path whose MediaStore row was unchanged.
+            val alreadyIndexedPaths = if (doFullScan) emptySet() else scanned.asSequence()
+                .filter { !it.isMediaStoreIndexed && it.path.isNotBlank() }
+                .map { it.path }.toList().chunked(400)
+                .flatMap { dao.getIndexedPaths(it) }.toSet()
+            val current = scanned.filter { it.isMediaStoreIndexed || it.path !in alreadyIndexedPaths }
+            val fresh = current.filterNot { it.id in earlyIds }
+
+            val previousById = if (doFullScan) existing.associateBy { it.id } else fresh.map { it.id }
+                .chunked(400).flatMap { dao.getByIds(it) }.associateBy { it.id }
+            val merged = fresh.mapNotNull { item ->
+                val old = previousById[item.id]
+                val updated = if (old != null && old.sizeBytes == item.sizeBytes && old.dateModifiedMillis == item.dateModifiedMillis) {
+                    item.copy(
+                        cameraMake = old.cameraMake,
+                        cameraModel = old.cameraModel,
+                        partialHash = old.partialHash,
+                        fullSha256 = old.fullSha256,
+                        dHash = old.dHash,
+                        sharpness = old.sharpness,
+                        meanBrightness = old.meanBrightness,
+                        brightPixelRatio = old.brightPixelRatio,
+                        edgeDensity = old.edgeDensity,
+                        videoDarkOrBlurryFrames = old.videoDarkOrBlurryFrames,
+                        videoFrameDiffMean = old.videoFrameDiffMean,
+                        videoIsShaky = old.videoIsShaky,
+                        analysisFailed = old.analysisFailed
+                    )
+                } else mediaLibrary.addCameraMetadata(item)
+                updated.toEntity().takeUnless { it == old }
             }
 
-            if (scanPendingFullRescan) {
-                scanPendingFullRescan = false
-                quickScan(forceFull = true)
+            val app = getApplication<Application>()
+            val canReadImages = Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(
+                app, Manifest.permission.READ_MEDIA_IMAGES
+            ) == PackageManager.PERMISSION_GRANTED
+            val canReadVideos = Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(
+                app, Manifest.permission.READ_MEDIA_VIDEO
+            ) == PackageManager.PERMISSION_GRANTED
+            db.withTransaction {
+                merged.chunked(500).forEach { dao.upsertAll(it) }
+                if (doFullScan && current.isNotEmpty() && mediaLibrary.lastScanError == null) {
+                    val scannedIds = current.mapTo(HashSet(current.size)) { it.id }
+                    existing.asSequence()
+                        .filter { !it.isTrashed && it.id !in scannedIds }
+                        .filter {
+                            when {
+                                !it.isMediaStoreIndexed -> perms.hasAllFilesPermission
+                                it.type == MediaType.PHOTO.name -> canReadImages
+                                else -> canReadVideos
+                            }
+                        }
+                        .map { it.id }.toList().chunked(400)
+                        .forEach { dao.deleteByIds(it) }
+                }
             }
+            if (mediaLibrary.lastScanError == null) settingsStore.setLastScanEpochSeconds(scanStartedSec)
+            if (current.isNotEmpty() || existing.isNotEmpty()) {
+                CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            _lastScanError.value = error.message ?: error.javaClass.simpleName
+        } finally {
+            android.os.Trace.endAsyncSection("CleanSpace scan", 1)
+            _isScanning.value = false
+            runCatching { readPermissionSnapshot() }.onSuccess { _permissions.value = it }
         }
+    }
+
+    fun openCompressionReview(recordId: String) {
+        _compressionReview.value = recordId
+        navigateTo(AppScreen.Compressions)
+    }
+
+    fun clearCompressionReview() {
+        _compressionReview.value = null
     }
 
     fun clearSelection() {
@@ -911,7 +949,11 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun confirmSetDecisions(group: ItemGroup, removedIds: Set<String>) {
+    fun confirmSetDecisions(
+        group: ItemGroup,
+        removedIds: Set<String>,
+        autoNavigate: Boolean = false
+    ) {
         if (!SafetyEngine.canConfirmSet(group, removedIds)) {
             _events.tryEmit(UiEvent.Snackbar("Safety rule: keep at least one item in this set"))
             return
@@ -934,14 +976,15 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             _selectedIds.update { current ->
                 (current - group.members.map { it.itemId }.toSet()) + removedIds
             }
-            // Advance to next group in this card if available
-            val groups = findGroupsForCard(group.card)
-            val idx = groups.indexOfFirst { it.id == group.id }
-            val next = groups.getOrNull(idx + 1)
-            if (next != null) {
-                replaceSetReview(group.card, next.id)
-            } else {
-                navigateBack()
+            if (autoNavigate) {
+                val groups = findGroupsForCard(group.card)
+                val idx = groups.indexOfFirst { it.id == group.id }
+                val next = groups.getOrNull(idx + 1)
+                if (next != null) {
+                    replaceSetReview(group.card, next.id)
+                } else {
+                    navigateBack()
+                }
             }
         }
     }
@@ -1150,26 +1193,153 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         _events.tryEmit(UiEvent.Snackbar("Cleared compressed videos history"))
     }
 
-    fun trashPendingCompressedOriginals() {
-        viewModelScope.launch(safeCoroutineHandler) {
-            val pending = compressionStore.pendingManualTrash.value
-            if (pending.isEmpty()) return@launch
-            val senders = trash.createMediaTrashIntentSenders(
-                uris = pending.mapNotNull { runCatching { Uri.parse(it.uri) }.getOrNull() },
-                toTrash = true
-            )
-            if (senders.isNotEmpty()) {
-                compressionStore.clearPendingManualTrash(pending.map { it.id }.toSet())
-                _events.tryEmit(
-                    UiEvent.LaunchIntentSenders(
-                        senders = senders,
-                        pendingItems = pending,
-                        card = CleanupCard.LARGE_VIDEOS,
-                        label = "Compressed video originals"
-                    )
+    private val comparisonActionMutex = Mutex()
+
+    fun keepCompressedCopy(recordId: String) = trashComparedCopy(recordId, discardOutput = false)
+
+    fun discardCompressedCopy(recordId: String) = trashComparedCopy(recordId, discardOutput = true)
+
+    private fun trashComparedCopy(recordId: String, discardOutput: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+            comparisonActionMutex.withLock {
+                val record = compressionStore.history.value.firstOrNull { it.id == recordId } ?: return@launch
+                val original = record.originalItem ?: return@launch
+                val state = uiState.value
+                val currentOriginal = state.allItemsById[original.id]
+                val uri = Uri.parse(record.outputUri)
+                val output = mediaLibrary.readPublishedVideo(uri)
+                    ?: record.outputItem
+                    ?: state.allItemsById.values.firstOrNull { record.outputPath.isNotBlank() && it.path == record.outputPath }
+                val isSeparate = uri != Uri.parse(original.uri) &&
+                    (record.outputPath.isBlank() || record.outputPath != original.path) &&
+                    (output == null || output.id != original.id)
+                val keeper = if (discardOutput) original else record.outputItem
+                val otherIsReadable = if (keeper != null) {
+                    val verification = mediaLibrary.verifyItems(listOf(keeper))[keeper.id]
+                    verification?.existsAndReadable == true &&
+                        verification.currentSizeBytes == keeper.sizeBytes &&
+                        verification.currentModifiedMillis == keeper.dateModifiedMillis
+                } else runCatching {
+                    getApplication<Application>().contentResolver.openFileDescriptor(uri, "r")?.use {
+                        it.statSize == record.shrunkBytes && it.statSize > 0
+                    } == true
+                }.getOrDefault(false)
+
+                val candidate = if (discardOutput) {
+                    val snapshot = record.outputItem ?: output
+                    snapshot?.takeIf { it.sizeBytes == record.shrunkBytes && output != null }
+                        ?.copy(isFavorite = output?.isFavorite == true)
+                } else currentOriginal?.takeUnless { it.isTrashed }?.let { original.copy(isFavorite = it.isFavorite) }
+
+                if (!isSeparate || !otherIsReadable || candidate == null) {
+                    _events.tryEmit(UiEvent.Snackbar("Both copies must be available and unchanged to move one to trash."))
+                    return@launch
+                }
+
+                val plan = SafetyEngine.verifyBeforeTrash(
+                    requestedRemovals = listOf(candidate),
+                    decisions = state.decisions,
+                    groups = emptyList(),
+                    verifications = mediaLibrary.verifyItems(listOf(candidate))
                 )
+                if (plan.approvedToTrash.isEmpty()) {
+                    val reason = plan.skipped.firstOrNull()?.reason ?: "Safety check failed"
+                    _events.tryEmit(UiEvent.Snackbar("Copy kept. $reason"))
+                    return@launch
+                }
+
+                if (!discardOutput) {
+                    if (output == null || output.isTrashed || output.sizeBytes != record.shrunkBytes) {
+                        _events.tryEmit(UiEvent.Snackbar("Could not verify the smaller copy. Original kept."))
+                        return@launch
+                    }
+                    if (!placeReviewedCopy(record, original, output)) return@launch
+                    val fresh = if (original.isMediaStoreIndexed) {
+                        mediaLibrary.readPublishedVideo(Uri.parse(original.uri))
+                    } else candidate
+                    val stillApproved = fresh?.let {
+                        SafetyEngine.verifyBeforeTrash(
+                            requestedRemovals = listOf(original.copy(isFavorite = it.isFavorite)),
+                            decisions = uiState.value.decisions,
+                            groups = emptyList(),
+                            verifications = mediaLibrary.verifyItems(listOf(original))
+                        ).approvedToTrash.isNotEmpty()
+                    } == true
+                    if (!stillApproved) {
+                        _events.tryEmit(UiEvent.Snackbar("Smaller copy moved. The original changed and was kept."))
+                        return@launch
+                    }
+                }
+
+                val label = if (discardOutput) "Smaller video copy" else "Shrunk video original"
+                val card = CleanupCard.LARGE_VIDEOS
+                val result = trash.moveToTrash(plan.approvedToTrash, card, label)
+                if (result.trashedCount > 0) {
+                    deselectAll(listOf(candidate.id))
+                    val message = if (discardOutput) "Smaller copy moved to 30-day trash"
+                        else "Smaller copy kept in the original folder. Original moved to 30-day trash."
+                    _events.tryEmit(UiEvent.Snackbar(message, result.batchId))
+                } else if (result.requiresUserConfirmationUris.isNotEmpty()) {
+                    val senders = trash.createMediaTrashIntentSenders(result.requiresUserConfirmationUris.map(Uri::parse), toTrash = true)
+                    if (senders.isNotEmpty()) {
+                        _events.tryEmit(UiEvent.LaunchIntentSenders(senders, listOf(candidate), card, label))
+                    } else {
+                        _events.tryEmit(UiEvent.Snackbar("Could not request Android's confirmation. Both copies kept."))
+                    }
+                } else {
+                    _events.tryEmit(UiEvent.Snackbar("Could not move copy to trash"))
+                }
             }
         }
+    }
+
+    private suspend fun placeReviewedCopy(
+        record: CompressedVideoRecord,
+        original: MediaItem,
+        staged: MediaItem
+    ): Boolean {
+        val resolver = getApplication<Application>().contentResolver
+        val placement = try {
+            mediaLibrary.placeVideoBesideOriginal(original, staged)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            _events.tryEmit(UiEvent.Snackbar("Could not move the smaller copy to the original folder. Original kept."))
+            return false
+        }
+
+        val moved = placement.item
+        if (!compressionStore.recordOutputPlacement(record.id, moved)) {
+            if (placement.copiedAcrossFolders) runCatching { resolver.delete(Uri.parse(moved.uri), null, null) }
+            _events.tryEmit(UiEvent.Snackbar("Could not save the comparison update. Original kept."))
+            return false
+        }
+        db.mediaItemDao().upsertAll(listOf(moved.toEntity()))
+
+        if (placement.copiedAcrossFolders) {
+            val current = mediaLibrary.readPublishedVideo(Uri.parse(staged.uri))
+            val protected = current?.isFavorite == true ||
+                uiState.value.decisions[staged.id]?.state == DecisionState.PROTECTED
+            val removed = current == null || (!protected &&
+                current.sizeBytes == staged.sizeBytes &&
+                current.dateModifiedMillis == staged.dateModifiedMillis &&
+                runCatching { resolver.delete(Uri.parse(staged.uri), null, null) == 1 }.getOrDefault(false))
+            if (!removed) {
+                _events.tryEmit(UiEvent.Snackbar("The smaller copy is in the original folder. The original and the staging copy were kept."))
+                return false
+            }
+            db.mediaItemDao().deleteByIds(listOf(staged.id))
+            deselectAll(listOf(staged.id))
+        }
+
+        val verification = mediaLibrary.verifyItems(listOf(moved))[moved.id]
+        val ready = verification?.existsAndReadable == true && verification.currentSizeBytes == record.shrunkBytes
+        if (!ready) {
+            _events.tryEmit(UiEvent.Snackbar("Could not verify the smaller copy in the original folder. Original kept."))
+            return false
+        }
+        deselectAll(listOf(moved.id))
+        return true
     }
 
     // Setup & Cloud Test

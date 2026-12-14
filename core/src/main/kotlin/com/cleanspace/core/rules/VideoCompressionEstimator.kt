@@ -25,42 +25,45 @@ data class LibraryCompressionSummary(
 
 /**
  * Pure-Kotlin bitrate- and resolution-aware HEVC compression estimator matching
- * AndroidCompressor's Media3 Transformer H.265 (1080p / 720p / 480p) pipeline.
+ * AndroidCompressor's Media3 Transformer HEVC pipeline.
  */
 object VideoCompressionEstimator {
     private const val MIN_WORTHWHILE_SAVINGS_PERCENT = 15
     private const val AUDIO_BPS = 128_000.0
     private const val MIN_OUTPUT_BYTES = 512L * 1024L
 
-    // Typical Android hardware H.265 total bitrates (video + 128 kbps AAC audio)
-    private fun targetTotalBps(target: ShrinkTarget): Double = when (target) {
-        ShrinkTarget.P1080 -> 6_000_000.0 + AUDIO_BPS
-        ShrinkTarget.P720 -> 2_900_000.0 + AUDIO_BPS
-        ShrinkTarget.P480 -> 1_300_000.0 + AUDIO_BPS
-    }
+    fun outputShortSide(item: MediaItem, target: ShrinkTarget): Int =
+        minOf(item.width, item.height).takeIf { it > 0 }?.coerceAtMost(target.heightPx)
+            ?: if (target == ShrinkTarget.ORIGINAL) 1080 else target.heightPx
 
     /**
-     * Picks the highest-quality ShrinkTarget that makes sense for the video's resolution
-     * and still yields worthwhile savings (>= 15%).
+     * HEVC variable bitrate budget. Scale by pixel count and give high frame rate
+     * footage more headroom. Unknown frame rates use 30 fps for the estimate.
      */
-    fun recommendedTarget(item: MediaItem): ShrinkTarget {
-        val shortSide = minOf(item.width, item.height)
-        val preferred = when {
-            shortSide > 1080 -> ShrinkTarget.P1080
-            shortSide in 1..600 -> ShrinkTarget.P480
-            else -> ShrinkTarget.P720
-        }
-        val prefEst = estimate(item, preferred)
-        if (prefEst.likelyWorthwhile) return preferred
-
-        // Try smaller target if preferred wouldn't save >= 15%
-        for (candidate in listOf(ShrinkTarget.P720, ShrinkTarget.P480)) {
-            if (estimate(item, candidate).likelyWorthwhile) return candidate
-        }
-        return preferred
+    fun targetVideoBitrate(item: MediaItem, target: ShrinkTarget, fps: Double = 30.0): Int {
+        val shortSide = outputShortSide(item, target).toDouble()
+        val sourceShortSide = minOf(item.width, item.height)
+        val aspectRatio = if (sourceShortSide > 0) {
+            maxOf(item.width, item.height).toDouble() / sourceShortSide
+        } else 16.0 / 9.0
+        val pixelRatio = shortSide * shortSide * aspectRatio / (1920.0 * 1080.0)
+        val frameRate = (fps.takeIf { it.isFinite() } ?: 30.0).coerceIn(24.0, 120.0)
+        val budget = 9_000_000.0 * pixelRatio * (frameRate / 30.0)
+        val adjusted = if (target == ShrinkTarget.ORIGINAL && item.durationMillis > 0 && item.sizeBytes > 0) {
+            val sourceTotalBps = item.sizeBytes * 8000.0 / item.durationMillis
+            minOf(budget, sourceTotalBps * 0.78 - AUDIO_BPS)
+        } else budget
+        return adjusted.roundToInt().coerceAtLeast(250_000)
     }
 
-    fun estimate(item: MediaItem, target: ShrinkTarget): VideoCompressionEstimate {
+    /** Default to a 1080p cap without reducing already smaller clips to a lower tier. */
+    fun recommendedTarget(item: MediaItem): ShrinkTarget = when {
+        minOf(item.width, item.height) in 1..480 -> ShrinkTarget.P480
+        minOf(item.width, item.height) in 481..720 -> ShrinkTarget.P720
+        else -> ShrinkTarget.P1080
+    }
+
+    fun estimate(item: MediaItem, target: ShrinkTarget, fps: Double = 30.0): VideoCompressionEstimate {
         val orig = item.sizeBytes.coerceAtLeast(0L)
         if (orig == 0L || item.type != MediaType.VIDEO) {
             return VideoCompressionEstimate(
@@ -84,16 +87,8 @@ object VideoCompressionEstimator {
             val currentBps = (orig * 8.0) / durSec
             val currentMbps = currentBps / 1_000_000.0
 
-            // Effective target resolution cannot exceed source resolution (no pointless upscaling credit)
-            val effectiveTargetBps = if (shortSide in 1 until target.heightPx) {
-                val pixelRatio = (shortSide.toDouble() / target.heightPx.toDouble()).let { it * it }
-                (targetTotalBps(target) * pixelRatio).coerceAtLeast(900_000.0)
-            } else {
-                targetTotalBps(target)
-            }
-
-            // Estimate output size from HEVC target bitrate; cap at 98% of original when already compact
-            val rawOut = ((effectiveTargetBps / 8.0) * durSec).toLong()
+            val totalBps = targetVideoBitrate(item, target, fps) + AUDIO_BPS
+            val rawOut = (totalBps * durSec / 8.0).toLong()
             val clampedMid = rawOut.coerceIn(MIN_OUTPUT_BYTES.coerceAtMost(orig), orig)
             val clampedLow = (rawOut * 0.78).toLong().coerceIn(MIN_OUTPUT_BYTES.coerceAtMost(orig), clampedMid)
             val clampedHigh = (rawOut * 1.25).toLong().coerceIn(clampedMid, orig)
@@ -126,8 +121,14 @@ object VideoCompressionEstimator {
         )
     }
 
-    fun estimateAllTargets(item: MediaItem): List<VideoCompressionEstimate> =
-        ShrinkTarget.entries.map { estimate(item, it) }
+    fun estimateAllTargets(item: MediaItem, fps: Double = 30.0): List<VideoCompressionEstimate> =
+        ShrinkTarget.entries
+            .filter {
+                it.heightPx <= recommendedTarget(item).heightPx ||
+                    (it == ShrinkTarget.P1440 && minOf(item.width, item.height) > 1080) ||
+                    (it == ShrinkTarget.ORIGINAL && minOf(item.width, item.height) > 1440)
+            }
+            .map { estimate(item, it, fps) }
 
     fun estimateLibrarySavings(videos: Collection<MediaItem>): LibraryCompressionSummary {
         var count = 0
@@ -152,22 +153,26 @@ object VideoCompressionEstimator {
 
     private fun fallbackKeepFraction(shortSide: Int, target: ShrinkTarget): Double = when {
         shortSide >= 2160 -> when (target) {
+            ShrinkTarget.ORIGINAL -> 0.78
+            ShrinkTarget.P1440 -> 0.48
             ShrinkTarget.P1080 -> 0.28
             ShrinkTarget.P720 -> 0.16
             ShrinkTarget.P480 -> 0.08
         }
         shortSide >= 1080 -> when (target) {
+            ShrinkTarget.ORIGINAL -> 0.78
+            ShrinkTarget.P1440 -> 0.70
             ShrinkTarget.P1080 -> 0.52
             ShrinkTarget.P720 -> 0.32
             ShrinkTarget.P480 -> 0.16
         }
         shortSide >= 720 -> when (target) {
-            ShrinkTarget.P1080 -> 0.78
+            ShrinkTarget.ORIGINAL, ShrinkTarget.P1440, ShrinkTarget.P1080 -> 0.78
             ShrinkTarget.P720 -> 0.55
             ShrinkTarget.P480 -> 0.30
         }
         else -> when (target) {
-            ShrinkTarget.P1080 -> 0.85
+            ShrinkTarget.ORIGINAL, ShrinkTarget.P1440, ShrinkTarget.P1080 -> 0.85
             ShrinkTarget.P720 -> 0.65
             ShrinkTarget.P480 -> 0.40
         }

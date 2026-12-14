@@ -287,9 +287,57 @@ class CoreRulesAndSafetyTest {
         assertFalse("Already compact 720p should not claim 1080p saves space", estCompact1080.likelyWorthwhile)
         assertFalse("Already compact 8 MB clip should not claim 480p saves >=15%", estCompact480.likelyWorthwhile)
 
+        val portrait = compactClip.copy(width = 1080, height = 1920)
+        assertEquals(ShrinkTarget.P1080, VideoCompressionEstimator.recommendedTarget(portrait))
+        assertEquals(720, VideoCompressionEstimator.outputShortSide(compactClip, ShrinkTarget.P1080))
+        assertEquals(
+            VideoCompressionEstimator.targetVideoBitrate(clip4k, ShrinkTarget.P1080),
+            VideoCompressionEstimator.targetVideoBitrate(portrait, ShrinkTarget.P1080)
+        )
+        assertTrue(
+            VideoCompressionEstimator.targetVideoBitrate(portrait, ShrinkTarget.P1080, 60.0) >
+                VideoCompressionEstimator.targetVideoBitrate(portrait, ShrinkTarget.P1080, 30.0)
+        )
+        assertTrue(VideoCompressionEstimator.estimateAllTargets(clip4k).any { it.target == ShrinkTarget.P1440 })
+        assertFalse(VideoCompressionEstimator.estimateAllTargets(portrait).any { it.target == ShrinkTarget.P1440 })
+
+        assertEquals(2160, VideoCompressionEstimator.outputShortSide(clip4k, ShrinkTarget.ORIGINAL))
+        assertTrue(
+            VideoCompressionEstimator.estimateAllTargets(clip4k, fps = 60.0)
+                .first { it.target == ShrinkTarget.P1080 }.estimatedOutputBytes > est1080.estimatedOutputBytes
+        )
+        assertTrue(VideoCompressionEstimator.estimateAllTargets(clip4k).any { it.target == ShrinkTarget.ORIGINAL })
+        assertFalse(VideoCompressionEstimator.estimateAllTargets(portrait).any { it.target == ShrinkTarget.ORIGINAL })
+
         val summary = VideoCompressionEstimator.estimateLibrarySavings(listOf(clip4k, compactClip))
         assertEquals(1, summary.shrinkableVideoCount)
         assertEquals(est1080.estimatedSavedBytes, summary.totalEstimatedSavedBytes)
+    }
+
+    @Test
+    fun largeCameraLibraryMatchesTheSameWhatsAppHashesAsLinearSearch() {
+        val random = kotlin.random.Random(42)
+        val camera = List(3_000) { index ->
+            photo("camera-$index", "/storage/emulated/0/DCIM/Camera/$index.jpg").copy(dHash = random.nextLong())
+        }
+        val threshold = ThresholdsConfig.forSensitivity(Sensitivity.BROAD)
+        val queries = List(96) { index ->
+            val hash = if (index % 2 == 0) {
+                val flips = index % 17
+                camera[index].dHash!! xor ((1L shl flips) - 1)
+            } else random.nextLong()
+            photo("sent-$index", "/storage/emulated/0/WhatsApp/Media/WhatsApp Images/Sent/$index.jpg").copy(dHash = hash)
+        }
+        val indexedMatches = DetectionEngine.detectNotFromCamera(queries, camera, threshold)
+            .filter { "Original in Camera" in it.chips }
+            .map { it.item.id }.toSet()
+        val expected = queries.filter { candidate ->
+            camera.any {
+                java.lang.Long.bitCount(candidate.dHash!! xor it.dHash!!) <= threshold.nearIdenticalMaxDHashDistance
+            }
+        }.map { it.id }.toSet()
+        assertTrue(expected.isNotEmpty() && expected.size < queries.size)
+        assertEquals(expected, indexedMatches)
     }
 
     private fun photo(

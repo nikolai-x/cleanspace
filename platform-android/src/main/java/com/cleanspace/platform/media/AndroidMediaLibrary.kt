@@ -1,12 +1,15 @@
 package com.cleanspace.platform.media
 
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
+import android.os.storage.StorageManager
 import androidx.exifinterface.media.ExifInterface
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
@@ -15,6 +18,9 @@ import com.cleanspace.core.ports.MediaLibrary
 import com.cleanspace.core.rules.DateAndSourceRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import java.io.InputStream
+import kotlin.coroutines.coroutineContext
 import java.io.File
 
 class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
@@ -32,46 +38,204 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         sinceEpochSeconds: Long,
         includeAllFiles: Boolean,
         includeHiddenFolders: Boolean
+    ): List<MediaItem> = scanIncremental(sinceEpochSeconds, includeAllFiles, includeHiddenFolders) {}
+        .map { addCameraMetadata(it) }
+
+    suspend fun scanIncremental(
+        sinceEpochSeconds: Long,
+        includeAllFiles: Boolean,
+        includeHiddenFolders: Boolean,
+        onEarlyItems: suspend (List<MediaItem>) -> Unit
     ): List<MediaItem> = withContext(Dispatchers.IO) {
         lastScanError = null
         val items = LinkedHashMap<String, MediaItem>()
+        val videos = queryMediaCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaType.VIDEO, sinceEpochSeconds)
+        videos.forEach { items[it.id] = it }
+        if (videos.isNotEmpty()) onEarlyItems(videos)
 
-        // 1. MediaStore Photos
-        queryMediaCollection(
-            collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            type = MediaType.PHOTO,
-            sinceEpochSeconds = sinceEpochSeconds
-        ).forEach { items[it.id] = it }
-
-        // 2. MediaStore Videos
-        queryMediaCollection(
-            collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            type = MediaType.VIDEO,
-            sinceEpochSeconds = sinceEpochSeconds
-        ).forEach { items[it.id] = it }
-
-        // 3. All-files scan (full flavor only, when MANAGE_EXTERNAL_STORAGE is granted)
+        // Collect paths before walking the filesystem to avoid indexing the same file twice.
+        val photos = queryMediaCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaType.PHOTO, sinceEpochSeconds)
+        photos.forEach { items[it.id] = it }
         if (includeAllFiles && Environment.isExternalStorageManager()) {
             val root = Environment.getExternalStorageDirectory()
-            if (root != null && root.exists()) {
+            if (root.exists()) {
+                val additions = LinkedHashMap<String, MediaItem>()
                 val existingPaths = items.values.mapNotNull { it.path.takeIf(String::isNotBlank) }.toHashSet()
-                scanFilesystem(
-                    root = root,
-                    existingPaths = existingPaths,
-                    includeHiddenFolders = includeHiddenFolders,
-                    sinceEpochMillis = sinceEpochSeconds * 1000L,
-                    out = items
-                )
+                scanFilesystem(root, existingPaths, includeHiddenFolders, sinceEpochSeconds * 1000L, additions)
+                items.putAll(additions)
+                val early = additions.values.filter { it.type != MediaType.PHOTO }
+                if (early.isNotEmpty()) onEarlyItems(early)
+            }
+        }
+        items.values.toList()
+    }
+
+    suspend fun readPublishedVideo(uri: Uri): MediaItem? = withContext(Dispatchers.IO) {
+        if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY) return@withContext null
+        queryMediaCollection(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaType.VIDEO, 0,
+            itemUri = uri, recordScanError = false
+        ).singleOrNull()
+    }
+
+    data class VideoPlacement(val item: MediaItem, val copiedAcrossFolders: Boolean)
+
+    private data class VideoFolder(val volume: String, val relativePath: String)
+
+    suspend fun saveCompressedVideo(file: File, name: String, dateTakenMillis: Long): Uri =
+        publishVideo(
+            VideoFolder(MediaStore.VOLUME_EXTERNAL_PRIMARY, "${Environment.DIRECTORY_MOVIES}/CleanSpace/"),
+            name, dateTakenMillis, file.length(), file::inputStream
+        )
+
+    /** Places the verified output alongside its original, retaining a recovery copy if a transfer is needed. */
+    suspend fun placeVideoBesideOriginal(original: MediaItem, output: MediaItem): VideoPlacement =
+        withContext(Dispatchers.IO) {
+            require(original.id != output.id && original.uri != output.uri)
+            val originalUri = Uri.parse(original.uri)
+            val outputUri = Uri.parse(output.uri)
+            val folder = videoFolder(originalUri) ?: folderForFile(original.path)
+                ?: error("Android could not access the original folder.")
+            val sourceFolder = videoFolder(outputUri) ?: folderForFile(output.path)
+            if (sourceFolder == folder) {
+                val placed = if (output.isMediaStoreIndexed) {
+                    verifyPlacement(outputUri, folder, output.sizeBytes)
+                } else {
+                    val verification = verifySingle(output)
+                    check(verification.existsAndReadable && verification.currentSizeBytes == output.sizeBytes) {
+                        "Could not read the smaller copy in the original folder."
+                    }
+                    output
+                }
+                return@withContext VideoPlacement(placed, false)
+            }
+            check(output.isMediaStoreIndexed) { "Android cannot move this copy into the original folder." }
+
+            val resolver = context.contentResolver
+            if (sourceFolder?.volume == folder.volume) {
+                val values = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, folder.relativePath) }
+                val moved = runCatching { resolver.update(outputUri, values, null, null) == 1 }.getOrDefault(false)
+                if (moved || videoFolder(outputUri) == folder) {
+                    return@withContext VideoPlacement(verifyPlacement(outputUri, folder, output.sizeBytes), false)
+                }
+                check(videoFolder(outputUri) == sourceFolder) { "Android could not verify the current location of the smaller copy." }
+            }
+
+            // MediaStore cannot relocate a row across volumes. A related insert also supports
+            // existing folders where Android normally restricts creation of video files.
+            val placedUri = publishVideo(
+                folder = folder,
+                name = output.displayName,
+                dateTakenMillis = output.dateTakenMillis ?: original.dateTakenMillis ?: original.dateModifiedMillis,
+                expectedBytes = output.sizeBytes,
+                openSource = { resolver.openInputStream(outputUri) ?: error("Could not read the smaller copy.") },
+                relatedUri = originalUri.takeIf { it.scheme == "content" && it.authority == MediaStore.AUTHORITY }
+            )
+            try {
+                VideoPlacement(verifyPlacement(placedUri, folder, output.sizeBytes), true)
+            } catch (error: Exception) {
+                runCatching { resolver.delete(placedUri, null, null) }
+                throw error
             }
         }
 
-        items.values.toList()
+    private suspend fun verifyPlacement(uri: Uri, folder: VideoFolder, expectedBytes: Long): MediaItem {
+        check(videoFolder(uri) == folder) { "Android could not place the smaller copy in the original folder." }
+        val item = readPublishedVideo(uri) ?: error("Could not read the smaller copy in the original folder.")
+        val actualSize = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+        check(!item.isTrashed && actualSize == expectedBytes && item.sizeBytes == expectedBytes) {
+            "The smaller copy did not pass verification in the original folder."
+        }
+        return item
+    }
+
+    private fun videoFolder(uri: Uri): VideoFolder? {
+        if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY) return null
+        val columns = arrayOf(MediaStore.MediaColumns.VOLUME_NAME, MediaStore.MediaColumns.RELATIVE_PATH)
+        return context.contentResolver.query(uri, columns, null, null, null)?.use {
+            if (!it.moveToFirst()) return@use null
+            val volume = it.getString(0)?.takeIf(String::isNotBlank) ?: return@use null
+            val path = it.getString(1)?.trim('/') ?: return@use null
+            VideoFolder(volume, if (path.isEmpty()) "/" else "$path/")
+        }
+    }
+
+    private fun folderForFile(path: String): VideoFolder? {
+        if (path.isBlank()) return null
+        val folder = File(path).canonicalFile.parentFile?.toPath() ?: return null
+        val manager = context.getSystemService(StorageManager::class.java) ?: return null
+        for (volume in manager.storageVolumes) {
+            val root = volume.directory?.canonicalFile?.toPath() ?: continue
+            val name = volume.mediaStoreVolumeName ?: continue
+            if (!folder.startsWith(root)) continue
+            val relative = root.relativize(folder).toString().trim('/')
+            return VideoFolder(name, if (relative.isEmpty()) "/" else "$relative/")
+        }
+        return null
+    }
+
+    private suspend fun publishVideo(
+        folder: VideoFolder,
+        name: String,
+        dateTakenMillis: Long,
+        expectedBytes: Long,
+        openSource: () -> InputStream,
+        relatedUri: Uri? = null
+    ): Uri {
+        val resolver = context.contentResolver
+        val collection = MediaStore.Video.Media.getContentUri(folder.volume)
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, folder.relativePath)
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+            if (dateTakenMillis > 0) put(MediaStore.Video.Media.DATE_TAKEN, dateTakenMillis)
+        }
+        val extras = relatedUri?.let { Bundle().apply { putParcelable(MediaStore.QUERY_ARG_RELATED_URI, it) } }
+        val uri = resolver.insert(collection, values, extras) ?: error("Android could not create the smaller copy in that folder.")
+        var published = false
+        try {
+            val output = resolver.openOutputStream(uri, "w") ?: error("Could not write the smaller copy.")
+            var written = 0L
+            output.use { dest ->
+                openSource().use { source ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val size = source.read(buffer)
+                        if (size < 0) break
+                        dest.write(buffer, 0, size)
+                        written += size
+                    }
+                }
+            }
+            coroutineContext.ensureActive()
+            check(expectedBytes > 0 && written == expectedBytes) { "The smaller copy changed during the transfer." }
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            check(resolver.update(uri, values, null, null) == 1) { "Could not finish saving the smaller copy." }
+            published = true
+            return uri
+        } finally {
+            if (!published) runCatching { resolver.delete(uri, null, null) }
+        }
+    }
+
+    suspend fun addCameraMetadata(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
+        if (item.type != MediaType.PHOTO || !item.isMediaStoreIndexed ||
+            DateAndSourceRules.isInCameraFolder(item.path) || isKnownFolderPath(item.path) ||
+            item.displayName.startsWith("screenshot", ignoreCase = true)
+        ) return@withContext item
+        val (make, model) = readExifCamera(Uri.parse(item.uri))
+        item.copy(cameraMake = make, cameraModel = model)
     }
 
     private fun queryMediaCollection(
         collection: Uri,
         type: MediaType,
-        sinceEpochSeconds: Long
+        sinceEpochSeconds: Long,
+        itemUri: Uri? = null,
+        recordScanError: Boolean = true
     ): List<MediaItem> {
         val result = mutableListOf<MediaItem>()
         val projection = mutableListOf(
@@ -101,14 +265,14 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
         runCatching {
             context.contentResolver.query(
-                collection,
+                itemUri ?: collection,
                 projection.toTypedArray(),
                 selection,
                 selectionArgs,
-                "${MediaStore.MediaColumns.SIZE} DESC"
+                null
             )?.use { cursor ->
                 val idIdx = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
-                if (idIdx < 0) return@use
+                check(idIdx >= 0) { "MediaStore did not return media IDs." }
                 val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                 val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
                 val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
@@ -126,7 +290,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idIdx)
-                    val uri = ContentUris.withAppendedId(collection, mediaId)
+                    val uri = itemUri ?: ContentUris.withAppendedId(collection, mediaId)
                     val rawName = if (nameIdx >= 0) cursor.getString(nameIdx) else null
                     val rawData = if (dataIdx >= 0) cursor.getString(dataIdx) else null
                     val relPath = if (relPathIdx >= 0) cursor.getString(relPathIdx) else null
@@ -150,16 +314,6 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                     val isFav = favIdx >= 0 && cursor.getInt(favIdx) == 1
                     val isTrashed = trashIdx >= 0 && cursor.getInt(trashIdx) == 1
 
-                    val needsExif = type == MediaType.PHOTO &&
-                        !DateAndSourceRules.isInCameraFolder(path) &&
-                        !isKnownFolderPath(path) &&
-                        !name.lowercase().startsWith("screenshot")
-                    val (make, model) = if (needsExif) {
-                        readExifCamera(uri)
-                    } else {
-                        null to null
-                    }
-
                     result += MediaItem(
                         id = "ms_${type.name.lowercase()}_$mediaId",
                         uri = uri.toString(),
@@ -173,17 +327,15 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                         width = width,
                         height = height,
                         durationMillis = duration,
-                        cameraMake = make,
-                        cameraModel = model,
                         isFavorite = isFav,
                         isTrashed = isTrashed,
                         isInHiddenFolder = false,
                         isMediaStoreIndexed = true
                     )
                 }
-            }
+            } ?: error("Android could not read the media collection.")
         }.onFailure { err ->
-            lastScanError = err.message ?: err.javaClass.simpleName
+            if (recordScanError) lastScanError = err.message ?: err.javaClass.simpleName
         }
         return result
     }

@@ -36,8 +36,8 @@ jobs:
             echo "path=${{ runner.temp }}/cleanspace-release.jks" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run core unit tests (rules + safety + shared JSON cases)
-        run: gradle :core:test --stacktrace
+      - name: Run core and Android platform unit tests
+        run: gradle :core:test :platform-android:testDebugUnitTest --stacktrace
 
       - name: Build full and play release APKs
         env:

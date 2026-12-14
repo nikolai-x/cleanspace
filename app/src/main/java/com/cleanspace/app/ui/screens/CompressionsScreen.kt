@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,18 +71,22 @@ import com.cleanspace.app.ui.components.GradientActionButton
 import com.cleanspace.app.ui.components.LuminousPanel
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
+import com.cleanspace.core.model.DecisionState
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CompressionsScreen(
     state: CleanSpaceUiState,
+    requestedReviewId: String?,
+    onReviewOpened: () -> Unit,
+    onDiscardCompressedCopy: (String) -> Unit,
     onBack: () -> Unit,
     onCancelJob: (String) -> Unit,
     onCancelAllQueued: () -> Unit,
     onDismissFailed: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onTrashPendingOriginals: () -> Unit,
+    onKeepCompressedCopy: (String) -> Unit,
     onRestoreTrashEntry: (String) -> Unit,
     onOpenLargeVideos: () -> Unit
 ) {
@@ -92,6 +97,11 @@ fun CompressionsScreen(
     val history = state.compressedHistory
 
     var compareRecord by remember { mutableStateOf<CompressedVideoRecord?>(null) }
+    LaunchedEffect(requestedReviewId, history) {
+        val record = history.firstOrNull { it.id == requestedReviewId } ?: return@LaunchedEffect
+        compareRecord = record
+        onReviewOpened()
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -105,7 +115,7 @@ fun CompressionsScreen(
                         val subtitle = when {
                             active != null && queued.isNotEmpty() -> "1 compressing · ${queued.size} waiting"
                             active != null -> "1 video compressing now"
-                            history.isNotEmpty() -> "${history.size} compressed · ${Formatters.formatBytes(state.totalCompressionSavedBytes)} saved"
+                            history.isNotEmpty() -> "${history.size} compressed · ${Formatters.formatBytes(state.totalCompressionReductionBytes)} smaller"
                             else -> "Shrink large videos without deleting memories"
                         }
                         Text(
@@ -171,13 +181,13 @@ fun CompressionsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            "TOTAL SAVED BY COMPRESSION",
+                            "TOTAL SIZE REDUCTION",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.success,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            Formatters.formatBytes(state.totalCompressionSavedBytes),
+                            Formatters.formatBytes(state.totalCompressionReductionBytes),
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -203,39 +213,6 @@ fun CompressionsScreen(
                                 value = Formatters.formatBytes(estQueuedBytes),
                                 accent = ext.purple,
                                 modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Pending originals needing interactive MediaStore trash confirmation
-            if (state.pendingCompressedOriginalsToTrash.isNotEmpty()) {
-                item(key = "pending_originals_trash") {
-                    val count = state.pendingCompressedOriginalsToTrash.size
-                    val bytes = state.pendingCompressedOriginalsToTrash.sumOf { it.sizeBytes }
-                    CleanCard(
-                        containerColor = ext.warningContainer.copy(alpha = 0.72f),
-                        borderColor = ext.warning.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                "Reclaim ${Formatters.formatBytes(bytes)} from $count original${if (count == 1) "" else "s"}",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                "Your compressed copies are verified and saved. Tap below to confirm moving the large originals to 30-day trash.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            GradientActionButton(
-                                text = "Move $count original${if (count == 1) "" else "s"} to trash",
-                                onClick = onTrashPendingOriginals,
-                                showTrailingArrow = false
                             )
                         }
                     }
@@ -323,8 +300,11 @@ fun CompressionsScreen(
     }
 
     compareRecord?.let { record ->
-        val afterUri = record.outputUri.ifBlank {
-            if (record.outputPath.isNotBlank()) "file://${record.outputPath}" else ""
+        val outputTrash = state.activeTrash.firstOrNull {
+            it.itemId == record.outputItem?.id || (record.outputUri.isNotBlank() && it.uri == record.outputUri)
+        }
+        val afterUri = if (outputTrash != null) "" else record.outputUri.ifBlank {
+            if (record.outputPath.isNotBlank()) Uri.fromFile(File(record.outputPath)).toString() else ""
         }
         val trashEntry = state.activeTrash.firstOrNull { it.itemId == record.originalItemId }
         val beforeUri: String? = when {
@@ -335,6 +315,12 @@ fun CompressionsScreen(
             else -> state.allItemsById[record.originalItemId]?.uri
         }
 
+        val original = state.allItemsById[record.originalItemId]
+        val canDiscardOutput = record.originalItem != null && outputTrash == null && trashEntry == null &&
+            original != null && !original.isTrashed && afterUri.isNotBlank()
+        val canKeepOutput = canDiscardOutput && !original.isFavorite &&
+            state.decisions[record.originalItemId]?.state != DecisionState.PROTECTED
+
         BeforeAfterVideoDialog(
             displayName = record.displayName,
             targetLabel = record.targetLabel,
@@ -343,8 +329,11 @@ fun CompressionsScreen(
             savedBytes = record.savedBytes,
             afterUri = afterUri,
             beforeUri = beforeUri,
-            canRestoreOriginal = trashEntry != null,
-            onRestoreOriginal = trashEntry?.let { entry -> { onRestoreTrashEntry(entry.id) } },
+            isHdrToneMapped = record.isHdrToneMapped,
+            onKeepOutput = if (canKeepOutput) { { onKeepCompressedCopy(record.id) } } else null,
+            onDiscardOutput = if (canDiscardOutput) { { onDiscardCompressedCopy(record.id) } } else null,
+            restoreLabel = if (outputTrash != null) "Restore smaller copy" else "Restore original",
+            onRestoreOriginal = (trashEntry ?: outputTrash)?.let { entry -> { onRestoreTrashEntry(entry.id) } },
             onDismiss = { compareRecord = null }
         )
     }
@@ -698,7 +687,7 @@ private fun CompressedHistoryCard(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     CompactTag(
-                        text = "Saved ${Formatters.formatBytes(record.savedBytes)} (-$pctSaved%)",
+                        text = "$pctSaved% smaller",
                         containerColor = ext.successContainer,
                         contentColor = ext.success
                     )

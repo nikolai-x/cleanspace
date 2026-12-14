@@ -2,9 +2,12 @@ package com.cleanspace.platform.work
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.util.Log
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -15,7 +18,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
@@ -27,6 +29,8 @@ import com.cleanspace.platform.db.CleanSpaceDatabase
 import com.cleanspace.platform.db.HashUpdate
 import com.cleanspace.platform.db.VisualUpdate
 import com.cleanspace.platform.db.toCore
+import com.cleanspace.platform.db.toEntity
+import com.cleanspace.platform.media.AndroidMediaLibrary
 import com.cleanspace.platform.trash.AndroidTrash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +42,7 @@ import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.TimeUnit
 
 object CleanSpaceWorkScheduler {
+    const val EXTRA_REVIEW_COMPRESSION = "com.cleanspace.REVIEW_COMPRESSION"
     const val CHANNEL_BACKGROUND = "cleanspace_background"
     const val CHANNEL_REMINDER = "cleanspace_reminder"
 
@@ -77,7 +82,7 @@ object CleanSpaceWorkScheduler {
         val request = OneTimeWorkRequestBuilder<VideoCompressionWorker>().build()
         WorkManager.getInstance(context).enqueueUniqueWork(
             "cleanspace_video_compression",
-            ExistingWorkPolicy.KEEP,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             request
         )
     }
@@ -338,12 +343,13 @@ class VideoCompressionWorker(
         CleanSpaceWorkScheduler.ensureChannels(applicationContext)
         val store = CompressionQueueStore.getInstance(applicationContext)
         val compressor = AndroidCompressor(applicationContext)
-        val db = CleanSpaceDatabase.getInstance(applicationContext)
-        val trash = AndroidTrash(applicationContext, db)
+        val library = AndroidMediaLibrary(applicationContext)
+        val dao = CleanSpaceDatabase.getInstance(applicationContext).mediaItemDao()
         val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
 
         var completedCount = 0
-        var totalSavedBytes = 0L
+        var latestRecordId: String? = null
+        var indexedNewVideo = false
 
         while (!isStopped) {
             val next = store.nextQueuedJob() ?: break
@@ -409,6 +415,9 @@ class VideoCompressionWorker(
             }
 
             if (store.isCancelled(next.id)) {
+                result.outputUri?.let { uri ->
+                    runCatching { applicationContext.contentResolver.delete(Uri.parse(uri), null, null) }
+                }
                 store.removeJob(next.id)
                 continue
             }
@@ -416,7 +425,7 @@ class VideoCompressionWorker(
             if (result.success) {
                 completedCount++
                 val saved = (result.originalBytes - result.shrunkBytes).coerceAtLeast(0L)
-                totalSavedBytes += saved
+                val output = result.outputUri?.let { library.readPublishedVideo(Uri.parse(it)) }
                 val record = CompressedVideoRecord(
                     id = next.id,
                     originalItemId = next.item.id,
@@ -430,15 +439,20 @@ class VideoCompressionWorker(
                     completedAtMillis = System.currentTimeMillis(),
                     isHdrToneMapped = result.isHdrToneMapped,
                     originalUri = next.item.uri,
-                    originalPath = next.item.path
+                    originalPath = next.item.path,
+                    originalItem = next.item,
+                    outputItem = output
                 )
                 store.markCompleted(next.id, record)
-
-                // Move original to 30-day trash automatically if permitted; otherwise queue for UI confirmation
-                runCatching {
-                    val trashRes = trash.moveToTrash(listOf(next.item), CleanupCard.LARGE_VIDEOS, "Shrunk video original")
-                    if (trashRes.requiresUserConfirmationUris.isNotEmpty()) {
-                        store.addPendingManualTrash(next.item)
+                latestRecordId = record.id
+                if (output != null) {
+                    try {
+                        dao.upsertAll(listOf(output.toEntity()))
+                        indexedNewVideo = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.w("CleanSpace", "Could not index the exported copy", error)
                     }
                 }
             } else {
@@ -446,20 +460,25 @@ class VideoCompressionWorker(
             }
         }
 
+        if (indexedNewVideo) {
+            CleanSpaceWorkScheduler.scheduleChargingAnalysis(applicationContext, requireCharging = false)
+        }
         if (completedCount > 0) {
-            val savedMb = totalSavedBytes / (1024L * 1024L)
-            val savedLabel = if (savedMb >= 1024L) {
-                "%.1f GB".format(totalSavedBytes / 1_073_741_824.0)
-            } else {
-                "$savedMb MB"
-            }
+            val reviewIntent = applicationContext.packageManager
+                .getLaunchIntentForPackage(applicationContext.packageName)
+                ?.putExtra(CleanSpaceWorkScheduler.EXTRA_REVIEW_COMPRESSION, latestRecordId)
+                ?.let {
+                    PendingIntent.getActivity(applicationContext, 1004, it,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                }
             val doneNotification = NotificationCompat.Builder(
                 applicationContext,
                 CleanSpaceWorkScheduler.CHANNEL_BACKGROUND
             )
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle("Compression complete")
-                .setContentText("Compressed $completedCount video${if (completedCount == 1) "" else "s"} · Saved $savedLabel")
+                .setContentIntent(reviewIntent)
+                .setContentText("Compressed $completedCount video${if (completedCount == 1) "" else "s"} · Compare in CleanSpace")
                 .setAutoCancel(true)
                 .build()
             runCatching { nm?.notify(1004, doneNotification) }

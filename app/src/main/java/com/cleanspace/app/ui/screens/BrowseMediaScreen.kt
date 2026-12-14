@@ -408,7 +408,7 @@ fun BrowseMediaScreen(
                     activeProgress = activeJob?.progress ?: 0f,
                     queuedCount = state.queuedCompressionJobs.size,
                     completedCount = state.compressedHistory.size,
-                    totalSavedText = Formatters.formatBytes(state.totalCompressionSavedBytes),
+                    totalReductionText = Formatters.formatBytes(state.totalCompressionReductionBytes),
                     onOpenQueue = onOpenCompressions,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )

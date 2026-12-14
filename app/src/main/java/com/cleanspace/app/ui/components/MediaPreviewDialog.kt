@@ -21,6 +21,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.mandatorySystemGestures
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,10 +38,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,18 +53,20 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay5
-import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +78,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +99,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,7 +107,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -141,33 +156,27 @@ fun MediaPreviewDialog(
     onDismiss: () -> Unit,
     onToggleSelect: (() -> Unit)? = null,
     onProtect: (() -> Unit)? = null,
-    onShrinkVideo: (() -> Unit)? = null
+    onShrinkVideo: (() -> Unit)? = null,
+    isSetReview: Boolean = false
 ) {
     val context = LocalContext.current
     val ext = CleanSpaceTheme.extended
     val isPdf = item.displayName.lowercase().endsWith(".pdf") || item.mimeType == "application/pdf"
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false
-        )
-    ) {
+    var fullscreen by remember(item.id) { mutableStateOf(false) }
+    MediaViewerDialog(fullscreen, { if (fullscreen) fullscreen = false else onDismiss() }) { safeInsets ->
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF071014),
+            color = if (fullscreen) Color.Black else Color(0xFF071014),
             contentColor = MaterialTheme.colorScheme.onBackground
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
+                    .windowInsetsPadding(safeInsets)
             ) {
                 // Sleek frosted top bar
-                Row(
+                if (!fullscreen) Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -229,6 +238,8 @@ fun MediaPreviewDialog(
                             InlineVideoPlayer(
                                 uri = item.uri,
                                 fallbackDurationMs = item.durationMillis,
+                                fullscreen = fullscreen,
+                                onToggleFullscreen = { fullscreen = !fullscreen },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -266,7 +277,6 @@ fun MediaPreviewDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -311,7 +321,9 @@ fun MediaPreviewDialog(
                                     Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = if (quickEst.likelyWorthwhile) {
+                                        text = if (isSetReview) {
+                                            "Shrink"
+                                        } else if (quickEst.likelyWorthwhile) {
                                             "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
                                         } else {
                                             "Shrink"
@@ -359,7 +371,12 @@ fun MediaPreviewDialog(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = if (isSelected) "In trash" else "Trash",
+                                        text = when {
+                                            isSetReview && isSelected -> "Keep"
+                                            isSetReview -> "Remove"
+                                            isSelected -> "In trash"
+                                            else -> "Trash"
+                                        },
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis
@@ -588,37 +605,30 @@ private fun FileInfoStage(
 fun InlineVideoPlayer(
     uri: String,
     fallbackDurationMs: Long = 0L,
-    initialPositionMs: Long = 0L,
-    initialPlayWhenReady: Boolean = true,
-    onPlaybackSnapshot: ((Long, Boolean) -> Unit)? = null,
+    autoplay: Boolean = true,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val ext = CleanSpaceTheme.extended
 
-    val exoPlayer = remember(uri) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(ExoMediaItem.fromUri(Uri.parse(uri)))
-            prepare()
-            if (initialPositionMs > 0L) seekTo(initialPositionMs)
-            playWhenReady = initialPlayWhenReady
-        }
-    }
+    val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
 
-    var isPlaying by remember(uri) { mutableStateOf(initialPlayWhenReady) }
-    var isBuffering by remember(uri) { mutableStateOf(true) }
-    var isEnded by remember(uri) { mutableStateOf(false) }
-    var playbackError by remember(uri) { mutableStateOf<String?>(null) }
-    var isMuted by remember(uri) { mutableStateOf(false) }
-    var speedIndex by remember(uri) { mutableIntStateOf(1) } // 0=0.5x, 1=1x, 2=1.5x, 3=2x
+    var isPlaying by remember(exoPlayer) { mutableStateOf(false) }
+    var isBuffering by remember(exoPlayer) { mutableStateOf(true) }
+    var isEnded by remember(exoPlayer) { mutableStateOf(false) }
+    var playbackError by remember(exoPlayer) { mutableStateOf<String?>(null) }
+    var isMuted by remember(exoPlayer) { mutableStateOf(false) }
+    var speedIndex by remember(exoPlayer) { mutableIntStateOf(1) } // 0=0.5x, 1=1x, 2=1.5x, 3=2x
     val speeds = remember { listOf(0.5f, 1.0f, 1.5f, 2.0f) }
     val speedLabels = remember { listOf("0.5×", "1×", "1.5×", "2×") }
 
-    var durationMs by remember(uri) { mutableLongStateOf(fallbackDurationMs.coerceAtLeast(0L)) }
-    var positionMs by remember(uri) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
-    var isScrubbing by remember(uri) { mutableStateOf(false) }
-    var scrubFraction by remember(uri) { mutableFloatStateOf(0f) }
-    var showCenterControls by remember(uri) { mutableStateOf(false) }
+    var durationMs by remember(exoPlayer) { mutableLongStateOf(fallbackDurationMs.coerceAtLeast(0L)) }
+    var positionMs by remember(exoPlayer) { mutableLongStateOf(0L) }
+    var isScrubbing by remember(exoPlayer) { mutableStateOf(false) }
+    var scrubFraction by remember(exoPlayer) { mutableFloatStateOf(0f) }
+    var showCenterControls by remember(exoPlayer) { mutableStateOf(false) }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
@@ -648,6 +658,20 @@ fun InlineVideoPlayer(
         }
     }
 
+    LaunchedEffect(exoPlayer, uri) {
+        val hasSource = exoPlayer.currentMediaItem != null
+        val position = if (hasSource) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+        val resume = if (hasSource) exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED else autoplay
+        isScrubbing = false
+        positionMs = position
+        durationMs = fallbackDurationMs
+        playbackError = null
+        isBuffering = true
+        exoPlayer.setMediaItem(ExoMediaItem.fromUri(Uri.parse(uri)), position)
+        exoPlayer.playWhenReady = resume
+        exoPlayer.prepare()
+    }
+
     // Smooth 200ms progress polling while playing
     LaunchedEffect(exoPlayer, isScrubbing) {
         while (true) {
@@ -656,7 +680,6 @@ fun InlineVideoPlayer(
                 if (d > 0L) durationMs = d
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 positionMs = pos
-                onPlaybackSnapshot?.invoke(pos, exoPlayer.isPlaying)
             }
             delay(200L)
         }
@@ -922,6 +945,14 @@ fun InlineVideoPlayer(
                         }
                     }
 
+                    IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            imageVector = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = if (fullscreen) "Exit full screen" else "Full screen",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
                     Surface(
                         onClick = {
                             speedIndex = (speedIndex + 1) % speeds.size
@@ -948,6 +979,47 @@ fun InlineVideoPlayer(
     }
 }
 
+@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MediaViewerDialog(
+    fullscreen: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable (WindowInsets) -> Unit
+) {
+    // Floating dialog windows can report smaller bar insets than their edge-to-edge host.
+    val hostInsets = WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        ImmersiveVideoBars(fullscreen)
+        val currentInsets = WindowInsets.safeDrawing
+            .union(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom))
+        content(if (fullscreen) currentInsets else currentInsets.union(hostInsets))
+    }
+}
+
+@Composable
+private fun ImmersiveVideoBars(fullscreen: Boolean) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+    DisposableEffect(window, fullscreen) {
+        val controller = window?.takeIf { fullscreen }?.let {
+            WindowCompat.getInsetsController(it, it.decorView)
+        }
+        val previousBehavior = controller?.systemBarsBehavior
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            if (previousBehavior != null) controller?.systemBarsBehavior = previousBehavior
+        }
+    }
+}
+
 private fun formatPlayerClock(millis: Long): String {
     val totalSec = (millis / 1000L).coerceAtLeast(0L)
     val hrs = totalSec / 3600L
@@ -956,11 +1028,6 @@ private fun formatPlayerClock(millis: Long): String {
     return if (hrs > 0L) "%d:%02d:%02d".format(hrs, mins, secs) else "%d:%02d".format(mins, secs)
 }
 
-/**
- * Full-screen Before & After video comparison dialog for compressed videos.
- * Preserves exact playback timestamp when toggling between Original (Before) and Compressed (After)
- * so you can inspect visual quality on the exact same scene.
- */
 @Composable
 fun BeforeAfterVideoDialog(
     displayName: String,
@@ -970,240 +1037,178 @@ fun BeforeAfterVideoDialog(
     savedBytes: Long,
     afterUri: String,
     beforeUri: String?,
-    canRestoreOriginal: Boolean,
+    isHdrToneMapped: Boolean,
+    onKeepOutput: (() -> Unit)?,
+    onDiscardOutput: (() -> Unit)?,
+    restoreLabel: String,
     onRestoreOriginal: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
-    var showingAfter by remember(afterUri) { mutableStateOf(true) }
-    var sharedPositionMs by remember(afterUri) { mutableLongStateOf(0L) }
-    var sharedPlaying by remember(afterUri) { mutableStateOf(true) }
-    val pctSaved = if (originalBytes > 0L) {
-        ((savedBytes * 100L) / originalBytes).toInt().coerceIn(0, 99)
-    } else 0
+    val hasOriginal = !beforeUri.isNullOrBlank()
+    var showingAfter by remember(afterUri) { mutableStateOf(!hasOriginal) }
+    var fullscreen by remember(afterUri) { mutableStateOf(false) }
+    var confirmKeep by remember(afterUri) { mutableStateOf(false) }
+    val activeUri = if (showingAfter) afterUri else beforeUri.orEmpty()
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false
-        )
-    ) {
+    MediaViewerDialog(fullscreen, { if (fullscreen) fullscreen = false else onDismiss() }) { safeInsets ->
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF071014),
-            contentColor = MaterialTheme.colorScheme.onBackground
+            color = if (fullscreen) Color.Black else Color(0xFF071014),
+            contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
+                    .windowInsetsPadding(safeInsets)
             ) {
-                // Top bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    FrostedIconButton(
-                        icon = Icons.Default.Close,
-                        contentDescription = "Close",
-                        onClick = onDismiss
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${Formatters.formatBytes(originalBytes)} → ${Formatters.formatBytes(shrunkBytes)} · Saved ${Formatters.formatBytes(savedBytes)} (-$pctSaved%)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.success,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                // Segmented Before / After switcher (preserves playback timestamp!)
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = ext.panelMid.copy(alpha = 0.90f),
-                    border = BorderStroke(1.dp, ext.glassBorderBright),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                ) {
+                if (!fullscreen) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            onClick = { showingAfter = true },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (showingAfter) ext.successContainer else Color.Transparent,
-                            border = if (showingAfter) BorderStroke(1.dp, ext.success.copy(alpha = 0.55f)) else null,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
-                            ) {
-                                Text(
-                                    "After · Compressed",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (showingAfter) ext.success else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    "${Formatters.formatBytes(shrunkBytes)} · $targetLabel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = { showingAfter = false },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (!showingAfter) ext.purpleContainer else Color.Transparent,
-                            border = if (!showingAfter) BorderStroke(1.dp, ext.purple.copy(alpha = 0.55f)) else null,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
-                            ) {
-                                Text(
-                                    "Before · Original",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (!showingAfter) ext.purple else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    Formatters.formatBytes(originalBytes),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Active player stage
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val activeUri = if (showingAfter) afterUri else beforeUri
-                    if (!activeUri.isNullOrBlank()) {
-                        androidx.compose.runtime.key(activeUri) {
-                            InlineVideoPlayer(
-                                uri = activeUri,
-                                initialPositionMs = sharedPositionMs,
-                                initialPlayWhenReady = sharedPlaying,
-                                onPlaybackSnapshot = { pos, playing ->
-                                    sharedPositionMs = pos
-                                    sharedPlaying = playing
-                                },
-                                modifier = Modifier.fillMaxSize()
+                        FrostedIconButton(
+                            icon = Icons.Default.Close,
+                            contentDescription = "Close comparison",
+                            onClick = onDismiss
+                        )
+                        Column {
+                            Text(displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "Smaller copy uses ${Formatters.formatBytes(savedBytes)} less",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.success
                             )
                         }
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = ext.panelMid.copy(alpha = 0.92f),
-                            border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.45f)),
-                            modifier = Modifier.padding(24.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    "Original video unavailable",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    "The original copy was already permanently deleted from trash or moved outside CleanSpace.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
                     }
                 }
-
-                // Bottom frosted dock
-                Surface(
-                    color = ext.panelMid.copy(alpha = 0.96f),
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                    border = BorderStroke(1.dp, ext.glassBorderBright),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    VideoComparisonTab(
+                        title = "Before / Original",
+                        size = if (hasOriginal) Formatters.formatBytes(originalBytes) else "Unavailable",
+                        selected = !showingAfter,
+                        enabled = hasOriginal,
+                        onClick = { showingAfter = false },
+                        modifier = Modifier.weight(1f)
+                    )
+                    VideoComparisonTab(
+                        title = "After / Compressed",
+                        size = if (afterUri.isBlank()) "Unavailable" else "${Formatters.formatBytes(shrunkBytes)} / $targetLabel",
+                        selected = showingAfter,
+                        enabled = afterUri.isNotBlank(),
+                        onClick = { showingAfter = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                InlineVideoPlayer(
+                    uri = activeUri,
+                    autoplay = false,
+                    fullscreen = fullscreen,
+                    onToggleFullscreen = { fullscreen = !fullscreen },
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                )
+
+                if (!fullscreen) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            "Switch between After and Before above to compare quality at the exact same timestamp.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (canRestoreOriginal && onRestoreOriginal != null) {
+                        if (isHdrToneMapped) {
+                            Text("The compressed copy was converted from HDR to SDR.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (onKeepOutput != null || onDiscardOutput != null || onRestoreOriginal != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 OutlinedButton(
                                     onClick = {
-                                        onRestoreOriginal()
+                                        onDiscardOutput?.invoke()
                                         onDismiss()
                                     },
-                                    shape = RoundedCornerShape(15.dp),
-                                    border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.5f)),
-                                    modifier = Modifier
-                                        .weight(1.1f)
-                                        .height(48.dp)
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Default.Restore, contentDescription = null, tint = ext.warning, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Restore original", color = ext.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (onDiscardOutput != null) "Trash smaller copy" else "Done")
                                 }
-                            }
-                            Button(
-                                onClick = onDismiss,
-                                shape = RoundedCornerShape(15.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                            ) {
-                                Text("Done", maxLines = 1)
+                                if (onKeepOutput != null || onRestoreOriginal != null) {
+                                    Button(
+                                        onClick = {
+                                            if (onKeepOutput != null) {
+                                                confirmKeep = true
+                                            } else {
+                                                onRestoreOriginal?.invoke()
+                                                onDismiss()
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(if (onKeepOutput != null) "Keep smaller copy" else restoreLabel)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+    if (confirmKeep && onKeepOutput != null) {
+        AlertDialog(
+            onDismissRequest = { confirmKeep = false },
+            title = { Text("Keep the smaller copy?") },
+            text = {
+                Text("The smaller video will go in the original folder. Once it is verified there, the old video will go to 30-day trash.")
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmKeep = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    confirmKeep = false
+                    onKeepOutput()
+                    onDismiss()
+                }) { Text("Move and keep") }
+            }
+        )
+    }
+
+}
+
+@Composable
+private fun VideoComparisonTab(
+    title: String,
+    size: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val ext = CleanSpaceTheme.extended
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) ext.successContainer else ext.panelMid,
+        border = if (selected) BorderStroke(1.dp, ext.success.copy(alpha = 0.55f)) else null,
+        modifier = modifier
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            Text(
+                size,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
