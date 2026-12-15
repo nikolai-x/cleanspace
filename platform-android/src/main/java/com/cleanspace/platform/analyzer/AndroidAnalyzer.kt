@@ -233,14 +233,15 @@ class AndroidAnalyzer(private val context: Context) : Analyzer {
      * Extracts 4 compact preview frames for the video filmstrip UI.
      * Serialized via semaphore + bounded LRU cache so scrolling through 4K videos never causes OOM or MediaCodec crashes.
      */
-    suspend fun extractFilmstripFrames(item: MediaItem, count: Int = 4): List<Bitmap> {
+    suspend fun extractFilmstripFrames(item: MediaItem, count: Int = 4, fullSpan: Boolean = false): List<Bitmap> {
+        val cacheKey = if (fullSpan) "${item.id}:full:$count" else item.id
         synchronized(filmstripCache) {
-            filmstripCache.get(item.id)?.takeIf { frames -> frames.all { !it.isRecycled } }?.let { return it }
+            filmstripCache.get(cacheKey)?.takeIf { frames -> frames.all { !it.isRecycled } }?.let { return it }
         }
         return withContext(Dispatchers.IO) {
             filmstripSemaphore.withPermit {
                 synchronized(filmstripCache) {
-                    filmstripCache.get(item.id)?.takeIf { frames -> frames.all { !it.isRecycled } }?.let { return@withPermit it }
+                    filmstripCache.get(cacheKey)?.takeIf { frames -> frames.all { !it.isRecycled } }?.let { return@withPermit it }
                 }
                 val result = mutableListOf<Bitmap>()
                 val retriever = MediaMetadataRetriever()
@@ -250,7 +251,9 @@ class AndroidAnalyzer(private val context: Context) : Analyzer {
                         ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                         ?: 0L
                     for (i in 0 until count) {
-                        val frac = if (count <= 1) 0.1 else 0.1 + (0.8 * i / (count - 1))
+                        // fullSpan: frame centers across the whole clip, so the strip lines up with a trim slider.
+                        val frac = if (fullSpan) (i + 0.5) / count
+                        else if (count <= 1) 0.1 else 0.1 + (0.8 * i / (count - 1))
                         val timeUs = (durationMs * frac * 1000.0).toLong().coerceAtLeast(0L)
                         retriever.getScaledFrameAtTime(
                             timeUs,
@@ -266,7 +269,7 @@ class AndroidAnalyzer(private val context: Context) : Analyzer {
                 }
                 if (result.isNotEmpty()) {
                     synchronized(filmstripCache) {
-                        filmstripCache.put(item.id, result)
+                        filmstripCache.put(cacheKey, result)
                     }
                 }
                 result

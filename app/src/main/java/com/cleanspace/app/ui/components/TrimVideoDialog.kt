@@ -45,6 +45,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -100,6 +101,8 @@ fun TrimVideoDialog(
     var alsoCompress by remember(video.id) { mutableStateOf(false) }
     var filmstrip by remember(video.id) { mutableStateOf<List<Bitmap>>(emptyList()) }
     var smartSuggestion by remember(video.id) { mutableStateOf<Pair<Long, Long>?>(null) }
+    var suggestionChecked by remember(video.id) { mutableStateOf(false) }
+    var fineStep by remember(video.id) { mutableStateOf(false) }
     var isPlaying by remember(video.id) { mutableStateOf(false) }
     var isMuted by remember(video.id) { mutableStateOf(false) }
     var currentPosMs by remember(video.id) { mutableLongStateOf(0L) }
@@ -165,9 +168,30 @@ fun TrimVideoDialog(
         }
     }
 
+    // Independent effects so the suggestion never waits for thumbnails (and vice versa).
     LaunchedEffect(video.id) {
-        filmstrip = analyzer.extractFilmstripFrames(video, count = 6)
+        val frameCount = (video.durationMillis / 30_000L).toInt().coerceIn(8, 14)
+        filmstrip = analyzer.extractFilmstripFrames(video, count = frameCount, fullSpan = true)
+    }
+    LaunchedEffect(video.id) {
         smartSuggestion = analyzer.suggestSmartTrimRange(video)
+        suggestionChecked = true
+    }
+
+    // Moves one handle by deltaMs, keeping at least 1s between handles, and previews that frame.
+    fun nudge(moveStart: Boolean, deltaMs: Long) {
+        val total = durationMs.toFloat()
+        if (moveStart) {
+            val newStart = (startMs + deltaMs).coerceIn(0L, (endMs - 1_000L).coerceAtLeast(0L))
+            range = (newStart / total)..range.endInclusive
+            exoPlayer.pause()
+            exoPlayer.seekTo(newStart)
+        } else {
+            val newEnd = (endMs + deltaMs).coerceIn((startMs + 1_000L).coerceAtMost(durationMs), durationMs)
+            range = range.start..(newEnd / total)
+            exoPlayer.pause()
+            exoPlayer.seekTo((newEnd - 300L).coerceAtLeast(startMs))
+        }
     }
 
     Dialog(
@@ -205,7 +229,7 @@ fun TrimVideoDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Trim video", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
-                            "${video.displayName} · ${Formatters.formatBytes(video.sizeBytes)}",
+                            "Cuts the start or end · ${video.displayName} · ${Formatters.formatBytes(video.sizeBytes)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -298,40 +322,56 @@ fun TrimVideoDialog(
                     }
                 }
 
-                // Smart on-open suggestion chip if dark/blurry/static start or end was detected
-                smartSuggestion?.let { (sugStart, sugEnd) ->
-                    val sugStartFrac = (sugStart.toFloat() / durationMs.toFloat()).coerceIn(0f, 0.95f)
-                    val sugEndFrac = (sugEnd.toFloat() / durationMs.toFloat()).coerceIn(sugStartFrac + 0.05f, 1f)
-                    Surface(
-                        onClick = {
-                            range = sugStartFrac..sugEndFrac
-                            exoPlayer.pause()
-                            exoPlayer.seekTo(sugStart)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = ext.successContainer.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, ext.success.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Suggestion slot: fixed height so the layout never jumps when analysis finishes.
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    val suggestion = smartSuggestion
+                    if (suggestion != null) {
+                        val (sugStart, sugEnd) = suggestion
+                        val sugStartFrac = (sugStart.toFloat() / durationMs.toFloat()).coerceIn(0f, 0.95f)
+                        val sugEndFrac = (sugEnd.toFloat() / durationMs.toFloat()).coerceIn(sugStartFrac + 0.05f, 1f)
+                        Surface(
+                            onClick = {
+                                range = sugStartFrac..sugEndFrac
+                                exoPlayer.pause()
+                                exoPlayer.seekTo(sugStart)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = ext.successContainer.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, ext.success.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            Icon(
-                                Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = ext.success,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Suggested: skip dark/static ends (${formatTrimClock(sugStart)} – ${formatTrimClock(sugEnd)})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = ext.success,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Tap to skip dark/static ends (${formatTrimClock(sugStart)} – ${formatTrimClock(sugEnd)})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
+                    } else {
+                        Text(
+                            text = if (suggestionChecked) "No dark or static ends found" else "Checking for dark or static ends…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
                     }
                 }
 
@@ -423,6 +463,29 @@ fun TrimVideoDialog(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+
+                    val step = if (fineStep) 100L else 1_000L
+                    val stepLabel = if (fineStep) "0.1s" else "1s"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { nudge(true, -step) }) { Text("Start −$stepLabel") }
+                            TextButton(onClick = { nudge(true, step) }) { Text("+$stepLabel") }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { nudge(false, -step) }) { Text("End −$stepLabel") }
+                            TextButton(onClick = { nudge(false, step) }) { Text("+$stepLabel") }
+                        }
+                    }
+                    TextButton(
+                        onClick = { fineStep = !fineStep },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Text(if (fineStep) "Precision: 0.1s (tap for 1s)" else "Precision: 1s (tap for 0.1s)")
                     }
                 }
 

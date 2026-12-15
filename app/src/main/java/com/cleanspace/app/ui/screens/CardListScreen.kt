@@ -1081,7 +1081,7 @@ private fun SuggestedItemCard(
                             text = when (compressionJob?.status) {
                                 CompressionJobStatus.RUNNING -> "${(compressionJob.progress * 100).toInt()}%"
                                 CompressionJobStatus.QUEUED -> "Queued"
-                                else -> if (quickEst.likelyWorthwhile) "~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Shrink"
+                                else -> if (quickEst.likelyWorthwhile) "\u2212${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Shrink"
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
