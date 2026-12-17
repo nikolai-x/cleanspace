@@ -184,8 +184,9 @@ fun CardListScreen(
     val videoCount = remember(rawItems) { rawItems.count { it.item.type == MediaType.VIDEO } }
     val photoCount = remember(rawItems) { rawItems.count { it.item.type == MediaType.PHOTO } }
     val showMediaTypeFilter = videoCount > 0 && photoCount > 0
-    val hasTinyAndBigMix = remember(rawItems) {
+    val hasTinyAndBigMix = remember(rawItems, card) {
         val mb = 1024L * 1024L
+        if (card == CleanupCard.LARGE_VIDEOS) return@remember false
         rawItems.any { it.item.sizeBytes >= mb } && rawItems.any { it.item.sizeBytes < mb }
     }
 
