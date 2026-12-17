@@ -1,6 +1,7 @@
 package com.cleanspace.app.ui
 
 import android.content.Context
+import android.location.Geocoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
@@ -102,7 +103,7 @@ object MediaMetadataReader {
             latLong[0] in -90.0..90.0 && latLong[1] in -180.0..180.0 &&
             !(latLong[0] == 0.0 && latLong[1] == 0.0)
         ) {
-            Formatters.formatCoordinates(latLong[0], latLong[1])
+            placeLabel(context, latLong[0], latLong[1])
         } else null
 
         val make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim()?.takeIf { it.isNotBlank() }
@@ -160,7 +161,7 @@ object MediaMetadataReader {
             }
 
             val rawLoc = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)?.trim()
-            val gps = rawLoc?.let { parseIso6709(it) }
+            val gps = rawLoc?.let { parseIso6709(context, it) }
             val rawDate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)?.trim()
             val parsedDate = parseVideoDate(rawDate)
             val bestDate = when {
@@ -184,13 +185,40 @@ object MediaMetadataReader {
         }
     }
 
-    private fun parseIso6709(tag: String): String? {
+    private fun parseIso6709(context: Context, tag: String): String? {
         val match = iso6709Regex.matchEntire(tag) ?: return null
         val lat = match.groupValues[1].toDoubleOrNull() ?: return null
         val lon = match.groupValues[2].toDoubleOrNull() ?: return null
         if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
         if (lat == 0.0 && lon == 0.0) return null
-        return Formatters.formatCoordinates(lat, lon)
+        return placeLabel(context, lat, lon)
+    }
+
+    private val placeCache = LruCache<String, String>(64)
+
+    /**
+     * Turns coordinates into a readable place ("Zurich, Switzerland") using Android's built-in Geocoder.
+     * The lookup is done by the system's geocoder service, not by this app (which has no network permission);
+     * if it is unavailable or offline we fall back to plain coordinates.
+     */
+    @Suppress("DEPRECATION")
+    private fun placeLabel(context: Context, lat: Double, lon: Double): String {
+        val key = String.format(Locale.US, "%.3f,%.3f", lat, lon)
+        synchronized(placeCache) { placeCache.get(key) }?.let { return it }
+        val place = runCatching {
+            if (!Geocoder.isPresent()) return@runCatching null
+            val address = Geocoder(context, Locale.getDefault()).getFromLocation(lat, lon, 1)?.firstOrNull()
+                ?: return@runCatching null
+            val city = address.locality ?: address.subAdminArea ?: address.adminArea
+            val parts = listOfNotNull(
+                address.subLocality?.takeIf { city != null && !it.equals(city, true) && address.locality == null },
+                city,
+                address.countryName
+            ).distinct()
+            parts.joinToString(", ").takeIf { it.isNotBlank() }
+        }.getOrNull()
+        if (place != null) synchronized(placeCache) { placeCache.put(key, place) }
+        return place ?: Formatters.formatCoordinates(lat, lon)
     }
 
     private fun parseVideoDate(value: String?): Long? {

@@ -323,27 +323,14 @@ class MainActivity : ComponentActivity() {
                                         val selectedVideoItems = if (onVideoCard) state.selectedForRemoval.mapNotNull { state.allItemsById[it] }.filter { it.type == MediaType.VIDEO } else emptyList()
                                         var batchPick by remember { mutableStateOf<List<MediaItem>?>(null) }
                                         batchPick?.let { picked ->
-                                            androidx.compose.material3.AlertDialog(
-                                                onDismissRequest = { batchPick = null },
-                                                title = { Text("Compress ${picked.size} video${if (picked.size == 1) "" else "s"}") },
-                                                text = {
-                                                    Column {
-                                                        listOf<Pair<String, com.cleanspace.core.ports.ShrinkTarget?>>(
-                                                            "Best for each video (recommended)" to null,
-                                                            "Up to 1080p" to com.cleanspace.core.ports.ShrinkTarget.P1080,
-                                                            "Up to 720p (smallest practical)" to com.cleanspace.core.ports.ShrinkTarget.P720
-                                                        ).forEach { (label, target) ->
-                                                            androidx.compose.material3.TextButton(onClick = {
-                                                                viewModel.shrinkVideosBatch(picked, target)
-                                                                viewModel.deselectAll(picked.map { it.id })
-                                                                batchPick = null
-                                                            }) { Text(label) }
-                                                        }
-                                                        Text("Originals are kept until you compare and choose which to keep.", style = MaterialTheme.typography.bodySmall)
-                                                    }
-                                                },
-                                                confirmButton = {},
-                                                dismissButton = { androidx.compose.material3.TextButton(onClick = { batchPick = null }) { Text("Cancel") } }
+                                            com.cleanspace.app.ui.components.BatchCompressDialog(
+                                                videos = picked,
+                                                onDismiss = { batchPick = null },
+                                                onConfirm = { plan ->
+                                                    plan.forEach { (items, target) -> viewModel.shrinkVideosBatch(items, target) }
+                                                    viewModel.deselectAll(picked.map { it.id })
+                                                    batchPick = null
+                                                }
                                             )
                                         }
                                         if (onVideoCard && selectedVideoItems.isNotEmpty()) {
@@ -356,9 +343,17 @@ class MainActivity : ComponentActivity() {
                                             ) {
                                                 Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text("Compress ${selectedVideoItems.size} video${if (selectedVideoItems.size == 1) "" else "s"}")
+                                                Text("Compress (${selectedVideoItems.size})")
                                             }
-                                            androidx.compose.material3.TextButton(onClick = { viewModel.openApplySheet() }) { Text("Review") }
+                                            androidx.compose.material3.OutlinedButton(
+                                                onClick = { viewModel.openApplySheet() },
+                                                shape = RoundedCornerShape(16.dp),
+                                                modifier = Modifier.weight(1f).height(50.dp)
+                                            ) {
+                                                Icon(Icons.Outlined.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Review")
+                                            }
                                         } else {
                                             Button(
                                                 onClick = { viewModel.openApplySheet() },

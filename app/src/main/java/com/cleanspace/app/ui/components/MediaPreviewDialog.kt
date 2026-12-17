@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.mandatorySystemGestures
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
@@ -695,6 +697,9 @@ fun InlineVideoPlayer(
     var isScrubbing by remember(exoPlayer) { mutableStateOf(false) }
     var scrubFraction by remember(exoPlayer) { mutableFloatStateOf(0f) }
     var showCenterControls by remember(exoPlayer) { mutableStateOf(false) }
+    var zoomScale by remember(uri) { mutableFloatStateOf(1f) }
+    var zoomOffset by remember(uri) { mutableStateOf(Offset.Zero) }
+    var stageSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
@@ -783,6 +788,23 @@ fun InlineVideoPlayer(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .clipToBounds()
+                .onSizeChanged { stageSize = it }
+                .pointerInput(uri) {
+                    // Pinch to zoom, drag to pan while zoomed in (taps still reach the clickable below).
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val next = (zoomScale * zoom).coerceIn(1f, 6f)
+                        val maxX = stageSize.width * (next - 1f) / 2f
+                        val maxY = stageSize.height * (next - 1f) / 2f
+                        zoomScale = next
+                        zoomOffset = if (next > 1f) {
+                            Offset(
+                                (zoomOffset.x + pan.x).coerceIn(-maxX, maxX),
+                                (zoomOffset.y + pan.y).coerceIn(-maxY, maxY)
+                            )
+                        } else Offset.Zero
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -809,8 +831,38 @@ fun InlineVideoPlayer(
                         view.player = exoPlayer
                     }
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = zoomScale,
+                        scaleY = zoomScale,
+                        translationX = zoomOffset.x,
+                        translationY = zoomOffset.y
+                    )
             )
+
+            if (zoomScale > 1.05f) {
+                Surface(
+                    onClick = {
+                        zoomScale = 1f
+                        zoomOffset = Offset.Zero
+                    },
+                    shape = CircleShape,
+                    color = ext.panelMid.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, ext.glassBorderBright),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = "Reset zoom",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
 
             if (playbackError != null) {
                 Surface(
@@ -1065,7 +1117,8 @@ private fun MediaViewerDialog(
         ImmersiveVideoBars(fullscreen)
         val currentInsets = WindowInsets.safeDrawing
             .union(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom))
-        content(if (fullscreen) currentInsets else currentInsets.union(hostInsets))
+        // Extra 20dp floor so bottom action buttons never sit under the Android navigation bar/gesture area.
+        content(if (fullscreen) currentInsets else currentInsets.union(hostInsets).union(WindowInsets(bottom = 20.dp)))
     }
 }
 
@@ -1185,17 +1238,23 @@ fun BeforeAfterVideoDialog(
                     }
                     val b = beforeMeta
                     val a = afterMeta
+                    // The details box below already shows date/place/resolution of the video being played,
+                    // so only speak up when the compressed copy lost something from the original.
                     if (b != null && a != null) {
                         val dateOk = b.dateMillis <= 0L || kotlin.math.abs(a.dateMillis - b.dateMillis) < 2000L
                         val gpsOk = b.gpsLabel == null || a.gpsLabel != null
-                        val ok = dateOk && gpsOk
-                        Text(
-                            text = (if (ok) "? Date" else "? Date differs") + (if (b.gpsLabel != null) (if (gpsOk) " · ? Location" else " · ? Location missing") else "") + " · " +
-                                (if (b.resolutionLabel != null && a.resolutionLabel != null) "${b.resolutionLabel} ? ${a.resolutionLabel}" else "metadata checked"),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (ok) ext.success else ext.warning,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                        val problems = listOfNotNull(
+                            "date differs".takeIf { !dateOk },
+                            "location missing".takeIf { !gpsOk }
                         )
+                        if (problems.isNotEmpty()) {
+                            Text(
+                                text = "Heads up: " + problems.joinToString(" and ") + " in the compressed copy",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ext.warning,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
                 activeMeta?.let { meta ->
