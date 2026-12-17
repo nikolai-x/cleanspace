@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Button
@@ -317,26 +318,44 @@ class MainActivity : ComponentActivity() {
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Button(
-                                            onClick = { viewModel.openApplySheet() },
-                                            shape = RoundedCornerShape(16.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = MaterialTheme.colorScheme.primary,
-                                                contentColor = MaterialTheme.colorScheme.onPrimary
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(50.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Outlined.Checklist,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                "Review ${state.selectedForRemoval.size} selected (${Formatters.formatBytes(state.selectedBytes)})"
-                                            )
+                                        val onVideoCard = currentRoute.startsWith("card/LARGE_VIDEOS")
+                                        val selectedVideoItems = if (onVideoCard) state.selectedForRemoval.mapNotNull { state.allItemsById[it] }.filter { it.type == MediaType.VIDEO } else emptyList()
+                                        if (onVideoCard && selectedVideoItems.isNotEmpty()) {
+                                            Button(
+                                                onClick = {
+                                                    viewModel.shrinkVideosBatch(selectedVideoItems, null)
+                                                    viewModel.deselectAll(selectedVideoItems.map { it.id })
+                                                },
+                                                shape = RoundedCornerShape(16.dp),
+                                                modifier = Modifier.weight(1f).height(50.dp)
+                                            ) {
+                                                Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Compress ${selectedVideoItems.size} video${if (selectedVideoItems.size == 1) "" else "s"}")
+                                            }
+                                            androidx.compose.material3.TextButton(onClick = { viewModel.openApplySheet() }) { Text("Review") }
+                                        } else {
+                                            Button(
+                                                onClick = { viewModel.openApplySheet() },
+                                                shape = RoundedCornerShape(16.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(50.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.Checklist,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    "Review ${state.selectedForRemoval.size} selected (${Formatters.formatBytes(state.selectedBytes)})"
+                                                )
+                                            }
                                         }
                                         IconButton(onClick = viewModel::clearSelection) {
                                             Icon(Icons.Default.Close, contentDescription = "Clear selection", tint = MaterialTheme.colorScheme.onSurfaceVariant)

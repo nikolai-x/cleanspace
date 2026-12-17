@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Swipe
 import androidx.compose.material.icons.outlined.Videocam
@@ -191,7 +192,7 @@ fun CardListScreen(
     val quickChips: List<String> = remember(rawItems, card) {
         when (card) {
             CleanupCard.NOT_FROM_CAMERA -> rawItems.map { it.subGroup }.filter { it.isNotBlank() }.distinct()
-            CleanupCard.LARGE_VIDEOS -> listOf("4K", "> 100 MB", "> 250 MB")
+            CleanupCard.LARGE_VIDEOS -> listOf("4K", "1080p", "> 100 MB", "> 250 MB")
             CleanupCard.PROBABLY_NOT_KEEPERS -> listOf("Blurry", "Dark", "Short video", "Tiny")
             CleanupCard.FILES -> listOf("PDF", "Docs", "APK", "Archive", "Audio", "> 50 MB")
             CleanupCard.SCREENSHOTS -> listOf("> 30 days", "> 6 months", "> 1 year")
@@ -216,6 +217,7 @@ fun CardListScreen(
                 CleanupCard.NOT_FROM_CAMERA -> s.subGroup == cf
                 CleanupCard.LARGE_VIDEOS -> when (cf) {
                     "4K" -> s.item.width >= 3840 || s.item.height >= 3840
+                    "1080p" -> minOf(s.item.width, s.item.height) in 1080..2159
                     "> 100 MB" -> s.item.sizeBytes >= 100L * mb
                     "> 250 MB" -> s.item.sizeBytes >= 250L * mb
                     else -> true
@@ -299,10 +301,10 @@ fun CardListScreen(
                     }
                 },
                 actions = {
-                    if (card == CleanupCard.LARGE_VIDEOS || state.isCompressingOrQueued) {
+                    if ((card == CleanupCard.LARGE_VIDEOS && state.compressedHistory.isNotEmpty()) || state.isCompressingOrQueued) {
                         IconButton(onClick = onOpenCompressions) {
                             Icon(
-                                Icons.Default.Compress,
+                                Icons.Outlined.History,
                                 contentDescription = "Compression queue & history",
                                 tint = if (state.isCompressingOrQueued) ext.purple else MaterialTheme.colorScheme.onBackground
                             )
@@ -328,12 +330,14 @@ fun CardListScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = { swipeMode = !swipeMode }) {
-                            Icon(
-                                Icons.Outlined.Swipe,
-                                contentDescription = "Swipe review",
-                                tint = if (swipeMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
+                        if (card != CleanupCard.LARGE_VIDEOS) {
+                            IconButton(onClick = { swipeMode = !swipeMode }) {
+                                Icon(
+                                    Icons.Outlined.Swipe,
+                                    contentDescription = "Swipe review",
+                                    tint = if (swipeMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
@@ -444,17 +448,27 @@ fun CardListScreen(
                     .map { it.item }
                     .filter { it.type == MediaType.VIDEO && it.id in state.selectedForRemoval }
             }
-            if (card == CleanupCard.LARGE_VIDEOS && selectedVideos.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = { onShrinkVideosBatch(selectedVideos, null) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+
+            if (card == CleanupCard.LARGE_VIDEOS && videoTab == 0 && sortedItems.isNotEmpty()) {
+                val allVideoIds = sortedItems.filter { it.item.type == MediaType.VIDEO }.map { it.item.id }
+                val allVideosSelected = allVideoIds.isNotEmpty() && allVideoIds.all { it in state.selectedForRemoval }
+                val target = if (selectedVideos.isNotEmpty()) selectedVideos else sortedItems.map { it.item }
+                val estSaved = remember(target) { VideoCompressionEstimator.estimateLibrarySavings(target).totalEstimatedSavedBytes }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Compress, contentDescription = null, tint = ext.success, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Queue ${selectedVideos.size} selected video${if (selectedVideos.size == 1) "" else "s"} for compression")
+                    TextButton(onClick = { if (allVideosSelected) onDeselectAll(allVideoIds) else onSelectAll(allVideoIds) }) {
+                        Text(if (allVideosSelected) "Clear selection" else "Select all ${allVideoIds.size}")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (estSaved > 0L) {
+                        Text(
+                            "Compressing could save ~${Formatters.formatBytes(estSaved)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ext.success
+                        )
+                    }
                 }
             }
 
@@ -541,7 +555,7 @@ fun CardListScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     // Total compression savings banner on Large Videos
-                    if (compSummary != null && compSummary.shrinkableVideoCount > 0) {
+                    if (false && compSummary != null && compSummary.shrinkableVideoCount > 0) {
                         item(key = "comp_savings_banner") {
                             CompressionSavingsBanner(
                                 shrinkableCount = compSummary.shrinkableVideoCount,
