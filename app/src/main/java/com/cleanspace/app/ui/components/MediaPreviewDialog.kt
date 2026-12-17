@@ -139,6 +139,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Real MIME type from stored value or file extension; avoids the */* chooser full of unrelated apps. */
+private fun resolveOpenMimeType(item: MediaItem): String {
+    val stored = item.mimeType.trim()
+    if (stored.isNotEmpty() && stored != "*/*" && stored != "application/octet-stream") return stored
+    val name = item.path.ifBlank { item.displayName }
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+        ?: when (ext) { "apk" -> "application/vnd.android.package-archive"; else -> stored.ifBlank { "*/*" } }
+}
+
 fun openItemExternally(context: Context, item: MediaItem) {
     runCatching {
         val parsed = runCatching { Uri.parse(item.uri) }.getOrNull()
@@ -149,11 +159,13 @@ fun openItemExternally(context: Context, item: MediaItem) {
             else -> return
         }
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(contentUri, item.mimeType.ifBlank { "*/*" })
+            setDataAndType(contentUri, resolveOpenMimeType(item))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(intent, "Open with"))
+        val canOpen = intent.resolveActivity(context.packageManager) != null
+        if (canOpen) context.startActivity(Intent.createChooser(intent, "Open with"))
+        else android.widget.Toast.makeText(context, "No app installed can open this file type", android.widget.Toast.LENGTH_LONG).show()
     }
 }
 
@@ -1164,6 +1176,28 @@ fun BeforeAfterVideoDialog(
                     )
                 }
 
+                run {
+                    var beforeMeta by remember(beforeUri) { mutableStateOf<ViewerMetadata?>(null) }
+                    var afterMeta by remember(afterUri) { mutableStateOf<ViewerMetadata?>(null) }
+                    LaunchedEffect(beforeUri, afterUri) {
+                        beforeMeta = beforeUri?.takeIf { it.isNotBlank() }?.let { MediaMetadataReader.readVideoUri(context, it) }
+                        afterMeta = afterUri.takeIf { it.isNotBlank() }?.let { MediaMetadataReader.readVideoUri(context, it) }
+                    }
+                    val b = beforeMeta
+                    val a = afterMeta
+                    if (b != null && a != null) {
+                        val dateOk = b.dateMillis <= 0L || kotlin.math.abs(a.dateMillis - b.dateMillis) < 2000L
+                        val gpsOk = b.gpsLabel == null || a.gpsLabel != null
+                        val ok = dateOk && gpsOk
+                        Text(
+                            text = (if (ok) "? Date" else "? Date differs") + (if (b.gpsLabel != null) (if (gpsOk) " · ? Location" else " · ? Location missing") else "") + " · " +
+                                (if (b.resolutionLabel != null && a.resolutionLabel != null) "${b.resolutionLabel} ? ${a.resolutionLabel}" else "metadata checked"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (ok) ext.success else ext.warning,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 activeMeta?.let { meta ->
                     if (meta.dateMillis > 0L || meta.gpsLabel != null || meta.resolutionLabel != null) {
                         AlwaysVisibleMetadataStrip(

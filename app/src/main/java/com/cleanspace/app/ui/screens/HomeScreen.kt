@@ -240,6 +240,7 @@ private fun ByTypeTab(
     val skippedCount = state.snapshot?.skippedItemIds?.size ?: 0
     val ext = CleanSpaceTheme.extended
     var sortCardsByImpact by remember { mutableStateOf(true) }
+    var showAllCards by remember { mutableStateOf(false) }
 
     val orderedCards = remember(cards, sortCardsByImpact) {
         if (!sortCardsByImpact) {
@@ -252,6 +253,9 @@ private fun ByTypeTab(
                     .thenBy { it.card.orderIndex }
             )
         }
+    }
+    val visibleCards = remember(orderedCards, showAllCards) {
+        if (showAllCards || orderedCards.size <= 6) orderedCards else orderedCards.take(5)
     }
     val topWinCard = state.nextGuidedSummary?.takeIf { it.reclaimableBytes >= 1024L * 1024L }?.card
 
@@ -602,7 +606,7 @@ private fun ByTypeTab(
         }
 
         // 6. Cleanup category cards (PracticeTile-inspired luminous frosted rows)
-        items(orderedCards, key = { it.card.name }) { summary ->
+        items(visibleCards, key = { it.card.name }) { summary ->
             CleanupCategoryCard(
                 summary = summary,
                 isTopWin = summary.card == topWinCard,
@@ -612,6 +616,14 @@ private fun ByTypeTab(
                 previewUris = previewUrisByCard[summary.card].orEmpty(),
                 onClick = { onOpenCard(summary.card) }
             )
+        }
+
+        if (orderedCards.size > 6) {
+            item(key = "more_categories") {
+                TextButton(onClick = { showAllCards = !showAllCards }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (showAllCards) "Show fewer" else "Show ${orderedCards.size - 5} more categories")
+                }
+            }
         }
 
         // 7. Full-flavor All Files tip

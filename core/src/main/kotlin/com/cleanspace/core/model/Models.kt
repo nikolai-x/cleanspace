@@ -70,7 +70,7 @@ enum class CleanupCard(
 ) {
     EXACT_DUPLICATES(1, "Exact duplicates", "Byte-identical copies anywhere on the phone"),
     LARGE_VIDEOS(2, "Large videos", "Big videos and multiple takes you can delete or shrink"),
-    BIGGEST_APPS(3, "Biggest apps", "Apps sorted by total size with storage hints", requiresFullFlavor = true, isReadOnly = true),
+    BIGGEST_APPS(3, "App files", "Pick individual files from WhatsApp, Telegram and other apps", requiresFullFlavor = true, isReadOnly = true),
     NOT_FROM_CAMERA(4, "Not from your camera", "WhatsApp, Telegram, Instagram, Downloads and saved images"),
     SCREENSHOTS(5, "Screenshots", "Oldest first, grouped by month"),
     PROBABLY_NOT_KEEPERS(6, "Probably not keepers", "Blurry, dark, empty, shaky, or accidental shots"),

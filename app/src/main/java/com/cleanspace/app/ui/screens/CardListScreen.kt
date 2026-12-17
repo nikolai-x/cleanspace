@@ -155,6 +155,7 @@ fun CardListScreen(
     var searchQuery by remember(card) { mutableStateOf("") }
     var gridMode by remember { mutableStateOf(supportsPhotoGrid && !showSkippedOnly) }
     var swipeMode by remember { mutableStateOf(false) }
+    var videoTab by remember(card) { mutableIntStateOf(0) } // Large Videos: 0=Biggest (flat, sorted), 1=Similar sets
     var protectDialogItem by remember { mutableStateOf<MediaItem?>(null) }
     var fullScreenItem by remember { mutableStateOf<MediaItem?>(null) }
     var shrinkDialogItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -525,7 +526,8 @@ fun CardListScreen(
                 )
             } else {
                 val grouped = remember(sortedItems) {
-                    sortedItems.groupBy { it.subGroup.ifBlank { "All items" } }
+                    if (card == CleanupCard.LARGE_VIDEOS) mapOf("Biggest videos" to sortedItems)
+                    else sortedItems.groupBy { it.subGroup.ifBlank { "All items" } }
                 }
                 val compSummary = remember(card, sortedItems) {
                     if (card == CleanupCard.LARGE_VIDEOS) {
@@ -551,6 +553,14 @@ fun CardListScreen(
                     // Similar videos & multiple takes section at top of Large Videos card
                     val takeGroups = snap?.videoTakeGroups.orEmpty()
                     if (card == CleanupCard.LARGE_VIDEOS && takeGroups.isNotEmpty()) {
+                        item(key = "video_tabs") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = videoTab == 0, onClick = { videoTab = 0 }, label = { Text("Biggest") })
+                                FilterChip(selected = videoTab == 1, onClick = { videoTab = 1 }, label = { Text("Similar sets (${takeGroups.size})") })
+                            }
+                        }
+                    }
+                    if (card == CleanupCard.LARGE_VIDEOS && takeGroups.isNotEmpty() && videoTab == 1) {
                         item(key = "takes_hdr") {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
@@ -649,7 +659,8 @@ fun CardListScreen(
                         }
                     }
 
-                    grouped.forEach { (groupName, groupItems) ->
+                    val showFlatList = !(card == CleanupCard.LARGE_VIDEOS && videoTab == 1 && takeGroups.isNotEmpty())
+                    (if (showFlatList) grouped else emptyMap()).forEach { (groupName, groupItems) ->
                         val groupIds = groupItems.map { it.item.id }
                         val allSelected = groupIds.all { it in state.selectedForRemoval }
                         val groupBytes = groupItems.sumOf { it.item.sizeBytes }

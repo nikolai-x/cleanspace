@@ -119,7 +119,7 @@ private enum class AppSortMode(val label: String) {
 private enum class AppFilterMode(val label: String) {
     TO_REVIEW("To review"),
     ALL("All"),
-    HAS_FILES("Has pickable files"),
+    HAS_FILES("With files to pick"),
     BIG_CACHE("Cache > 100 MB"),
     UNUSED_90D("Unused 90d+"),
     LARGE_500MB("> 500 MB"),
@@ -145,7 +145,7 @@ fun BiggestAppsScreen(
     val ext = CleanSpaceTheme.extended
 
     var sortMode by remember { mutableStateOf(AppSortMode.TOTAL_SIZE) }
-    var filterMode by remember { mutableStateOf(AppFilterMode.TO_REVIEW) }
+    var filterMode by remember { mutableStateOf(AppFilterMode.HAS_FILES) }
     var includeSystemApps by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -238,7 +238,7 @@ fun BiggestAppsScreen(
                 colors = calmTopAppBarColors(),
                 title = {
                     Column {
-                        Text("Biggest apps", style = MaterialTheme.typography.titleLarge)
+                        Text("App files", style = MaterialTheme.typography.titleLarge)
                         if (filteredApps.isNotEmpty()) {
                             Text(
                                 "${filteredApps.size} apps · ${Formatters.formatBytes(totalFilteredBytes)}",
@@ -527,6 +527,16 @@ private fun AppStorageCard(
     onOpenApp: () -> Unit,
     onUninstall: () -> Unit
 ) {
+    var showStorageWarning by remember { mutableStateOf(false) }
+    if (showStorageWarning) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showStorageWarning = false },
+            title = { Text("Open ${app.appName} storage settings?") },
+            text = { Text("Android's settings page can clear this app's cache or data. Clearing data signs you out and deletes local content. To remove specific files instead, use the folders listed on this card.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { showStorageWarning = false; onOpenStorage() }) { Text("Open settings") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { showStorageWarning = false }) { Text("Cancel") } }
+        )
+    }
     val context = LocalContext.current
     val ext = CleanSpaceTheme.extended
     var showFolders by remember(app.packageName) { mutableStateOf(false) }
@@ -789,14 +799,14 @@ private fun AppStorageCard(
                 }
 
                 OutlinedButton(
-                    onClick = onOpenStorage,
+                    onClick = { showStorageWarning = true },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Cache", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Storage", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 if (!app.isSystemApp) {
