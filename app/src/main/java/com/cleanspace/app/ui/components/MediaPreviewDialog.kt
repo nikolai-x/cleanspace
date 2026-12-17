@@ -139,7 +139,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Real MIME type from stored value or file extension; avoids the */* chooser full of unrelated apps. */
+// Real MIME type from the stored value or the file extension, so the chooser does not fall back to a catch-all type.
 private fun resolveOpenMimeType(item: MediaItem): String {
     val stored = item.mimeType.trim()
     if (stored.isNotEmpty() && stored != "*/*" && stored != "application/octet-stream") return stored
