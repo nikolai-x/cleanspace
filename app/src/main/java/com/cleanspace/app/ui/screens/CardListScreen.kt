@@ -554,16 +554,6 @@ fun CardListScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Total compression savings banner on Large Videos
-                    if (false && compSummary != null && compSummary.shrinkableVideoCount > 0) {
-                        item(key = "comp_savings_banner") {
-                            CompressionSavingsBanner(
-                                shrinkableCount = compSummary.shrinkableVideoCount,
-                                estimatedSavedBytes = compSummary.totalEstimatedSavedBytes
-                            )
-                        }
-                    }
-
                     // Similar videos & multiple takes section at top of Large Videos card
                     val takeGroups = snap?.videoTakeGroups.orEmpty()
                     if (card == CleanupCard.LARGE_VIDEOS && takeGroups.isNotEmpty()) {
