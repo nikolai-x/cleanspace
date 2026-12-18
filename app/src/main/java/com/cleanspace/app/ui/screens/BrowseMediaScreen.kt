@@ -55,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -153,7 +154,15 @@ fun BrowseMediaScreen(
     var visibleLimit by remember { mutableIntStateOf(150) }
 
     var previewItem by remember { mutableStateOf<MediaItem?>(null) }
-    var protectDialogItem by remember { mutableStateOf<MediaItem?>(null) }
+    // Long-press starts selection mode: further taps on previews select instead of opening.
+    var longPressSelecting by remember { mutableStateOf(false) }
+    LaunchedEffect(state.selectedForRemoval.isEmpty()) {
+        if (state.selectedForRemoval.isEmpty()) longPressSelecting = false
+    }
+    val selectByLongPress: (MediaItem) -> Unit = { pressed ->
+        longPressSelecting = true
+        if (pressed.id !in state.selectedForRemoval) onToggleSelect(pressed.id)
+    }
     var shrinkDialogItem by remember { mutableStateOf<MediaItem?>(null) }
 
     val ext = CleanSpaceTheme.extended
@@ -497,8 +506,8 @@ fun BrowseMediaScreen(
                                         isSelected = isSelected,
                                         modifier = Modifier.weight(1f),
                                         onToggleSelect = { onToggleSelect(item.id) },
-                                        onLongPress = { protectDialogItem = item },
-                                        onTapPreview = { previewItem = item }
+                                        onLongPress = { selectByLongPress(item) },
+                                        onTapPreview = { if (longPressSelecting) onToggleSelect(item.id) else previewItem = item }
                                     )
                                 }
                                 repeat((3 - rowItems.size).coerceAtLeast(0)) {
@@ -517,7 +526,7 @@ fun BrowseMediaScreen(
                                     .clip(RoundedCornerShape(18.dp))
                                     .combinedClickable(
                                         onClick = { onToggleSelect(item.id) },
-                                        onLongClick = { protectDialogItem = item }
+                                        onLongClick = { selectByLongPress(item) }
                                     )
                             ) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -530,8 +539,8 @@ fun BrowseMediaScreen(
                                                 fileName = item.displayName,
                                                 sizeDp = 52,
                                                 modifier = Modifier.combinedClickable(
-                                                    onClick = { previewItem = item },
-                                                    onLongClick = { protectDialogItem = item }
+                                                    onClick = { if (longPressSelecting) onToggleSelect(item.id) else previewItem = item },
+                                                    onLongClick = { selectByLongPress(item) }
                                                 )
                                             )
                                         } else {
@@ -541,8 +550,8 @@ fun BrowseMediaScreen(
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                                     .combinedClickable(
-                                                        onClick = { previewItem = item },
-                                                        onLongClick = { protectDialogItem = item }
+                                                        onClick = { if (longPressSelecting) onToggleSelect(item.id) else previewItem = item },
+                                                        onLongClick = { selectByLongPress(item) }
                                                     ),
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -676,23 +685,6 @@ fun BrowseMediaScreen(
         )
     }
 
-    protectDialogItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { protectDialogItem = null },
-            icon = { Icon(Icons.Default.Lock, contentDescription = null) },
-            title = { Text("Protect forever?") },
-            text = { Text("${item.displayName} will never be suggested for cleanup again.") },
-            confirmButton = {
-                Button(onClick = {
-                    onSetDecision(item, DecisionState.PROTECTED)
-                    protectDialogItem = null
-                }) { Text("Protect forever") }
-            },
-            dismissButton = {
-                TextButton(onClick = { protectDialogItem = null }) { Text("Cancel") }
-            }
-        )
-    }
 
     shrinkDialogItem?.let { video ->
         ShrinkVideoDialog(

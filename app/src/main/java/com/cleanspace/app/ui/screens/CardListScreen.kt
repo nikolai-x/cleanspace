@@ -157,7 +157,15 @@ fun CardListScreen(
     var gridMode by remember { mutableStateOf(supportsPhotoGrid && !showSkippedOnly) }
     var swipeMode by remember { mutableStateOf(false) }
     var videoTab by remember(card) { mutableIntStateOf(0) } // Large Videos: 0=Biggest (flat, sorted), 1=Similar sets
-    var protectDialogItem by remember { mutableStateOf<MediaItem?>(null) }
+    // Long-press starts selection mode: further taps on previews select instead of opening.
+    var longPressSelecting by remember { mutableStateOf(false) }
+    LaunchedEffect(state.selectedForRemoval.isEmpty()) {
+        if (state.selectedForRemoval.isEmpty()) longPressSelecting = false
+    }
+    val selectByLongPress: (MediaItem) -> Unit = { pressed ->
+        longPressSelecting = true
+        if (pressed.id !in state.selectedForRemoval) onToggleSelect(pressed.id)
+    }
     var fullScreenItem by remember { mutableStateOf<MediaItem?>(null) }
     var shrinkDialogItem by remember { mutableStateOf<MediaItem?>(null) }
     var trimDialogItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -730,8 +738,8 @@ fun CardListScreen(
                                             isSelected = isSelected,
                                             modifier = Modifier.weight(1f),
                                             onToggleSelect = { onToggleSelect(item.id) },
-                                            onLongPress = { protectDialogItem = item },
-                                            onTapPreview = { fullScreenItem = item }
+                                            onLongPress = { selectByLongPress(item) },
+                                            onTapPreview = { if (longPressSelecting) onToggleSelect(item.id) else fullScreenItem = item }
                                         )
                                     }
                                     repeat((3 - rowItems.size).coerceAtLeast(0)) {
@@ -750,8 +758,8 @@ fun CardListScreen(
                                     showShrinkAction = card == CleanupCard.LARGE_VIDEOS && item.type == MediaType.VIDEO,
                                     compressionJob = state.compressionJobForItem(item.id),
                                     onToggleSelect = { onToggleSelect(item.id) },
-                                    onLongPress = { protectDialogItem = item },
-                                    onTapPreview = { fullScreenItem = item },
+                                    onLongPress = { selectByLongPress(item) },
+                                    onTapPreview = { if (longPressSelecting) onToggleSelect(item.id) else fullScreenItem = item },
                                     onShrink = {
                                         if (state.compressionJobForItem(item.id) != null) onOpenCompressions()
                                         else shrinkDialogItem = item
@@ -769,27 +777,6 @@ fun CardListScreen(
                 }
             }
         }
-    }
-
-    // Long-press "Protect forever" dialog
-    protectDialogItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { protectDialogItem = null },
-            icon = { Icon(Icons.Default.Lock, contentDescription = null) },
-            title = { Text("Protect forever?") },
-            text = { Text("${item.displayName} will never be suggested for cleanup again.") },
-            confirmButton = {
-                Button(onClick = {
-                    onSetDecision(item, DecisionState.PROTECTED)
-                    protectDialogItem = null
-                }) {
-                    Text("Protect forever")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { protectDialogItem = null }) { Text("Cancel") }
-            }
-        )
     }
 
     // Full-screen video player & zoomable photo preview modal

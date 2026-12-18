@@ -319,8 +319,8 @@ class MainActivity : ComponentActivity() {
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        val onVideoCard = currentRoute.startsWith("card/LARGE_VIDEOS")
-                                        val selectedVideoItems = if (onVideoCard) state.selectedForRemoval.mapNotNull { state.allItemsById[it] }.filter { it.type == MediaType.VIDEO } else emptyList()
+                                        val selectedItems = state.selectedForRemoval.mapNotNull { state.allItemsById[it] }
+                                        val selectedVideoItems = selectedItems.filter { it.type == MediaType.VIDEO }
                                         var batchPick by remember { mutableStateOf<List<MediaItem>?>(null) }
                                         batchPick?.let { picked ->
                                             com.cleanspace.app.ui.components.BatchCompressDialog(
@@ -333,7 +333,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             )
                                         }
-                                        if (onVideoCard && selectedVideoItems.isNotEmpty()) {
+                                        if (selectedVideoItems.isNotEmpty()) {
                                             Button(
                                                 onClick = {
                                                     batchPick = selectedVideoItems
@@ -377,6 +377,13 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         }
+                                        com.cleanspace.app.ui.components.SelectionMoreMenu(
+                                            selected = selectedItems,
+                                            onProtect = { items ->
+                                                items.forEach { viewModel.setDecision(it, com.cleanspace.core.model.DecisionState.PROTECTED) }
+                                                viewModel.deselectAll(items.map { it.id })
+                                            }
+                                        )
                                         IconButton(onClick = viewModel::clearSelection) {
                                             Icon(Icons.Default.Close, contentDescription = "Clear selection", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }

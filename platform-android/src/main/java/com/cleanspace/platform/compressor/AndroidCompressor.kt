@@ -31,6 +31,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.cleanspace.core.model.MediaItem
+import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.ports.Compressor
 import com.cleanspace.core.ports.ShrinkResult
 import com.cleanspace.core.ports.ShrinkTarget
@@ -171,7 +172,8 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 file = outputFile,
                 name = "${stem}_${suffix}.mp4",
                 dateTakenMillis = preFlight.captureMetadata?.recordedAtMillis ?: item.dateTakenMillis ?: item.dateModifiedMillis,
-                isFavorite = item.isFavorite
+                isFavorite = item.isFavorite,
+                modifiedMillis = item.dateModifiedMillis
             )
             ShrinkResult(
                 success = true,
@@ -242,7 +244,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
             val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
             val capture = if (includeCaptureMetadata) {
                 val date = parseCaptureDate(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE))
-                    ?: item.dateTakenMillis?.takeIf { it > 0 }
+                    ?: originalDateOf(item)
                 val location = parseCaptureLocation(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION))
                 val tags = buildMap {
                     val fields = mapOf(
@@ -268,12 +270,25 @@ class AndroidCompressor(private val context: Context) : Compressor {
             VideoPreFlight(
                 item.durationMillis, false, item.width, item.height,
                 captureMetadata = if (includeCaptureMetadata) {
-                    CaptureMetadata(item.dateTakenMillis?.takeIf { it > 0 }, null, emptyMap())
+                    CaptureMetadata(originalDateOf(item), null, emptyMap())
                 } else null
             )
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    /**
+     * Date to stamp on the copy when the video has no embedded recording date (common for messenger
+     * videos): date taken, else the file's modified time, else the date in the file name if that
+     * clearly differs (the file was copied or re-saved later).
+     */
+    private fun originalDateOf(item: MediaItem): Long? {
+        item.dateTakenMillis?.takeIf { it > 0 }?.let { return it }
+        val modified = item.dateModifiedMillis
+        val named = DateAndSourceRules.parseDateFromFilename(item.displayName)
+        val best = if (named != null && abs(modified - named) > 2 * 86_400_000L) named else modified
+        return best.takeIf { it > 0 }
     }
 
     @OptIn(UnstableApi::class)

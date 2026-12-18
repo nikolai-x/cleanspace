@@ -3,7 +3,11 @@ package com.cleanspace.platform.media
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -86,7 +90,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         file: File,
         name: String,
         dateTakenMillis: Long,
-        isFavorite: Boolean = false
+        isFavorite: Boolean = false,
+        modifiedMillis: Long = 0L
     ): Uri =
         publishVideo(
             folder = VideoFolder(MediaStore.VOLUME_EXTERNAL_PRIMARY, "${Environment.DIRECTORY_MOVIES}/CleanSpace/"),
@@ -94,7 +99,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
             dateTakenMillis = dateTakenMillis,
             expectedBytes = file.length(),
             openSource = file::inputStream,
-            isFavorite = isFavorite
+            isFavorite = isFavorite,
+            modifiedMillis = modifiedMillis
         )
 
     /** Places the verified output alongside its original, retaining a recovery copy if a transfer is needed. */
@@ -142,7 +148,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                 expectedBytes = output.sizeBytes,
                 openSource = { resolver.openInputStream(outputUri) ?: error("Could not read the smaller copy.") },
                 relatedUri = originalUri.takeIf { it.scheme == "content" && it.authority == MediaStore.AUTHORITY },
-                isFavorite = original.isFavorite
+                isFavorite = original.isFavorite,
+                modifiedMillis = original.dateModifiedMillis
             )
             try {
                 VideoPlacement(verifyPlacement(placedUri, folder, output.sizeBytes), true)
@@ -194,7 +201,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         expectedBytes: Long,
         openSource: () -> InputStream,
         relatedUri: Uri? = null,
-        isFavorite: Boolean = false
+        isFavorite: Boolean = false,
+        modifiedMillis: Long = 0L
     ): Uri {
         val resolver = context.contentResolver
         val collection = MediaStore.Video.Media.getContentUri(folder.volume)
@@ -234,10 +242,32 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                     resolver.update(uri, favValues, null, null)
                 }
             }
+            if (modifiedMillis > 0L) keepModifiedDate(uri, modifiedMillis)
             published = true
             return uri
         } finally {
             if (!published) runCatching { resolver.delete(uri, null, null) }
+        }
+    }
+
+    /**
+     * Best effort: gives the new copy the original's "last modified" time so galleries don't list it
+     * as brand new. Needs direct file access; silently does nothing without it. Android does not let
+     * apps change MediaStore's "date added".
+     */
+    private suspend fun keepModifiedDate(uri: Uri, modifiedMillis: Long) {
+        runCatching {
+            val path = context.contentResolver
+                .query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return
+            if (!File(path).setLastModified(modifiedMillis)) return
+            withTimeoutOrNull(5_000L) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    MediaScannerConnection.scanFile(context, arrayOf(path), arrayOf("video/mp4")) { _, _ ->
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                }
+            }
         }
     }
 
@@ -469,11 +499,16 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         if (item.path.isNotBlank()) {
             val file = File(item.path)
             if (file.exists() && file.canRead()) {
+                val modified = file.lastModified()
                 return FileVerification(
                     itemId = item.id,
                     existsAndReadable = true,
                     currentSizeBytes = file.length(),
-                    currentModifiedMillis = file.lastModified()
+                    // MediaStore items are scanned with whole-second timestamps, while the file
+                    // system reports milliseconds. Compare like with like.
+                    currentModifiedMillis = if (item.dateModifiedMillis % 1000L == 0L) {
+                        modified / 1000L * 1000L
+                    } else modified
                 )
             }
         }
