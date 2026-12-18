@@ -7,6 +7,18 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+internal const val DATABASE_VERSION = 2
+
+/** Every version needs a step here: there is deliberately no fallback that wipes decisions and the trash list. */
+internal val DATABASE_MIGRATIONS: Array<Migration> = arrayOf(
+    object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE media_item ADD COLUMN videoMidDHash INTEGER")
+            db.execSQL("ALTER TABLE media_item ADD COLUMN videoEndDHash INTEGER")
+        }
+    }
+)
+
 @Database(
     entities = [
         MediaItemEntity::class,
@@ -18,7 +30,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ProgressEntity::class,
         MonthStatusEntity::class
     ],
-    version = 2,
+    version = DATABASE_VERSION,
     exportSchema = true
 )
 abstract class CleanSpaceDatabase : RoomDatabase() {
@@ -29,13 +41,6 @@ abstract class CleanSpaceDatabase : RoomDatabase() {
     abstract fun progressDao(): ProgressDao
 
     companion object {
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE media_item ADD COLUMN videoMidDHash INTEGER")
-                db.execSQL("ALTER TABLE media_item ADD COLUMN videoEndDHash INTEGER")
-            }
-        }
-
         @Volatile
         private var INSTANCE: CleanSpaceDatabase? = null
 
@@ -45,8 +50,7 @@ abstract class CleanSpaceDatabase : RoomDatabase() {
                     context.applicationContext,
                     CleanSpaceDatabase::class.java,
                     "cleanspace.db"
-                ).addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration()
+                ).addMigrations(*DATABASE_MIGRATIONS)
                     .build()
                     .also { INSTANCE = it }
             }

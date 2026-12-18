@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -775,7 +776,7 @@ fun SetReviewScreen(
                             },
                             enabled = canConfirm,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Text(
                                 if (removedIds.isNotEmpty()) {
@@ -1131,7 +1132,7 @@ fun SetReviewScreen(
                             OutlinedButton(
                                 onClick = { onOpenCompare(card, group) },
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.Compare, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -1144,7 +1145,7 @@ fun SetReviewScreen(
                                 },
                                 enabled = canConfirm,
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 Text("Confirm")
                             }
@@ -1608,7 +1609,7 @@ fun CompareScreen(
                         onClick = { keepWinner(keepA = true) },
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, tint = ext.success, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -1619,7 +1620,7 @@ fun CompareScreen(
                         onClick = ::keepBoth,
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.weight(1.05f).height(48.dp)
+                        modifier = Modifier.weight(1.05f).heightIn(min = 48.dp)
                     ) {
                         Text("Keep both", maxLines = 1)
                     }
@@ -1628,7 +1629,7 @@ fun CompareScreen(
                         onClick = { keepWinner(keepA = false) },
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, tint = ext.success, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))

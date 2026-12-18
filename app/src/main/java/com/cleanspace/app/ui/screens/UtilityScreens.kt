@@ -70,6 +70,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -448,7 +449,7 @@ fun ApplyConfirmationSheet(
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(0.85f).height(48.dp)
+                    modifier = Modifier.weight(0.85f).heightIn(min = 48.dp)
                 ) {
                     Text("Cancel")
                 }
@@ -460,15 +461,14 @@ fun ApplyConfirmationSheet(
                         contentColor = Color(0xFFFFF5F6)
                     ),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1.3f).height(48.dp)
+                    modifier = Modifier.weight(1.3f).heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
                         if (selectedItems.isEmpty()) "Nothing selected"
                         else "Move ${selectedItems.size} to trash",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -591,6 +591,7 @@ fun TrashScreen(
                             OutlinedButton(
                                 onClick = { onRestoreEntries(active.map { it.id }) },
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -601,6 +602,7 @@ fun TrashScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = ext.danger),
                                 shape = RoundedCornerShape(12.dp),
                                 onClick = { confirmEmptyIds = active.map { it.id } },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))

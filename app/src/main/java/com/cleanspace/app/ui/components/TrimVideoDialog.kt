@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -557,7 +558,7 @@ fun TrimVideoDialog(
                     OutlinedButton(
                         onClick = onDismiss,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f).height(46.dp)
+                        modifier = Modifier.weight(1f).heightIn(min = 46.dp)
                     ) {
                         Text("Cancel")
                     }
@@ -565,7 +566,7 @@ fun TrimVideoDialog(
                         onClick = { onConfirmTrim(startMs, endMs, chosenTarget) },
                         enabled = canConfirm,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1.3f).height(46.dp)
+                        modifier = Modifier.weight(1.3f).heightIn(min = 46.dp)
                     ) {
                         Text(if (isQueueBusy) "Queue trim" else "Trim video")
                     }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -305,7 +306,6 @@ fun GradientActionButton(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(54.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -350,22 +350,20 @@ fun GradientActionButton(
             // Soft glossy top sheen
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.52f)
+                    .matchParentSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.20f),
-                                Color.Transparent
-                            )
+                            0f to Color.White.copy(alpha = 0.20f),
+                            0.52f to Color.Transparent
                         )
                     )
             )
         }
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .fillMaxWidth()
+                .heightIn(min = 54.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -383,7 +381,8 @@ fun GradientActionButton(
                 style = MaterialTheme.typography.labelLarge,
                 fontSize = 15.sp,
                 color = if (enabled) Color(0xFFF3FCFA) else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )

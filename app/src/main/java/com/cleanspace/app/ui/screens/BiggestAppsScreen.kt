@@ -804,8 +804,7 @@ private fun AppStorageCard(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
+                    // No icons here: three labels have to fit next to each other on narrow phones.
                     Text("Storage", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
@@ -816,8 +815,6 @@ private fun AppStorageCard(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.danger),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
                         Text("Uninstall", maxLines = 1)
                     }
                 }

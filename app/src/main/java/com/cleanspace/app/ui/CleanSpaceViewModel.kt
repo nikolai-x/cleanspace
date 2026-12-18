@@ -629,6 +629,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val next = readPermissionSnapshot()
         _permissions.value = next
 
+        viewModelScope.launch(safeCoroutineHandler) { trash.runMaintenance() }
+
         val gainedScanAccess = (!prev.hasMediaPermission && next.hasMediaPermission) ||
             (!prev.hasPartialMediaOnly && next.hasPartialMediaOnly) ||
             (!prev.hasAllFilesPermission && next.hasAllFilesPermission)
@@ -1109,7 +1111,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     fun emptyTrashEntries(entryIds: List<String>) {
         viewModelScope.launch(safeCoroutineHandler) {
-            val entries = uiState.value.activeTrash.filter { it.id in entryIds }
+            // Skip anything that was restored or deleted in the gallery since it was listed here.
+            trash.reconcileMediaTrash()
+            val requested = entryIds.toHashSet()
+            val entries = trash.listActiveTrash().filter { it.id in requested }
             val mediaNeedConfirm = entries.filter { it.isMediaStoreTrash && !trash.hasManageMediaPermission() }
             val directEntries = entries.filter { !it.isMediaStoreTrash || trash.hasManageMediaPermission() }
 
@@ -1139,7 +1144,9 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     fun onPermanentDeleteConfirmedByUser(entryIds: List<String>) {
         viewModelScope.launch(safeCoroutineHandler) {
-            val freed = trash.emptyEntries(entryIds)
+            trash.emptyEntries(entryIds)
+            // Returning from Android's dialog may already have cleared these entries.
+            val freed = trash.permanentlyDeletedBytes(entryIds)
             _events.tryEmit(UiEvent.Snackbar("Freed ${Formatters.formatBytes(freed)} permanently"))
         }
     }

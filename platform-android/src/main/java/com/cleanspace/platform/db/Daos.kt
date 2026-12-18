@@ -180,6 +180,9 @@ interface TrashEntryDao {
     @Query("SELECT * FROM trash_entry WHERE restored = 0 AND permanentlyDeleted = 0")
     suspend fun getActive(): List<TrashEntryEntity>
 
+    @Query("SELECT * FROM trash_entry WHERE holdingPath IS NOT NULL")
+    suspend fun getWithHoldingFile(): List<TrashEntryEntity>
+
     @Query("SELECT * FROM trash_entry WHERE batchId = :batchId")
     suspend fun getByBatch(batchId: String): List<TrashEntryEntity>
 

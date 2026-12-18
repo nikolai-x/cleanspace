@@ -30,13 +30,15 @@ Every push to `main` runs `.github/workflows/build.yml`:
 3. Uploads unzipped APKs directly as GitHub Actions artifacts (`archive: false`).
 
 ### Signing with a Fixed Keystore
-To keep app data and permissions across updates, add these repository secrets in GitHub:
-- `KEYSTORE_BASE64`: Base64-encoded `.jks` keystore
+Updates only install over an earlier build if both use the same key. To create a permanent key and add it to GitHub on Windows, run `powershell -ExecutionPolicy Bypass -File scripts/create-signing-key.ps1` once, then back up the key file and its password.
+
+To keep app data and permissions across updates with an existing key, add these repository secrets in GitHub instead:
+- `KEYSTORE_BASE64`: Base64-encoded `.jks` or `.p12` keystore
 - `KEYSTORE_PASSWORD`
 - `KEY_ALIAS`
 - `KEY_PASSWORD`
 
-If those secrets are not set yet, release builds automatically fall back to debug signing so CI stays green immediately.
+If those secrets are not set yet, release builds fall back to a temporary debug key and the build shows a warning. Those APKs usually require uninstalling the previous version, which deletes the app's data.
 
 ## Documentation
 

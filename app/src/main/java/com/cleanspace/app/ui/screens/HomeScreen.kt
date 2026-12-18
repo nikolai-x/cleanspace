@@ -1089,7 +1089,7 @@ private fun StorageHeroPanel(
             }
             state.allStepsDone && !state.newSinceLastCleanupOnly -> {
                 GradientActionButton(
-                    text = "Review new items since last cleanup",
+                    text = "Review new items",
                     onClick = { onToggleNewOnly(true) }
                 )
             }

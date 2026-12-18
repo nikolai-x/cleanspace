@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -312,7 +313,7 @@ fun MediaPreviewDialog(
                     }
                 }
 
-                // Clean frosted bottom dock (at most 2 well-spaced, single-line buttons — never cramped!)
+                // Clean frosted bottom dock (savings on its own row, then at most 2 buttons)
                 if (!fullscreen) Surface(
                     color = ext.panelMid.copy(alpha = 0.96f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
@@ -337,49 +338,51 @@ fun MediaPreviewDialog(
                             )
                         }
 
+                        if (item.type == MediaType.VIDEO && onShrinkVideo != null) {
+                            val quickEst = remember(item.id) {
+                                VideoCompressionEstimator.estimate(
+                                    item,
+                                    VideoCompressionEstimator.recommendedTarget(item)
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onShrinkVideo()
+                                },
+                                shape = RoundedCornerShape(15.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isSetReview) {
+                                        "Shrink"
+                                    } else if (quickEst.likelyWorthwhile) {
+                                        "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
+                                    } else {
+                                        "Shrink"
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (item.type == MediaType.VIDEO && onShrinkVideo != null) {
-                                val quickEst = remember(item.id) {
-                                    VideoCompressionEstimator.estimate(
-                                        item,
-                                        VideoCompressionEstimator.recommendedTarget(item)
-                                    )
-                                }
-                                Button(
-                                    onClick = {
-                                        onDismiss()
-                                        onShrinkVideo()
-                                    },
-                                    shape = RoundedCornerShape(15.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .weight(1.15f)
-                                        .height(48.dp)
-                                ) {
-                                    Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (isSetReview) {
-                                            "Shrink"
-                                        } else if (quickEst.likelyWorthwhile) {
-                                            "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
-                                        } else {
-                                            "Shrink"
-                                        },
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            } else if (item.type == MediaType.FILE) {
+                            if (item.type == MediaType.FILE) {
                                 OutlinedButton(
                                     onClick = { openItemExternally(context, item) },
                                     shape = RoundedCornerShape(15.dp),
@@ -389,7 +392,7 @@ fun MediaPreviewDialog(
                                     ),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(48.dp)
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -411,7 +414,7 @@ fun MediaPreviewDialog(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .weight(0.85f)
-                                        .height(48.dp)
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.Outlined.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -430,7 +433,7 @@ fun MediaPreviewDialog(
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(48.dp)
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Icon(
                                         if (isSelected) Icons.Default.Check else Icons.Outlined.DeleteOutline,
@@ -460,7 +463,7 @@ fun MediaPreviewDialog(
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -697,8 +700,9 @@ fun InlineVideoPlayer(
     var isScrubbing by remember(exoPlayer) { mutableStateOf(false) }
     var scrubFraction by remember(exoPlayer) { mutableFloatStateOf(0f) }
     var showCenterControls by remember(exoPlayer) { mutableStateOf(false) }
-    var zoomScale by remember(uri) { mutableFloatStateOf(1f) }
-    var zoomOffset by remember(uri) { mutableStateOf(Offset.Zero) }
+    // Not keyed on uri: zoom and pan stay put when switching Before/After, to compare the same spot.
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var zoomOffset by remember { mutableStateOf(Offset.Zero) }
     var stageSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 
     DisposableEffect(exoPlayer) {
@@ -790,7 +794,7 @@ fun InlineVideoPlayer(
                 .weight(1f)
                 .clipToBounds()
                 .onSizeChanged { stageSize = it }
-                .pointerInput(uri) {
+                .pointerInput(Unit) {
                     // Pinch to zoom, drag to pan while zoomed in (taps still reach the clickable below).
                     detectTransformGestures { _, pan, zoom, _ ->
                         val next = (zoomScale * zoom).coerceIn(1f, 6f)
@@ -1294,9 +1298,13 @@ fun BeforeAfterVideoDialog(
                                         onDiscardOutput?.invoke()
                                         onDismiss()
                                     },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text(if (onDiscardOutput != null) "Trash smaller copy" else "Done")
+                                    Text(
+                                        if (onDiscardOutput != null) "Trash smaller copy" else "Done",
+                                        textAlign = TextAlign.Center
+                                    )
                                 }
                                 if (onKeepOutput != null || onRestoreOriginal != null) {
                                     Button(
@@ -1308,9 +1316,13 @@ fun BeforeAfterVideoDialog(
                                                 onDismiss()
                                             }
                                         },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(if (onKeepOutput != null) "Keep smaller copy" else restoreLabel)
+                                        Text(
+                                            if (onKeepOutput != null) "Keep smaller copy" else restoreLabel,
+                                            textAlign = TextAlign.Center
+                                        )
                                     }
                                 }
                             }

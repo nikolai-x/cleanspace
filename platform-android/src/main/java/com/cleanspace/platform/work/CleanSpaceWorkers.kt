@@ -344,7 +344,7 @@ class DailyTrashMaintenanceWorker(
     override suspend fun doWork(): Result {
         val db = CleanSpaceDatabase.getInstance(applicationContext)
         val trash = AndroidTrash(applicationContext, db)
-        trash.expireOldHoldingEntries(System.currentTimeMillis())
+        trash.runMaintenance()
         return Result.success()
     }
 }

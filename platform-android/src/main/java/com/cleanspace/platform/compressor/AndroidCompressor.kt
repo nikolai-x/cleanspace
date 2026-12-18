@@ -173,7 +173,8 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 name = "${stem}_${suffix}.mp4",
                 dateTakenMillis = preFlight.captureMetadata?.recordedAtMillis ?: item.dateTakenMillis ?: item.dateModifiedMillis,
                 isFavorite = item.isFavorite,
-                modifiedMillis = item.dateModifiedMillis
+                modifiedMillis = item.dateModifiedMillis,
+                originalUri = Uri.parse(item.uri)
             )
             ShrinkResult(
                 success = true,

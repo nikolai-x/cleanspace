@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +50,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -321,7 +323,7 @@ fun MonthViewScreen(
                 ) {
                     Icon(Icons.Default.Compress, contentDescription = null, tint = ext.success, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(label, textAlign = TextAlign.Center)
                 }
             }
 
@@ -483,6 +485,7 @@ fun MonthViewScreen(
                                                     else shrinkDialogItem = sug.item
                                                 },
                                                 shape = RoundedCornerShape(12.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                 modifier = Modifier.weight(1.25f)
                                             ) {
                                                 Icon(
@@ -494,7 +497,7 @@ fun MonthViewScreen(
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
                                                     text = when (activeJob?.status) {
-                                                        CompressionJobStatus.RUNNING -> "Compressing ${(activeJob.progress * 100).toInt()}%"
+                                                        CompressionJobStatus.RUNNING -> "${(activeJob.progress * 100).toInt()}%"
                                                         CompressionJobStatus.QUEUED -> "In queue"
                                                         else -> if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Compress"
                                                     },
@@ -650,7 +653,7 @@ fun MonthViewScreen(
                             Button(
                                 onClick = { onMarkMonthDone(month.key) },
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) {
                                 Text("Mark ${month.label} as done", fontWeight = FontWeight.SemiBold)
                             }

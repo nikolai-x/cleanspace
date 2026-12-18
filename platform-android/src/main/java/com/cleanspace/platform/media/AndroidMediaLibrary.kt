@@ -91,7 +91,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         name: String,
         dateTakenMillis: Long,
         isFavorite: Boolean = false,
-        modifiedMillis: Long = 0L
+        modifiedMillis: Long = 0L,
+        originalUri: Uri? = null
     ): Uri =
         publishVideo(
             folder = VideoFolder(MediaStore.VOLUME_EXTERNAL_PRIMARY, "${Environment.DIRECTORY_MOVIES}/CleanSpace/"),
@@ -100,7 +101,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
             expectedBytes = file.length(),
             openSource = file::inputStream,
             isFavorite = isFavorite,
-            modifiedMillis = modifiedMillis
+            modifiedMillis = modifiedMillis,
+            dateAddedSeconds = originalUri?.let(::readDateAdded)
         )
 
     /** Places the verified output alongside its original, retaining a recovery copy if a transfer is needed. */
@@ -114,6 +116,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
             val sourceFolder = videoFolder(outputUri) ?: folderForFile(output.path)
             if (sourceFolder == folder) {
                 val placed = if (output.isMediaStoreIndexed) {
+                    keepAddedDate(outputUri, readDateAdded(originalUri))
                     verifyPlacement(outputUri, folder, output.sizeBytes)
                 } else {
                     val verification = verifySingle(output)
@@ -134,6 +137,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                 }
                 val moved = runCatching { resolver.update(outputUri, values, null, null) == 1 }.getOrDefault(false)
                 if (moved || videoFolder(outputUri) == folder) {
+                    keepAddedDate(outputUri, readDateAdded(originalUri))
                     return@withContext VideoPlacement(verifyPlacement(outputUri, folder, output.sizeBytes), false)
                 }
                 check(videoFolder(outputUri) == sourceFolder) { "Android could not verify the current location of the smaller copy." }
@@ -149,7 +153,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                 openSource = { resolver.openInputStream(outputUri) ?: error("Could not read the smaller copy.") },
                 relatedUri = originalUri.takeIf { it.scheme == "content" && it.authority == MediaStore.AUTHORITY },
                 isFavorite = original.isFavorite,
-                modifiedMillis = original.dateModifiedMillis
+                modifiedMillis = original.dateModifiedMillis,
+                dateAddedSeconds = readDateAdded(originalUri)
             )
             try {
                 VideoPlacement(verifyPlacement(placedUri, folder, output.sizeBytes), true)
@@ -160,12 +165,16 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         }
 
     private suspend fun verifyPlacement(uri: Uri, folder: VideoFolder, expectedBytes: Long): MediaItem {
-        check(videoFolder(uri) == folder) { "Android could not place the smaller copy in the original folder." }
         val item = readPublishedVideo(uri) ?: error("Could not read the smaller copy in the original folder.")
-        val actualSize = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
-        check(!item.isTrashed && actualSize == expectedBytes && item.sizeBytes == expectedBytes) {
-            "The smaller copy did not pass verification in the original folder."
-        }
+        val problem = placementProblem(
+            inOriginalFolder = videoFolder(uri) == folder,
+            isPending = readColumn(uri, MediaStore.MediaColumns.IS_PENDING)?.let { it != "0" },
+            isTrashed = item.isTrashed,
+            fileBytes = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize },
+            indexedBytes = item.sizeBytes,
+            expectedBytes = expectedBytes
+        )
+        check(problem == null) { problem.orEmpty() }
         return item
     }
 
@@ -202,7 +211,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         openSource: () -> InputStream,
         relatedUri: Uri? = null,
         isFavorite: Boolean = false,
-        modifiedMillis: Long = 0L
+        modifiedMillis: Long = 0L,
+        dateAddedSeconds: Long? = null
     ): Uri {
         val resolver = context.contentResolver
         val collection = MediaStore.Video.Media.getContentUri(folder.volume)
@@ -233,9 +243,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
             }
             coroutineContext.ensureActive()
             check(expectedBytes > 0 && written == expectedBytes) { "The smaller copy changed during the transfer." }
-            values.clear()
-            values.put(MediaStore.Video.Media.IS_PENDING, 0)
-            check(resolver.update(uri, values, null, null) == 1) { "Could not finish saving the smaller copy." }
+            check(publishPending(uri, dateAddedSeconds)) { "Could not finish saving the smaller copy." }
             if (isFavorite) {
                 runCatching {
                     val favValues = ContentValues().apply { put(MediaStore.MediaColumns.IS_FAVORITE, 1) }
@@ -250,10 +258,47 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         }
     }
 
+    private fun readDateAdded(uri: Uri): Long? {
+        if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY) return null
+        return readColumn(uri, MediaStore.MediaColumns.DATE_ADDED)?.toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    private fun readColumn(uri: Uri, column: String): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(column), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull()
+
+    /**
+     * Publishes a pending video. MediaStore only accepts a "date added" while the row is still pending,
+     * so it must be part of this update. This is undocumented: if it is refused, publish without it.
+     */
+    private fun publishPending(uri: Uri, dateAddedSeconds: Long?): Boolean =
+        publishKeepingDateAdded(dateAddedSeconds) { dateAdded ->
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+                if (dateAdded != null) put(MediaStore.MediaColumns.DATE_ADDED, dateAdded)
+            }
+            context.contentResolver.update(uri, values, null, null)
+        }
+
+    /**
+     * Best effort: gives an already published copy the original's "date added", so galleries that sort
+     * by it keep the video in place. The row is briefly pending (hidden); callers must verify the copy
+     * afterwards and before touching the original.
+     */
+    private fun keepAddedDate(uri: Uri, dateAddedSeconds: Long?) {
+        if (dateAddedSeconds == null || readDateAdded(uri) == dateAddedSeconds) return
+        // Only the owner of a pending row can publish it again, so leave copies from an earlier install alone.
+        if (readColumn(uri, MediaStore.MediaColumns.OWNER_PACKAGE_NAME) != context.packageName) return
+        val pending = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }
+        runCatching { context.contentResolver.update(uri, pending, null, null) }
+        // Always publish, even if the update above reported a failure, so the copy does not stay hidden.
+        runCatching { publishPending(uri, dateAddedSeconds) }
+    }
+
     /**
      * Best effort: gives the new copy the original's "last modified" time so galleries don't list it
-     * as brand new. Needs direct file access; silently does nothing without it. Android does not let
-     * apps change MediaStore's "date added".
+     * as brand new. Needs direct file access; silently does nothing without it.
      */
     private suspend fun keepModifiedDate(uri: Uri, modifiedMillis: Long) {
         runCatching {

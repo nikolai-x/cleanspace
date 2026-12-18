@@ -619,6 +619,7 @@ fun BrowseMediaScreen(
                                                     else shrinkDialogItem = item
                                                 },
                                                 shape = RoundedCornerShape(12.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                 modifier = Modifier.weight(1.25f)
                                             ) {
                                                 Icon(
@@ -630,7 +631,7 @@ fun BrowseMediaScreen(
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
                                                     text = when (activeJob?.status) {
-                                                        CompressionJobStatus.RUNNING -> "Compressing ${(activeJob.progress * 100).toInt()}%"
+                                                        CompressionJobStatus.RUNNING -> "${(activeJob.progress * 100).toInt()}%"
                                                         CompressionJobStatus.QUEUED -> "In queue"
                                                         else -> if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Shrink"
                                                     },

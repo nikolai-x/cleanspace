@@ -1,12 +1,17 @@
 package com.cleanspace.platform.trash
 
+import android.Manifest
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import com.cleanspace.core.model.Batch
 import com.cleanspace.core.model.BatchStatus
 import com.cleanspace.core.model.CleanupCard
@@ -18,17 +23,11 @@ import com.cleanspace.platform.db.CleanSpaceDatabase
 import com.cleanspace.platform.db.toCore
 import com.cleanspace.platform.db.toEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
-
-@Serializable
-private data class HoldingManifest(
-    val entries: List<TrashEntry> = emptyList()
-)
 
 /**
  * Two-layer reversible trash:
@@ -47,9 +46,13 @@ class AndroidTrash(
         const val TRASH_RETENTION_DAYS = 30L
         const val RETENTION_MS = TRASH_RETENTION_DAYS * 86_400_000L
         const val MEDIA_STORE_CHUNK_SIZE = 150
-    }
 
-    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+        /**
+         * The app and the daily worker share the holding folder. Without this lock, a file that was just
+         * moved there but is not in the database yet could be mistaken for a leftover.
+         */
+        private val trashLock = Mutex()
+    }
 
     fun holdingFolder(): File {
         val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
@@ -89,6 +92,14 @@ class AndroidTrash(
         card: CleanupCard?,
         label: String
     ): TrashOperationResult = withContext(Dispatchers.IO) {
+        trashLock.withLock { moveToTrashLocked(items, card, label) }
+    }
+
+    private suspend fun moveToTrashLocked(
+        items: List<MediaItem>,
+        card: CleanupCard?,
+        label: String
+    ): TrashOperationResult {
         val now = System.currentTimeMillis()
         val expires = now + RETENTION_MS
         val batchId = "batch_${UUID.randomUUID().toString().take(8)}"
@@ -143,7 +154,7 @@ class AndroidTrash(
                 skipped[item.id] = "File missing"
                 continue
             }
-            val destName = "${now}_${UUID.randomUUID().toString().take(6)}_${src.name}"
+            val destName = HoldingFiles.heldFileName(now, UUID.randomUUID().toString().take(6), src.name)
             val dest = File(holdDir, destName)
             val moved = runCatching {
                 src.renameTo(dest) || (src.copyTo(dest, overwrite = true).exists() && src.delete())
@@ -172,7 +183,7 @@ class AndroidTrash(
             recordTrashedEntries(batchId, card, label, entries, now)
         }
 
-        TrashOperationResult(
+        return TrashOperationResult(
             batchId = batchId,
             trashedCount = entries.size,
             trashedBytes = entries.sumOf { it.sizeBytes },
@@ -207,7 +218,7 @@ class AndroidTrash(
                 expiresAtMillis = expires
             )
         }
-        recordTrashedEntries(batchId, card, label, entries, now)
+        trashLock.withLock { recordTrashedEntries(batchId, card, label, entries, now) }
         TrashOperationResult(
             batchId = batchId,
             trashedCount = entries.size,
@@ -240,6 +251,10 @@ class AndroidTrash(
     }
 
     override suspend fun restoreEntries(entryIds: List<String>): Int = withContext(Dispatchers.IO) {
+        trashLock.withLock { restoreEntriesLocked(entryIds) }
+    }
+
+    private suspend fun restoreEntriesLocked(entryIds: List<String>): Int {
         val entries = entryIds.chunked(400).flatMap { chunk ->
             db.trashEntryDao().getByIds(chunk)
         }.map { it.toCore() }
@@ -274,7 +289,7 @@ class AndroidTrash(
             refreshBatchStatuses(affectedBatches)
             syncHoldingManifest()
         }
-        restoredIds.size
+        return restoredIds.size
     }
 
     override suspend fun restoreBatch(batchId: String): Int {
@@ -285,78 +300,186 @@ class AndroidTrash(
     }
 
     override suspend fun emptyEntries(entryIds: List<String>): Long = withContext(Dispatchers.IO) {
+        trashLock.withLock { emptyEntriesLocked(entryIds) }
+    }
+
+    private suspend fun emptyEntriesLocked(entryIds: List<String>): Long {
         val entries = entryIds.chunked(400).flatMap { chunk ->
             db.trashEntryDao().getByIds(chunk)
-        }.map { it.toCore() }
-        val deletedIds = mutableListOf<String>()
-        val deletedItemIds = mutableListOf<String>()
-        val affectedBatches = mutableSetOf<String>()
-        var freedBytes = 0L
+        }.map { it.toCore() }.filter { !it.restored && !it.permanentlyDeleted }
+        val states = mediaTrashStates(entries.filter { it.isMediaStoreTrash })
+        val deleted = mutableListOf<TrashEntry>()
+        val restoredElsewhere = mutableListOf<TrashEntry>()
 
         for (entry in entries) {
-            if (entry.restored || entry.permanentlyDeleted) continue
-            val ok = if (entry.isMediaStoreTrash) {
-                runCatching {
-                    context.contentResolver.delete(Uri.parse(entry.uri), null, null) > 0
-                }.getOrDefault(false)
-            } else {
-                val file = entry.holdingPath?.let { File(it) }
-                file == null || !file.exists() || file.delete()
+            if (!entry.isMediaStoreTrash) {
+                if (HoldingFiles.delete(entry.holdingPath)) deleted += entry
+                continue
             }
-            if (ok) {
-                deletedIds += entry.id
-                deletedItemIds += entry.itemId
-                affectedBatches += entry.batchId
-                freedBytes += entry.sizeBytes
+            when (states[entry.id]) {
+                // The user took it out of the trash in another app: it is a normal file again.
+                MediaTrashState.RESTORED -> restoredElsewhere += entry
+                MediaTrashState.GONE -> deleted += entry
+                else -> {
+                    val ok = runCatching {
+                        context.contentResolver.delete(Uri.parse(entry.uri), null, null) > 0
+                    }.getOrDefault(false)
+                    if (ok) deleted += entry
+                }
             }
         }
 
-        if (deletedIds.isNotEmpty()) {
-            deletedIds.chunked(400).forEach { chunk ->
-                db.trashEntryDao().markPermanentlyDeleted(chunk)
-            }
-            deletedItemIds.chunked(400).forEach { chunk ->
-                db.mediaItemDao().deleteByIds(chunk)
-            }
-            refreshBatchStatuses(affectedBatches)
-            syncHoldingManifest()
+        markDeleted(deleted)
+        markRestoredElsewhere(restoredElsewhere)
+        finishChanges(deleted + restoredElsewhere)
+        return deleted.sumOf { it.sizeBytes }
+    }
+
+    /** Bytes of the given entries that are now permanently deleted, whoever cleared them. */
+    suspend fun permanentlyDeletedBytes(entryIds: List<String>): Long = withContext(Dispatchers.IO) {
+        entryIds.chunked(400).flatMap { db.trashEntryDao().getByIds(it) }
+            .filter { it.permanentlyDeleted }
+            .sumOf { it.sizeBytes }
+    }
+
+    /** Adopts leftover files, drops entries the phone already cleared, and deletes expired held files. */
+    suspend fun runMaintenance(nowMillis: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
+        trashLock.withLock {
+            runCatching { if (recoverHeldFiles(nowMillis)) syncHoldingManifest() }
+            syncWithMediaTrash()
+            expireHeldFiles(nowMillis)
         }
-        freedBytes
+        Unit
+    }
+
+    /** Updates entries for photos and videos that were deleted or restored outside CleanSpace. */
+    suspend fun reconcileMediaTrash() = withContext(Dispatchers.IO) {
+        trashLock.withLock { syncWithMediaTrash() }
+    }
+
+    private suspend fun syncWithMediaTrash() {
+        val active = db.trashEntryDao().getActive().map { it.toCore() }.filter { it.isMediaStoreTrash }
+        val states = mediaTrashStates(active)
+        val gone = active.filter { states[it.id] == MediaTrashState.GONE }
+        val restoredElsewhere = active.filter { states[it.id] == MediaTrashState.RESTORED }
+        markDeleted(gone)
+        markRestoredElsewhere(restoredElsewhere)
+        finishChanges(gone + restoredElsewhere)
+    }
+
+    private fun mediaTrashStates(entries: List<TrashEntry>): Map<String, MediaTrashState> {
+        if (entries.isEmpty()) return emptyMap()
+        val canSeeAll = canSeeAllMedia()
+        val mounted = runCatching { MediaStore.getExternalVolumeNames(context) }.getOrDefault(emptySet())
+        val states = HashMap<String, MediaTrashState>()
+        val idByEntry = entries.mapNotNull { entry ->
+            runCatching { ContentUris.parseId(Uri.parse(entry.uri)) }.getOrNull()?.takeIf { it > 0L }?.let { entry to it }
+        }
+        for (chunk in idByEntry.chunked(400)) {
+            val rows = queryTrashedFlags(chunk.map { it.second }) ?: continue
+            for ((entry, mediaId) in chunk) {
+                states[entry.id] = mediaTrashState(
+                    isTrashed = rows[mediaId],
+                    canSeeAllMedia = canSeeAll,
+                    volumeMounted = mediaVolumeOf(entry.originalPath) in mounted
+                )
+            }
+        }
+        return states
+    }
+
+    /** Null when the query itself failed, which says nothing about the files. */
+    private fun queryTrashedFlags(mediaIds: List<Long>): Map<Long, Boolean>? = runCatching {
+        val args = Bundle().apply {
+            putString(
+                android.content.ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "${MediaStore.MediaColumns._ID} IN (${mediaIds.joinToString(",")})"
+            )
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+        }
+        val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.IS_TRASHED)
+        context.contentResolver.query(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), columns, args, null)?.use {
+            buildMap<Long, Boolean> { while (it.moveToNext()) put(it.getLong(0), it.getInt(1) == 1) }
+        }
+    }.getOrNull()
+
+    private fun canSeeAllMedia(): Boolean {
+        if (Environment.isExternalStorageManager()) return true
+        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+        } else listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        return needed.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+    }
+
+    private suspend fun markDeleted(entries: List<TrashEntry>) {
+        entries.chunked(400).forEach { chunk ->
+            db.trashEntryDao().markPermanentlyDeleted(chunk.map { it.id })
+            db.mediaItemDao().deleteByIds(chunk.map { it.itemId })
+        }
+    }
+
+    private suspend fun markRestoredElsewhere(entries: List<TrashEntry>) {
+        entries.chunked(400).forEach { chunk ->
+            db.trashEntryDao().markRestored(chunk.map { it.id })
+            db.mediaItemDao().setTrashed(chunk.map { it.itemId }, false)
+        }
+    }
+
+    private suspend fun finishChanges(entries: List<TrashEntry>) {
+        if (entries.isEmpty()) return
+        refreshBatchStatuses(entries.mapTo(HashSet()) { it.batchId })
+        syncHoldingManifest()
     }
 
     override suspend fun expireOldHoldingEntries(nowMillis: Long): Int = withContext(Dispatchers.IO) {
-        val active = db.trashEntryDao().getActive().map { it.toCore() }
-        val expired = active.filter { !it.isMediaStoreTrash && it.expiresAtMillis <= nowMillis }
-        if (expired.isEmpty()) return@withContext 0
+        trashLock.withLock { expireHeldFiles(nowMillis) }
+    }
 
-        val deletedIds = mutableListOf<String>()
-        val affectedBatches = mutableSetOf<String>()
-        for (entry in expired) {
-            entry.holdingPath?.let { File(it).delete() }
-            deletedIds += entry.id
-            affectedBatches += entry.batchId
-        }
-        deletedIds.chunked(400).forEach { chunk ->
-            db.trashEntryDao().markPermanentlyDeleted(chunk)
-        }
-        refreshBatchStatuses(affectedBatches)
-        syncHoldingManifest()
-        deletedIds.size
+    private suspend fun expireHeldFiles(nowMillis: Long): Int {
+        // Entries whose file could not be deleted stay listed and are tried again the next day.
+        val deleted = db.trashEntryDao().getActive().map { it.toCore() }
+            .filter { !it.isMediaStoreTrash && it.expiresAtMillis <= nowMillis }
+            .filter { HoldingFiles.delete(it.holdingPath) }
+        markDeleted(deleted)
+        finishChanges(deleted)
+        return deleted.size
+    }
+
+    /** Lists files left in the holding folder by an earlier install, so they can be restored or deleted. */
+    private suspend fun recoverHeldFiles(nowMillis: Long): Boolean {
+        if (!Environment.isExternalStorageManager()) return false
+        val rows = db.trashEntryDao().getWithHoldingFile()
+        val found = HoldingFiles.findRecoverable(
+            folder = holdingFolder(),
+            knownIds = rows.mapTo(HashSet()) { it.id },
+            // A file that is still there although its entry says "deleted" is a leftover too.
+            knownPaths = rows.filter { !it.permanentlyDeleted }.mapNotNullTo(HashSet()) { it.holdingPath },
+            nowMillis = nowMillis,
+            retentionMillis = RETENTION_MS
+        )
+        if (found.isEmpty()) return false
+        db.trashEntryDao().upsertAll(found.map { it.toEntity() })
+        val all = db.trashEntryDao().getByBatch(HoldingFiles.RECOVERED_BATCH_ID)
+        db.batchDao().upsert(
+            Batch(
+                id = HoldingFiles.RECOVERED_BATCH_ID,
+                createdAtMillis = nowMillis,
+                card = null,
+                label = "Recovered files",
+                itemCount = all.size,
+                totalBytes = all.sumOf { it.sizeBytes },
+                status = BatchStatus.ACTIVE
+            ).toEntity()
+        )
+        return true
     }
 
     override suspend fun listActiveTrash(): List<TrashEntry> = withContext(Dispatchers.IO) {
         db.trashEntryDao().getActive().map { it.toCore() }
     }
 
-    private fun restoreHoldingFile(entry: TrashEntry): Boolean {
-        val holding = entry.holdingPath?.let { File(it) } ?: return false
-        if (!holding.exists()) return false
-        val target = File(entry.originalPath)
-        target.parentFile?.mkdirs()
-        return runCatching {
-            holding.renameTo(target) || (holding.copyTo(target, overwrite = true).exists() && holding.delete())
-        }.getOrDefault(false)
-    }
+    private fun restoreHoldingFile(entry: TrashEntry): Boolean =
+        entry.holdingPath?.let { HoldingFiles.restore(File(it), entry.originalPath) } ?: false
 
     private suspend fun refreshBatchStatuses(batchIds: Set<String>) {
         for (batchId in batchIds) {
@@ -374,11 +497,12 @@ class AndroidTrash(
 
     private suspend fun syncHoldingManifest() {
         runCatching {
+            // Saving replaces the old list, so first adopt anything an earlier install left in it.
+            recoverHeldFiles(System.currentTimeMillis())
             val holdingEntries = db.trashEntryDao().getActive()
                 .map { it.toCore() }
                 .filter { !it.isMediaStoreTrash }
-            val manifestFile = File(holdingFolder(), "manifest.json")
-            manifestFile.writeText(json.encodeToString(HoldingManifest(holdingEntries)))
+            HoldingFiles.writeManifest(holdingFolder(), holdingEntries, System.currentTimeMillis())
         }
     }
 }
