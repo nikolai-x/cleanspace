@@ -88,10 +88,11 @@ class HoldingFilesTest {
 
     @Test
     fun keepsAnUnreadableManifestWhenSavingANewOne() {
+        val file = held("report.pdf")
         File(holding, HoldingFiles.MANIFEST_NAME).writeText("{broken")
-        HoldingFiles.writeManifest(holding, emptyList(), now)
+        HoldingFiles.writeManifest(holding, listOf(entry(file)), now)
         assertEquals("{broken", File(holding, "manifest-unreadable-$now.json").readText())
-        assertTrue(File(holding, HoldingFiles.MANIFEST_NAME).readText().contains("entries"))
+        assertEquals(entry(file).originalPath, find().single().originalPath)
     }
 
     @Test
