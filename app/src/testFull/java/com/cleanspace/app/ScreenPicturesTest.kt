@@ -8,6 +8,9 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -15,6 +18,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.CompressedVideoRecord
 import com.cleanspace.app.ui.components.CalmBackdrop
@@ -42,6 +50,7 @@ import com.cleanspace.core.rules.DetectionEngine
 import com.cleanspace.core.rules.FolderBrowser
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +60,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * Draws the main screens with made-up files and saves them to app/build/screens, to judge the interface
@@ -140,27 +150,51 @@ class ScreenPicturesTest {
         )
     }
 
-    private fun draw(name: String, content: @Composable () -> Unit) {
+    private fun settle(rounds: Int = 40) = repeat(rounds) {
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(40))
+        // Without a real frame loop, changes made outside composition have to be announced.
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        Thread.sleep(20)
+    }
+
+    /** Presses the button that carries this text or description. */
+    private fun press(root: View, label: String) {
+        fun views(view: View): List<View> =
+            listOf(view) + ((view as? ViewGroup)?.let { group -> List(group.childCount) { views(group.getChildAt(it)) }.flatten() }.orEmpty())
+        fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
+        val button = views(root).filterIsInstance<RootForTest>()
+            .flatMap { nodes(it.semanticsOwner.rootSemanticsNode) }
+            .first { node ->
+                val config = node.config
+                SemanticsActions.OnClick in config && (
+                    config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(label) ||
+                        config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label })
+            }
+        button.config[SemanticsActions.OnClick].action!!.invoke()
+        settle(10)
+    }
+
+    private fun save(name: String, window: Window) {
+        val view = window.decorView
+        assertTrue(name, view.width > 0 && view.height > 0)
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        var copied = -1
+        android.view.PixelCopy.request(window, bitmap, { copied = it }, android.os.Handler(Looper.getMainLooper()))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("$name could not be copied: $copied", copied == android.view.PixelCopy.SUCCESS)
+        File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun draw(name: String, afterwards: (ComponentActivity) -> Unit = {}, content: @Composable () -> Unit) {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         activity.setContent {
             CleanSpaceTheme { Box(Modifier.fillMaxSize()) { CalmBackdrop(); content() } }
         }
         // Pictures and lists are prepared on background threads.
-        repeat(40) {
-            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(40))
-            // Without a real frame loop, changes made outside composition have to be announced.
-            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
-            Thread.sleep(20)
-        }
-        val view = activity.window.decorView
-        assertTrue(name, view.width > 0 && view.height > 0)
-        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        var copied = -1
-        android.view.PixelCopy.request(activity.window, bitmap, { copied = it }, android.os.Handler(Looper.getMainLooper()))
-        shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("$name could not be copied: $copied", copied == android.view.PixelCopy.SUCCESS)
-        File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        settle()
+        save(name, activity.window)
+        afterwards(activity)
         controller.pause().stop().destroy()
     }
 
@@ -231,7 +265,22 @@ class ScreenPicturesTest {
     private fun compressions() = draw("13_compressions") {
         CompressionsScreen(state, null, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
     }
-    private fun trash() = draw("14_trash") { TrashScreen(state, {}, {}, {}) }
+    private fun trash() {
+        val deleted = mutableListOf<List<String>>()
+        draw("14_trash", afterwards = { activity ->
+            val second = state.activeTrash[1]
+            press(activity.window.decorView, "Delete ${second.displayName} permanently")
+            assertTrue("Nothing may be deleted before the question is answered", deleted.isEmpty())
+            val question = ShadowDialog.getLatestDialog().window!!
+            save("14b_trash_question", question)
+            press(question.decorView, "Delete permanently")
+            assertEquals(listOf(listOf(second.id)), deleted)
+
+            press(activity.window.decorView, "Delete these")
+            press(ShadowDialog.getLatestDialog().window!!.decorView, "Cancel")
+            assertEquals("Cancel must not delete anything", 1, deleted.size)
+        }) { TrashScreen(state, {}, {}, { deleted += it }) }
+    }
     private fun settings() = draw("15_settings") { SettingsScreen(state, {}, {}, {}, {}, {}, {}, {}, {}, {}) }
     private fun history() = draw("16_history") { HistoryScreen(state, {}, {}) }
     private fun setup() = draw("17_setup") { SetupScreen(state.copy(hasMediaPermission = false, hasAllFilesPermission = false), {}, {}, {}, {}, {}, {}, {}, {}) }

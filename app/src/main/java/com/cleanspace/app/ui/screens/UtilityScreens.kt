@@ -368,10 +368,17 @@ fun TrashScreen(
                                 Text(
                                     "${Formatters.itemCount(entries.size)} · ${Formatters.formatBytes(entries.sumOf { it.sizeBytes })}",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                TextButton(onClick = { onRestoreEntries(entries.map { it.id }) }) {
-                                    Text("Restore these")
+                                // A single file already has the same two actions on its own row.
+                                if (entries.size > 1) {
+                                    TextButton(onClick = { onRestoreEntries(entries.map { it.id }) }) {
+                                        Text("Restore these")
+                                    }
+                                    TextButton(onClick = { confirmEmptyIds = entries.map { it.id } }) {
+                                        Text("Delete these", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }
@@ -383,7 +390,12 @@ fun TrashScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(entry.displayName, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            entry.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Text(
                                             "${Formatters.formatBytes(entry.sizeBytes)} · until ${Formatters.formatShortDate(entry.expiresAtMillis)}",
                                             style = MaterialTheme.typography.bodySmall,
@@ -392,6 +404,13 @@ fun TrashScreen(
                                     }
                                     TextButton(onClick = { onRestoreEntries(listOf(entry.id)) }) {
                                         Text("Restore")
+                                    }
+                                    IconButton(onClick = { confirmEmptyIds = listOf(entry.id) }) {
+                                        Icon(
+                                            Icons.Default.DeleteForever,
+                                            contentDescription = "Delete ${entry.displayName} permanently",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
@@ -403,10 +422,12 @@ fun TrashScreen(
     }
 
     confirmEmptyIds?.let { ids ->
-        val bytes = active.filter { it.id in ids }.sumOf { it.sizeBytes }
+        val chosen = active.filter { it.id in ids }
+        val bytes = chosen.sumOf { it.sizeBytes }
+        val what = chosen.singleOrNull()?.displayName ?: Formatters.itemCount(ids.size)
         AlertDialog(
             onDismissRequest = { confirmEmptyIds = null },
-            title = { Text("Permanently delete ${Formatters.itemCount(ids.size)}?") },
+            title = { Text("Permanently delete $what?") },
             text = {
                 Text("This permanently frees ${Formatters.formatBytes(bytes)} and cannot be undone.")
             },
