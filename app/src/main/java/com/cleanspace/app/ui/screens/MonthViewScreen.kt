@@ -30,31 +30,28 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BurstMode
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import com.cleanspace.app.ui.components.PillChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.cleanspace.app.ui.components.SoftButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,7 +62,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.cleanspace.app.ui.CleanSpaceUiState
-import com.cleanspace.app.ui.CompressionJobStatus
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CompressVideoButton
 import com.cleanspace.app.ui.components.CleanCard
@@ -74,9 +70,9 @@ import com.cleanspace.app.ui.components.CompressionQueueBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.components.ShrinkVideoDialog
-import com.cleanspace.app.ui.components.calmFilterChipBorder
-import com.cleanspace.app.ui.components.calmFilterChipColors
 import com.cleanspace.app.ui.components.calmTopAppBarColors
+import com.cleanspace.app.ui.components.LocalGlassBarHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.GroupKind
@@ -182,7 +178,7 @@ fun MonthViewScreen(
                 },
                 actions = {
                     if (activeTab == 1) {
-                        FilterChip(
+                        PillChip(
                             selected = showAll,
                             onClick = { showAll = !showAll },
                             label = { Text(if (showAll) "All" else "Unreviewed") }
@@ -222,7 +218,7 @@ fun MonthViewScreen(
         ) {
             // Segmented 2-tab switcher: Suggested vs Moments & sets
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -258,32 +254,24 @@ fun MonthViewScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (activeTab == 0) SortChip(sort) { sort = it }
-                FilterChip(
+                PillChip(
                     selected = mediaFilter == null && !largeOnly,
                     onClick = { mediaFilter = null; largeOnly = false },
-                    colors = calmFilterChipColors(),
-                    border = calmFilterChipBorder(mediaFilter == null && !largeOnly),
                     label = { Text("All") }
                 )
-                FilterChip(
+                PillChip(
                     selected = mediaFilter == MediaType.VIDEO,
                     onClick = { mediaFilter = if (mediaFilter == MediaType.VIDEO) null else MediaType.VIDEO },
-                    colors = calmFilterChipColors(),
-                    border = calmFilterChipBorder(mediaFilter == MediaType.VIDEO),
                     label = { Text("Videos") }
                 )
-                FilterChip(
+                PillChip(
                     selected = mediaFilter == MediaType.PHOTO,
                     onClick = { mediaFilter = if (mediaFilter == MediaType.PHOTO) null else MediaType.PHOTO },
-                    colors = calmFilterChipColors(),
-                    border = calmFilterChipBorder(mediaFilter == MediaType.PHOTO),
                     label = { Text("Photos") }
                 )
-                FilterChip(
+                PillChip(
                     selected = largeOnly,
                     onClick = { largeOnly = !largeOnly },
-                    colors = calmFilterChipColors(),
-                    border = calmFilterChipBorder(largeOnly),
                     label = { Text("> 20 MB") }
                 )
             }
@@ -314,7 +302,7 @@ fun MonthViewScreen(
                                 "No clutter flagged in ${month.label}. Switch to Moments & sets to browse all photos and videos."
                             },
                             action = {
-                                OutlinedButton(onClick = { activeTab = 1 }, shape = RoundedCornerShape(12.dp)) {
+                                SoftButton(onClick = { activeTab = 1 }, shape = CircleShape) {
                                     Text("View Moments & sets")
                                 }
                             }
@@ -332,7 +320,6 @@ fun MonthViewScreen(
                         item(key = "suggested_summary") {
                             CleanCard(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -356,7 +343,7 @@ fun MonthViewScreen(
                                     }
                                     Button(
                                         onClick = { onSelectAll(monthSuggestions.map { it.item.id }) },
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = CircleShape,
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                                     ) {
                                         Text("Select all")
@@ -368,11 +355,11 @@ fun MonthViewScreen(
                         items(monthSuggestions, key = { "sug_${it.item.id}" }) { sug ->
                             val isSelected = sug.item.id in state.selectedForRemoval
                             CleanCard(
-                                containerColor = if (isSelected) ext.dangerContainer.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                                borderColor = if (isSelected) ext.danger.copy(alpha = 0.6f) else ext.cardBorder,
+                                containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                borderColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(16.dp))
                                     .clickable { onToggleSelect(sug.item.id) }
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -444,9 +431,9 @@ fun MonthViewScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            OutlinedButton(
+                                            SoftButton(
                                                 onClick = { previewItem = sug.item },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = CircleShape,
                                                 modifier = Modifier.weight(1f)
                                             ) {
                                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -469,7 +456,7 @@ fun MonthViewScreen(
                             }
                         }
 
-                        item { Spacer(Modifier.height(84.dp)) }
+                        item { Spacer(Modifier.height(24.dp + LocalGlassBarHeight.current).navigationBarsPadding()) }
                     }
                 }
             } else {
@@ -535,8 +522,8 @@ fun MonthViewScreen(
                                             if (moment.hasLargeVideo) {
                                                 CompactTag(
                                                     text = "Large video",
-                                                    containerColor = ext.purpleContainer,
-                                                    contentColor = ext.purple
+                                                    containerColor = ext.neutralContainer,
+                                                    contentColor = ext.neutral
                                                 )
                                             }
                                         }
@@ -566,9 +553,9 @@ fun MonthViewScreen(
                                     }
 
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        OutlinedButton(
+                                        SoftButton(
                                             onClick = { onKeepAllMoment(moment.itemIds) },
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = CircleShape,
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Text("Keep all")
@@ -610,12 +597,12 @@ fun MonthViewScreen(
                             Spacer(Modifier.height(6.dp))
                             Button(
                                 onClick = { onMarkMonthDone(month.key) },
-                                shape = RoundedCornerShape(14.dp),
+                                shape = CircleShape,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) {
                                 Text("Mark ${month.label} as done", fontWeight = FontWeight.SemiBold)
                             }
-                            Spacer(Modifier.height(84.dp))
+                            Spacer(Modifier.height(24.dp + LocalGlassBarHeight.current).navigationBarsPadding())
                         }
                     }
                 }
@@ -658,9 +645,8 @@ private fun MonthTabPill(
     val ext = CleanSpaceTheme.extended
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) ext.successContainer else Color.Transparent,
-        shadowElevation = if (selected) 1.dp else 0.dp,
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
         modifier = modifier
     ) {
         Box(
@@ -671,7 +657,7 @@ private fun MonthTabPill(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) ext.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

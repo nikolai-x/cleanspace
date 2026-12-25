@@ -7,7 +7,6 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,7 +35,7 @@ fun <T> ChoiceChip(
 ) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        FilterChip(
+        PillChip(
             selected = highlighted,
             onClick = { open = true },
             label = { Text(chipLabel, maxLines = 1) },

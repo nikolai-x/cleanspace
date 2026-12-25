@@ -249,7 +249,7 @@ private fun StorageRow(
     onClick: () -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
-    CleanCard(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
+    CleanCard(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(icon, contentDescription = null, tint = ext.success, modifier = Modifier.size(24.dp))
@@ -269,7 +269,9 @@ private fun StorageRow(
                     progress = { bytes.toFloat() / totalBytes },
                     color = ext.success,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier.fillMaxWidth().height(4.dp)
+                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
                 )
             }
             if (previews.isNotEmpty()) {

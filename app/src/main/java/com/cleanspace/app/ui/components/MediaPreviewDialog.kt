@@ -84,7 +84,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -219,7 +218,7 @@ fun MediaPreviewDialog(
     MediaViewerDialog(fullscreen, { if (fullscreen) fullscreen = false else onDismiss() }) { safeInsets ->
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = if (fullscreen) Color.Black else Color(0xFF071014),
+            color = if (fullscreen) Color.Black else Color(0xFF0E0F11),
             contentColor = MaterialTheme.colorScheme.onBackground
         ) {
             Column(
@@ -235,7 +234,7 @@ fun MediaPreviewDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FrostedIconButton(
+                    RoundIconButton(
                         icon = Icons.Default.Close,
                         contentDescription = "Close",
                         onClick = onDismiss
@@ -262,7 +261,7 @@ fun MediaPreviewDialog(
                         )
                     }
                     if (onProtect != null) {
-                        FrostedIconButton(
+                        RoundIconButton(
                             icon = Icons.Default.Lock,
                             contentDescription = "Protect forever",
                             onClick = {
@@ -271,7 +270,7 @@ fun MediaPreviewDialog(
                             }
                         )
                     }
-                    FrostedIconButton(
+                    RoundIconButton(
                         icon = Icons.AutoMirrored.Outlined.OpenInNew,
                         contentDescription = "Open in external app",
                         onClick = { openItemExternally(context, item) }
@@ -340,10 +339,9 @@ fun MediaPreviewDialog(
 
                 // Clean frosted bottom dock (savings on its own row, then at most 2 buttons)
                 if (!fullscreen) Surface(
-                    color = ext.panelMid.copy(alpha = 0.96f),
+                    color = ext.panel.copy(alpha = 0.96f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                    border = BorderStroke(1.dp, ext.glassBorderBright),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -408,11 +406,10 @@ fun MediaPreviewDialog(
                             }
 
                             if (item.type == MediaType.FILE) {
-                                OutlinedButton(
+                                SoftButton(
                                     onClick = { openItemExternally(context, item) },
                                     shape = RoundedCornerShape(15.dp),
-                                    border = BorderStroke(1.dp, ext.glassBorderBright),
-                                    colors = ButtonDefaults.outlinedButtonColors(
+                                    colors = softButtonColors(
                                         contentColor = MaterialTheme.colorScheme.onSurface
                                     ),
                                     modifier = Modifier
@@ -426,14 +423,13 @@ fun MediaPreviewDialog(
                             }
 
                             if (item.type == MediaType.VIDEO && onTrimVideo != null) {
-                                OutlinedButton(
+                                SoftButton(
                                     onClick = {
                                         onDismiss()
                                         onTrimVideo()
                                     },
                                     shape = RoundedCornerShape(15.dp),
-                                    border = BorderStroke(1.dp, ext.glassBorderBright),
-                                    colors = ButtonDefaults.outlinedButtonColors(
+                                    colors = softButtonColors(
                                         contentColor = MaterialTheme.colorScheme.onSurface
                                     ),
                                     contentPadding = PaddingValues(0.dp),
@@ -453,7 +449,7 @@ fun MediaPreviewDialog(
                                     },
                                     shape = RoundedCornerShape(15.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isSelected && onMoveToTrash == null) Color(0xFF2B7A72) else Color(0xFFA94D58),
+                                        containerColor = if (isSelected && onMoveToTrash == null) Color(0xFF33363B) else MaterialTheme.colorScheme.error,
                                         contentColor = Color(0xFFF6FFFD)
                                     ),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -481,11 +477,10 @@ fun MediaPreviewDialog(
                                     )
                                 }
                             } else if (item.type == MediaType.VIDEO && onShrinkVideo == null) {
-                                OutlinedButton(
+                                SoftButton(
                                     onClick = { openItemExternally(context, item) },
                                     shape = RoundedCornerShape(15.dp),
-                                    border = BorderStroke(1.dp, ext.glassBorderBright),
-                                    colors = ButtonDefaults.outlinedButtonColors(
+                                    colors = softButtonColors(
                                         contentColor = MaterialTheme.colorScheme.onSurface
                                     ),
                                     modifier = Modifier
@@ -599,8 +594,7 @@ private fun InlinePdfPreviewStage(
                 if (pageCount > 1) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = CleanSpaceTheme.extended.panelMid.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, CleanSpaceTheme.extended.glassBorderBright),
+                        color = CleanSpaceTheme.extended.panel.copy(alpha = 0.88f),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 14.dp)
@@ -664,9 +658,8 @@ private fun FileInfoStage(
         Box(
             modifier = Modifier
                 .size(72.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(CleanSpaceTheme.extended.panelTop)
-                .border(1.dp, CleanSpaceTheme.extended.glassBorderBright, RoundedCornerShape(20.dp)),
+                .clip(RoundedCornerShape(16.dp))
+                .background(CleanSpaceTheme.extended.panel),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = null, tint = CleanSpaceTheme.extended.success, modifier = Modifier.size(36.dp))
@@ -685,7 +678,7 @@ private fun FileInfoStage(
         )
         Button(
             onClick = onOpenExternally,
-            shape = RoundedCornerShape(14.dp)
+            shape = CircleShape
         ) {
             Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
@@ -892,8 +885,8 @@ fun InlineVideoPlayer(
                         zoomOffset = Offset.Zero
                     },
                     shape = CircleShape,
-                    color = ext.panelMid.copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, ext.glassBorderBright),
+                    color = MediaGlassColor,
+                        border = MediaGlassBorder,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(10.dp)
@@ -910,9 +903,8 @@ fun InlineVideoPlayer(
 
             if (playbackError != null) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = ext.panelMid.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = ext.panel.copy(alpha = 0.92f),
                     modifier = Modifier.padding(24.dp)
                 ) {
                     Column(
@@ -953,8 +945,8 @@ fun InlineVideoPlayer(
                     Surface(
                         onClick = { seekBy(-5_000L) },
                         shape = CircleShape,
-                        color = ext.panelMid.copy(alpha = 0.80f),
-                        border = BorderStroke(1.dp, ext.glassBorderBright),
+                        color = MediaGlassColor,
+                        border = MediaGlassBorder,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -970,8 +962,8 @@ fun InlineVideoPlayer(
                     Surface(
                         onClick = { togglePlayPause() },
                         shape = CircleShape,
-                        color = ext.panelTop.copy(alpha = 0.88f),
-                        border = BorderStroke(1.5.dp, ext.success.copy(alpha = 0.65f)),
+                        color = MediaGlassColor,
+                        border = MediaGlassBorder,
                         modifier = Modifier.size(68.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -991,8 +983,8 @@ fun InlineVideoPlayer(
                     Surface(
                         onClick = { seekBy(5_000L) },
                         shape = CircleShape,
-                        color = ext.panelMid.copy(alpha = 0.80f),
-                        border = BorderStroke(1.dp, ext.glassBorderBright),
+                        color = MediaGlassColor,
+                        border = MediaGlassBorder,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -1016,9 +1008,9 @@ fun InlineVideoPlayer(
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = ext.panelMid.copy(alpha = 0.88f),
-                border = BorderStroke(1.dp, ext.glassBorder),
+                shape = RoundedCornerShape(16.dp),
+                color = MediaGlassColor,
+                        border = MediaGlassBorder,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -1062,7 +1054,7 @@ fun InlineVideoPlayer(
                             colors = SliderDefaults.colors(
                                 thumbColor = ext.success,
                                 activeTrackColor = ext.success,
-                                inactiveTrackColor = Color(0xFF28424A)
+                                inactiveTrackColor = Color(0xFF33363B)
                             ),
                             modifier = Modifier.weight(1f)
                         )
@@ -1127,11 +1119,7 @@ fun InlineVideoPlayer(
                                 exoPlayer.setPlaybackSpeed(speeds[speedIndex])
                             },
                             shape = RoundedCornerShape(999.dp),
-                            color = if (speedIndex == 1) Color(0xFF0E1D22).copy(alpha = 0.7f) else ext.successContainer,
-                            border = BorderStroke(
-                                1.dp,
-                                if (speedIndex == 1) ext.glassBorder else ext.success.copy(alpha = 0.45f)
-                            )
+                            color = if (speedIndex == 1) Color(0xFF25272B).copy(alpha = 0.7f) else ext.successContainer,
                         ) {
                             Text(
                                 text = speedLabels[speedIndex],
@@ -1237,7 +1225,7 @@ fun BeforeAfterVideoDialog(
     MediaViewerDialog(fullscreen, { if (fullscreen) fullscreen = false else onDismiss() }) { safeInsets ->
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = if (fullscreen) Color.Black else Color(0xFF071014),
+            color = if (fullscreen) Color.Black else Color(0xFF0E0F11),
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             Column(
@@ -1251,7 +1239,7 @@ fun BeforeAfterVideoDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        FrostedIconButton(
+                        RoundIconButton(
                             icon = Icons.Default.Close,
                             contentDescription = "Close comparison",
                             onClick = onDismiss
@@ -1355,7 +1343,7 @@ fun BeforeAfterVideoDialog(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(
+                                SoftButton(
                                     onClick = {
                                         onDiscardOutput?.invoke()
                                         onDismiss()
@@ -1426,7 +1414,7 @@ private fun VideoComparisonTab(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) ext.successContainer else ext.panelMid,
+        color = if (selected) ext.successContainer else ext.panel,
         border = if (selected) BorderStroke(1.dp, ext.success.copy(alpha = 0.55f)) else null,
         modifier = modifier
     ) {
@@ -1485,8 +1473,7 @@ private fun ZoomablePhotoStage(
                     offset = Offset.Zero
                 },
                 shape = CircleShape,
-                color = CleanSpaceTheme.extended.panelMid.copy(alpha = 0.85f),
-                border = BorderStroke(1.dp, CleanSpaceTheme.extended.glassBorderBright),
+                color = CleanSpaceTheme.extended.panel.copy(alpha = 0.85f),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(14.dp)
@@ -1518,8 +1505,7 @@ fun AlwaysVisibleMetadataStrip(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = ext.panelMid.copy(alpha = 0.78f),
-        border = BorderStroke(1.dp, ext.glassBorder),
+        color = ext.panel.copy(alpha = 0.78f),
         modifier = modifier
     ) {
         FlowRow(
@@ -1533,7 +1519,7 @@ fun AlwaysVisibleMetadataStrip(
                 MetadataBadgeItem(
                     icon = Icons.Outlined.CalendarToday,
                     text = Formatters.formatDateTime(metadata.dateMillis),
-                    tint = ext.teal
+                    tint = ext.neutral
                 )
             }
             if (hasFolder) {
@@ -1609,7 +1595,6 @@ private fun FullscreenMetadataOverlay(
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = Color.Black.copy(alpha = 0.62f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
         modifier = modifier
     ) {
         Row(
@@ -1620,7 +1605,7 @@ private fun FullscreenMetadataOverlay(
             Icon(
                 imageVector = if (metadata.gpsLabel != null) Icons.Outlined.LocationOn else Icons.Outlined.CalendarToday,
                 contentDescription = null,
-                tint = CleanSpaceTheme.extended.teal,
+                tint = CleanSpaceTheme.extended.neutral,
                 modifier = Modifier.size(13.dp)
             )
             Text(

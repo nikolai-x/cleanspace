@@ -19,6 +19,7 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.CompressedVideoRecord
 import com.cleanspace.app.ui.components.CalmBackdrop
 import com.cleanspace.app.ui.components.SelectionBar
+import com.cleanspace.app.ui.components.glassSource
 import com.cleanspace.app.ui.screens.BiggestAppsScreen
 import com.cleanspace.app.ui.screens.BrowseMediaScreen
 import com.cleanspace.app.ui.screens.CardListScreen
@@ -155,7 +156,10 @@ class ScreenPicturesTest {
         val view = activity.window.decorView
         assertTrue(name, view.width > 0 && view.height > 0)
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(bitmap))
+        var copied = -1
+        android.view.PixelCopy.request(activity.window, bitmap, { copied = it }, android.os.Handler(Looper.getMainLooper()))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("$name could not be copied: $copied", copied == android.view.PixelCopy.SUCCESS)
         File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         controller.pause().stop().destroy()
     }
@@ -205,8 +209,11 @@ class ScreenPicturesTest {
     private fun files() = draw("04_files") { Browse(MediaType.FILE) }
     private fun selection() = draw("05_selection") {
         val selected = items.take(3)
-        Browse(MediaType.VIDEO, state.copy(selectedForRemoval = selected.map { it.id }.toSet()))
-        Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { SelectionBar(selected, null, {}, {}, {}, {}, {}) }
+        val backdrop = com.cleanspace.app.ui.components.rememberGlassBackdrop()
+        Box(Modifier.fillMaxSize().glassSource(backdrop)) {
+            Browse(MediaType.VIDEO, state.copy(selectedForRemoval = selected.map { it.id }.toSet()))
+        }
+        Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { SelectionBar(selected, null, {}, {}, {}, {}, {}, backdrop) }
     }
     private fun folders() = draw("06_folders") { FoldersScreen(null, state, {}, {}, {}, {}) }
     private fun appFiles() = draw("07_app_files") { BiggestAppsScreen(state, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {}, {}) }

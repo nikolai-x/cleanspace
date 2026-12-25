@@ -38,31 +38,23 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Compress
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ZoomIn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import com.cleanspace.app.ui.components.PillChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.cleanspace.app.ui.components.SoftButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -81,7 +73,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.cleanspace.app.ui.CleanSpaceUiState
-import com.cleanspace.app.ui.CompressionJobStatus
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CompressVideoButton
 import com.cleanspace.app.ui.components.CleanCard
@@ -92,6 +83,8 @@ import com.cleanspace.app.ui.components.FileTypeIconTile
 import com.cleanspace.app.ui.components.MediaPreviewDialog
 import com.cleanspace.app.ui.components.ShrinkVideoDialog
 import com.cleanspace.app.ui.components.calmTopAppBarColors
+import com.cleanspace.app.ui.components.LocalGlassBarHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.DecisionState
 import com.cleanspace.core.model.MediaItem
@@ -349,7 +342,7 @@ fun BrowseMediaScreen(
                     onValueChange = { searchQuery = it },
                     placeholder = { Text("Search filename or folder (e.g. WhatsApp, DCIM)…") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -372,7 +365,7 @@ fun BrowseMediaScreen(
                 ).forEach { (type, label) ->
                     val count = countsByType[type] ?: 0
                     if (type == null || count > 0) {
-                        FilterChip(
+                        PillChip(
                             selected = selectedType == type,
                             onClick = {
                                 selectedType = type
@@ -396,7 +389,7 @@ fun BrowseMediaScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
+                    PillChip(
                         selected = true,
                         onClick = { activeFolderFilter = null },
                         label = { Text("Folder: ${loc.title}  ×") }
@@ -429,7 +422,7 @@ fun BrowseMediaScreen(
                     )
                 }
                 availableSubFilters.forEach { sf ->
-                    FilterChip(
+                    PillChip(
                         selected = subFilter == sf,
                         onClick = {
                             subFilter = sf
@@ -480,7 +473,7 @@ fun BrowseMediaScreen(
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (gridMode && selectedType != MediaType.FILE) 3.dp else 8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     item(key = "browse_bar") {
@@ -513,7 +506,7 @@ fun BrowseMediaScreen(
                         items(rows, key = { r -> "brow_${r.first().id}" }) { rowItems ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 rowItems.forEach { item ->
                                     val isSelected = item.id in state.selectedForRemoval
@@ -535,11 +528,11 @@ fun BrowseMediaScreen(
                         items(sectionItems, key = { it.id }) { item ->
                             val isSelected = item.id in state.selectedForRemoval
                             CleanCard(
-                                containerColor = if (isSelected) ext.dangerContainer.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                                borderColor = if (isSelected) ext.danger.copy(alpha = 0.6f) else ext.cardBorder,
+                                containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                borderColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(16.dp))
                                     .combinedClickable(
                                         onClick = { onToggleSelect(item.id) },
                                         onLongClick = { selectByLongPress(item) }
@@ -621,9 +614,9 @@ fun BrowseMediaScreen(
                                         }
                                         val activeJob = state.compressionJobForItem(item.id)
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                            OutlinedButton(
+                                            SoftButton(
                                                 onClick = { previewItem = item },
-                                                shape = RoundedCornerShape(12.dp),
+                                                shape = CircleShape,
                                                 modifier = Modifier.weight(1f)
                                             ) {
                                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -651,9 +644,9 @@ fun BrowseMediaScreen(
 
                     if (filteredItems.size > displayed.size) {
                         item(key = "load_more") {
-                            OutlinedButton(
+                            SoftButton(
                                 onClick = { visibleLimit += 150 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = CircleShape,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Load more (${filteredItems.size - displayed.size} remaining)")
@@ -661,7 +654,7 @@ fun BrowseMediaScreen(
                         }
                     }
 
-                    item { Spacer(Modifier.height(92.dp)) }
+                    item { Spacer(Modifier.height(24.dp + LocalGlassBarHeight.current).navigationBarsPadding()) }
                 }
             }
         }
@@ -707,12 +700,12 @@ private fun BrowseGridTile(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .border(
                 width = if (isSelected) 2.5.dp else 1.dp,
-                color = if (isSelected) ext.danger else ext.cardBorder,
-                shape = RoundedCornerShape(14.dp)
+                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                shape = RoundedCornerShape(6.dp)
             )
             .combinedClickable(onClick = onToggleSelect, onLongClick = onLongPress)
     ) {
@@ -799,12 +792,12 @@ private fun BrowseGridTile(
                 .padding(6.dp)
                 .size(24.dp)
                 .clip(CircleShape)
-                .background(if (isSelected) ext.danger else Color.Black.copy(alpha = 0.35f))
+                .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.35f))
                 .border(1.5.dp, Color.White, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (isSelected) {
-                Icon(Icons.Default.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(15.dp))
+                Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
             }
         }
     }

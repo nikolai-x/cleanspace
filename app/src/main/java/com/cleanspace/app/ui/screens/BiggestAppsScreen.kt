@@ -6,10 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,36 +31,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.CleaningServices
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import com.cleanspace.app.ui.components.PillChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.cleanspace.app.ui.components.SoftButton
+import com.cleanspace.app.ui.components.softButtonColors
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,12 +74,9 @@ import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.EmptyStateView
-import com.cleanspace.app.ui.components.calmFilterChipBorder
-import com.cleanspace.app.ui.components.calmFilterChipColors
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.AppUsageInfo
-import com.cleanspace.core.model.MediaItem
 
 private enum class AppSortMode(val label: String) {
     TOTAL_SIZE("Largest"),
@@ -269,20 +257,16 @@ fun BiggestAppsScreen(
                     }
                     if (show) {
                         val label = if (mode == AppFilterMode.KEPT) "Kept (${keptSet.size})" else mode.label
-                        FilterChip(
+                        PillChip(
                             selected = filterMode == mode,
                             onClick = { filterMode = if (filterMode == mode && mode != AppFilterMode.TO_REVIEW) AppFilterMode.TO_REVIEW else mode },
-                            colors = calmFilterChipColors(),
-                            border = calmFilterChipBorder(filterMode == mode),
                             label = { Text(label) }
                         )
                     }
                 }
-                FilterChip(
+                PillChip(
                     selected = includeSystemApps,
                     onClick = { includeSystemApps = !includeSystemApps },
-                    colors = calmFilterChipColors(),
-                    border = calmFilterChipBorder(includeSystemApps),
                     label = { Text("System apps") }
                 )
             }
@@ -297,7 +281,6 @@ fun BiggestAppsScreen(
                     item(key = "usage_access_banner") {
                         CleanCard(
                             containerColor = ext.warningContainer.copy(alpha = 0.55f),
-                            borderColor = ext.warning.copy(alpha = 0.4f)
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
@@ -321,7 +304,7 @@ fun BiggestAppsScreen(
                                 )
                                 Button(
                                     onClick = onRequestUsageAccess,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = CircleShape,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text("Grant Usage Access")
@@ -355,7 +338,7 @@ fun BiggestAppsScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        OutlinedButton(
+                                        SoftButton(
                                             onClick = onOpenOwnAppInfo,
                                             shape = RoundedCornerShape(10.dp),
                                             modifier = Modifier.fillMaxWidth()
@@ -446,7 +429,7 @@ fun BiggestAppsScreen(
                                     filterMode = AppFilterMode.ALL
                                     searchQuery = ""
                                     onRefresh()
-                                }, shape = RoundedCornerShape(12.dp)) {
+                                }, shape = CircleShape) {
                                     Text("Reset & Refresh")
                                 }
                             }
@@ -478,8 +461,8 @@ private fun AppFilesTabs(showInstalledApps: Boolean, onChange: (Boolean) -> Unit
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        FilterChip(selected = !showInstalledApps, onClick = { onChange(false) }, label = { Text("Saved files") })
-        FilterChip(selected = showInstalledApps, onClick = { onChange(true) }, label = { Text("Installed apps") })
+        PillChip(selected = !showInstalledApps, onClick = { onChange(false) }, label = { Text("Saved files") })
+        PillChip(selected = showInstalledApps, onClick = { onChange(true) }, label = { Text("Installed apps") })
     }
 }
 
@@ -609,7 +592,7 @@ private fun AppStorageCard(
                             Box(Modifier.weight(appFrac).fillMaxHeight().background(ext.blue))
                         }
                         if (dataFrac > 0.01f) {
-                            Box(Modifier.weight(dataFrac).fillMaxHeight().background(ext.purple))
+                            Box(Modifier.weight(dataFrac).fillMaxHeight().background(ext.neutral))
                         }
                         if (cacheFrac > 0.01f) {
                             Box(Modifier.weight(cacheFrac).fillMaxHeight().background(ext.warning))
@@ -621,7 +604,7 @@ private fun AppStorageCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         BreakdownDot("App ${Formatters.formatBytes(app.appBytes)}", ext.blue)
-                        BreakdownDot("Data ${Formatters.formatBytes(app.dataBytes)}", ext.purple)
+                        BreakdownDot("Data ${Formatters.formatBytes(app.dataBytes)}", ext.neutral)
                         BreakdownDot("Cache ${Formatters.formatBytes(app.cacheBytes)}", ext.warning)
                     }
                 }
@@ -660,15 +643,11 @@ private fun AppStorageCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
+                SoftButton(
                     onClick = onToggleKeep,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
+                    shape = CircleShape,
+                    colors = softButtonColors(
                         contentColor = if (isKept) ext.success else MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isKept) ext.success.copy(alpha = 0.6f) else ext.glassBorder
                     ),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                 ) {
@@ -681,9 +660,9 @@ private fun AppStorageCard(
                     Text(if (isKept) "Kept" else "Keep", maxLines = 1)
                 }
 
-                OutlinedButton(
+                SoftButton(
                     onClick = { showStorageWarning = true },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
@@ -692,10 +671,10 @@ private fun AppStorageCard(
                 }
 
                 if (!app.isSystemApp) {
-                    OutlinedButton(
+                    SoftButton(
                         onClick = onUninstall,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.danger),
+                        shape = CircleShape,
+                        colors = softButtonColors(contentColor = ext.danger),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Text("Uninstall", maxLines = 1)

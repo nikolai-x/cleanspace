@@ -4,11 +4,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -38,16 +37,16 @@ fun CompressVideoButton(
     val estimate = remember(item.id, item.sizeBytes) {
         VideoCompressionEstimator.estimate(item, VideoCompressionEstimator.recommendedTarget(item))
     }
-    OutlinedButton(
+    SoftButton(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
+        shape = CircleShape,
         contentPadding = contentPadding,
         modifier = modifier
     ) {
         Icon(
             Icons.Default.Compress,
             contentDescription = null,
-            tint = if (job != null) ext.purple else ext.success,
+            tint = if (job != null) ext.neutral else ext.success,
             modifier = Modifier.size(17.dp)
         )
         Spacer(Modifier.width(4.dp))

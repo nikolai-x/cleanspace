@@ -1,5 +1,6 @@
 package com.cleanspace.app.ui.components
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -89,7 +90,7 @@ fun ShrinkVideoDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = ext.panelMid,
+        containerColor = ext.panel,
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurface,
         title = {
@@ -159,7 +160,7 @@ fun ShrinkVideoDialog(
             Button(
                 onClick = { onConfirmShrink(chosen) },
                 enabled = !checkingMetadata,
-                shape = RoundedCornerShape(12.dp)
+                shape = CircleShape
             ) {
                 val verb = if (isQueueBusy) "Add to queue" else "Shrink"
                 Text(
@@ -198,7 +199,7 @@ private fun ShrinkOptionCard(
         },
         border = BorderStroke(
             width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else ext.cardBorder
+            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -306,7 +307,6 @@ fun CompressionSavingsBanner(
 
     CleanCard(
         containerColor = ext.successContainer.copy(alpha = 0.55f),
-        borderColor = ext.success.copy(alpha = 0.35f),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(

@@ -73,7 +73,11 @@ import com.cleanspace.app.ui.AppScreen
 import com.cleanspace.app.ui.CleanSpaceViewModel
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.UiEvent
+import androidx.compose.runtime.CompositionLocalProvider
 import com.cleanspace.app.ui.components.CalmBackdrop
+import com.cleanspace.app.ui.components.LocalGlassBarHeight
+import com.cleanspace.app.ui.components.glassSource
+import com.cleanspace.app.ui.components.rememberGlassBackdrop
 import com.cleanspace.app.ui.screens.ApplyConfirmationSheet
 import com.cleanspace.app.ui.screens.BiggestAppsScreen
 import com.cleanspace.app.ui.screens.BrowseMediaScreen
@@ -302,6 +306,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Photo lists run on behind the glass selection bar; other screens end above it.
+                val listRunsUnderBar = currentRoute?.substringBefore('/') in setOf("browse", "card", "month")
+                val backdrop = rememberGlassBackdrop()
                 Box(modifier = Modifier.fillMaxSize()) {
                     CalmBackdrop()
                     if (state.settingsLoaded) {
@@ -338,15 +345,19 @@ class MainActivity : ComponentActivity() {
                                         items.forEach { viewModel.setDecision(it, com.cleanspace.core.model.DecisionState.PROTECTED) }
                                         viewModel.deselectAll(items.map { it.id })
                                     },
-                                    onClear = viewModel::clearSelection
+                                    onClear = viewModel::clearSelection,
+                                    backdrop = backdrop
                                 )
                             }
                         }
                     ) { outerPadding ->
-                        Box(
+                        CompositionLocalProvider(
+                            LocalGlassBarHeight provides if (listRunsUnderBar) outerPadding.calculateBottomPadding() else 0.dp
+                        ) { Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(outerPadding)
+                                .glassSource(backdrop)
+                                .then(if (listRunsUnderBar) Modifier else Modifier.padding(outerPadding))
                         ) {
                             if (showingInitialSetup) {
                                 SetupScreen(
@@ -708,7 +719,7 @@ class MainActivity : ComponentActivity() {
                                     onConfirmMoveToTrash = { viewModel.applySelectedToTrash() }
                                 )
                             }
-                        }
+                        } }
                     }
                     }
                 }

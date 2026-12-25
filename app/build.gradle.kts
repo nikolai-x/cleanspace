@@ -78,6 +78,8 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // Draw the way a phone does, blur included.
+        unitTests.all { it.systemProperty("robolectric.pixelCopyRenderMode", "hardware") }
     }
 
     buildFeatures {

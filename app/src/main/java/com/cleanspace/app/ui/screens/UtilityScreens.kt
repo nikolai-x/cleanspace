@@ -1,18 +1,13 @@
 package com.cleanspace.app.ui.screens
 
 import android.net.Uri
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,45 +23,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import com.cleanspace.app.ui.components.PillChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
+import com.cleanspace.app.ui.components.SoftButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,7 +56,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -94,13 +74,10 @@ import com.cleanspace.app.ui.components.FileTypeIconTile
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.BatchStatus
-import com.cleanspace.core.model.CloudTestOutcome
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.model.Sensitivity
-import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.PreventClutterDefaults
-import com.cleanspace.core.rules.VideoCompressionEstimator
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -123,7 +100,7 @@ fun ApplyConfirmationSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = ext.panelMid,
+        containerColor = ext.panel,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
@@ -170,7 +147,7 @@ fun ApplyConfirmationSheet(
                 ) {
                         items(selectedItems, key = { "rev_${it.id}" }) { item ->
                             CleanCard(
-                                containerColor = Color(0xFF102026).copy(alpha = 0.9f),
+                                containerColor = Color(0xFF25272B).copy(alpha = 0.9f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Box(modifier = Modifier.padding(10.dp)) {
@@ -187,7 +164,6 @@ fun ApplyConfirmationSheet(
             state.cloudTrashNotice?.let { notice ->
                 CleanCard(
                     containerColor = ext.warningContainer.copy(alpha = 0.55f),
-                    borderColor = ext.warning.copy(alpha = 0.35f)
                 ) {
                     Text(notice, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
                 }
@@ -200,9 +176,9 @@ fun ApplyConfirmationSheet(
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
+                SoftButton(
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier.weight(0.85f).heightIn(min = 48.dp)
                 ) {
                     Text("Back")
@@ -211,10 +187,10 @@ fun ApplyConfirmationSheet(
                     onClick = onConfirmMoveToTrash,
                     enabled = selectedItems.isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFA94D58),
-                        contentColor = Color(0xFFFFF5F6)
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier.weight(1.3f).heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -342,9 +318,9 @@ fun TrashScreen(
                     }
                     if (active.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(
+                            SoftButton(
                                 onClick = { onRestoreEntries(active.map { it.id }) },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = CircleShape,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -353,8 +329,8 @@ fun TrashScreen(
                                 Text("Restore all")
                             }
                             Button(
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFA94D58), contentColor = Color(0xFFFFF5F6)),
-                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White),
+                                shape = CircleShape,
                                 onClick = { confirmEmptyIds = active.map { it.id } },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f)
@@ -436,7 +412,7 @@ fun TrashScreen(
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFA94D58), contentColor = Color(0xFFFFF5F6)),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White),
                     onClick = {
                         onEmptyEntries(ids)
                         confirmEmptyIds = null
@@ -621,7 +597,7 @@ fun SettingsScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Sensitivity.entries.forEach { s ->
-                            FilterChip(
+                            PillChip(
                                 selected = state.settings.sensitivity == s,
                                 onClick = { onSetSensitivity(s) },
                                 label = { Text(s.name.lowercase().replaceFirstChar { it.uppercase() }) }
@@ -652,7 +628,7 @@ fun SettingsScreen(
                         )
                     }
 
-                    HorizontalDivider(color = ext.cardBorder)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -673,7 +649,7 @@ fun SettingsScreen(
                         )
                     }
 
-                    HorizontalDivider(color = ext.cardBorder)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -700,16 +676,16 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Your keep and skip choices", style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
+                        SoftButton(
                             onClick = onExportDecisions,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CircleShape,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Save to file")
                         }
-                        OutlinedButton(
+                        SoftButton(
                             onClick = onImportDecisions,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CircleShape,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Load from file")
@@ -721,16 +697,16 @@ fun SettingsScreen(
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Help", style = MaterialTheme.typography.titleMedium)
-                    OutlinedButton(
+                    SoftButton(
                         onClick = onOpenSetup,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Permissions and cloud backup")
                     }
-                    OutlinedButton(
+                    SoftButton(
                         onClick = onOpenCrashLog,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Problem log")

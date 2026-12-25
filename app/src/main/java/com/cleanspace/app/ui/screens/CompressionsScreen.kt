@@ -1,7 +1,6 @@
 package com.cleanspace.app.ui.screens
 
 import android.net.Uri
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -40,7 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.cleanspace.app.ui.components.SoftButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,8 +68,7 @@ import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.ComparisonAction
 import com.cleanspace.app.ui.components.EmptyStateView
-import com.cleanspace.app.ui.components.GradientActionButton
-import com.cleanspace.app.ui.components.LuminousPanel
+import com.cleanspace.app.ui.components.PrimaryActionButton
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.DecisionState
@@ -168,7 +164,7 @@ fun CompressionsScreen(
                     title = "No compressions yet",
                     subtitle = "Open Large Videos or Browse Videos and tap Shrink on any video — you can queue multiple videos at once and watch progress here.",
                     action = {
-                        GradientActionButton(
+                        PrimaryActionButton(
                             text = "Browse large videos",
                             leadingIcon = Icons.Outlined.Movie,
                             onClick = onOpenLargeVideos,
@@ -190,7 +186,7 @@ fun CompressionsScreen(
         ) {
             // Summary panel
             item(key = "compression_summary") {
-                LuminousPanel(modifier = Modifier.fillMaxWidth()) {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -226,7 +222,7 @@ fun CompressionsScreen(
                             SummaryPill(
                                 label = "Will save about",
                                 value = Formatters.formatBytes(estQueuedBytes),
-                                accent = ext.purple,
+                                accent = ext.neutral,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -308,7 +304,7 @@ fun CompressionsScreen(
                     item(key = "keep_all") {
                         Button(
                             onClick = { confirmKeepAll = true },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CircleShape,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Text("Keep all ${keepableIds.size} smaller copies")
@@ -425,8 +421,7 @@ private fun SummaryPill(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF0D1B20).copy(alpha = 0.68f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        color = Color(0xFF25272B).copy(alpha = 0.68f),
         modifier = modifier
     ) {
         Column(
@@ -460,8 +455,7 @@ private fun ActiveCompressionCard(
     val pct = (job.progress * 100f).toInt().coerceIn(0, 100)
 
     CleanCard(
-        containerColor = ext.panelTop.copy(alpha = 0.92f),
-        borderColor = ext.success.copy(alpha = 0.50f),
+        containerColor = ext.panel.copy(alpha = 0.92f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -535,7 +529,7 @@ private fun ActiveCompressionCard(
                     .height(6.dp)
                     .clip(RoundedCornerShape(999.dp)),
                 color = ext.success,
-                trackColor = Color(0xFF213C37),
+                trackColor = Color(0xFF33363B),
                 strokeCap = StrokeCap.Round
             )
 
@@ -550,7 +544,7 @@ private fun ActiveCompressionCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedButton(
+                SoftButton(
                     onClick = onCancel,
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -649,7 +643,6 @@ private fun FailedCompressionCard(
     val ext = CleanSpaceTheme.extended
     CleanCard(
         containerColor = ext.warningContainer.copy(alpha = 0.65f),
-        borderColor = ext.warning.copy(alpha = 0.40f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -697,7 +690,7 @@ private fun CompressedHistoryCard(
     CleanCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onPlay)
     ) {
         Row(
@@ -771,8 +764,8 @@ private fun CompressedHistoryCard(
                     )
                     CompactTag(
                         text = status ?: "Before / After",
-                        containerColor = ext.purpleContainer,
-                        contentColor = ext.purple
+                        containerColor = ext.neutralContainer,
+                        contentColor = ext.neutral
                     )
                 }
             }

@@ -1,6 +1,5 @@
 package com.cleanspace.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -24,7 +24,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,7 +57,8 @@ fun SelectionBar(
     onCompress: (List<Pair<List<MediaItem>, ShrinkTarget?>>) -> Unit,
     onShowList: () -> Unit,
     onProtect: (List<MediaItem>) -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    backdrop: GlassBackdrop
 ) {
     val ext = CleanSpaceTheme.extended
     val videos = remember(selected) { selected.filter { it.type == MediaType.VIDEO } }
@@ -99,10 +99,9 @@ fun SelectionBar(
     }
 
     Surface(
-        color = ext.panelMid,
-        border = BorderStroke(1.dp, ext.glassBorderBright),
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        shadowElevation = 12.dp
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.glass(backdrop, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
     ) {
         Column(
             modifier = Modifier
@@ -134,9 +133,9 @@ fun SelectionBar(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val tight = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                 if (videos.isNotEmpty()) {
-                    OutlinedButton(
+                    SoftButton(
                         onClick = { compressing = videos },
-                        shape = RoundedCornerShape(16.dp),
+                        shape = CircleShape,
                         contentPadding = tight,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
@@ -151,8 +150,8 @@ fun SelectionBar(
                     onClick = {
                         if (selected.size > TRASH_WITHOUT_ASKING || trashNotice != null) confirmTrash = true else onMoveToTrash()
                     },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFA94D58), contentColor = Color(0xFFFFF5F6)),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White),
                     contentPadding = tight,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) {

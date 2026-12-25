@@ -2,7 +2,6 @@ package com.cleanspace.app.ui
 
 import android.Manifest
 import android.app.Application
-import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -29,7 +28,6 @@ import com.cleanspace.core.model.DecisionState
 import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.MediaType
-import com.cleanspace.core.model.MonthSummary
 import com.cleanspace.core.model.Sensitivity
 import com.cleanspace.core.model.TrashEntry
 import com.cleanspace.core.model.reviewViewType
@@ -38,7 +36,6 @@ import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.AnalysisSnapshot
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.DetectionEngine
-import com.cleanspace.core.rules.VideoCompressionEstimator
 import com.cleanspace.core.safety.SafetyEngine
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
 import com.cleanspace.platform.apps.AndroidAppStats

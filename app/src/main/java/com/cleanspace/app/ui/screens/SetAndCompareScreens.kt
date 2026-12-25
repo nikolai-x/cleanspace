@@ -9,7 +9,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +35,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -68,7 +68,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.cleanspace.app.ui.components.SoftButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -473,8 +473,8 @@ fun SetReviewScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(210.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0xFF0E1412))
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF17181B))
                                 .clickable { previewModalGroupAndItem = group.id to sampleItem },
                             contentAlignment = Alignment.Center
                         ) {
@@ -576,7 +576,6 @@ fun SetReviewScreen(
                     if (crossFolder) {
                         CleanCard(
                             containerColor = ext.warningContainer.copy(alpha = 0.52f),
-                            borderColor = ext.warning.copy(alpha = 0.45f)
                         ) {
                             Text(
                                 text = "Copies live in different folders — all start as Keep so nothing is deleted unless you choose it.",
@@ -607,12 +606,6 @@ fun SetReviewScreen(
                             val (locIcon, locAccent, locContainer) = locationVisualFor(loc.category)
 
                             CleanCard(
-                                containerColor = if (isRemoved) {
-                                    ext.dangerContainer.copy(alpha = 0.36f)
-                                } else {
-                                    ext.successContainer.copy(alpha = 0.32f)
-                                },
-                                borderColor = if (isRemoved) ext.danger.copy(alpha = 0.55f) else ext.success.copy(alpha = 0.55f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
@@ -696,14 +689,14 @@ fun SetReviewScreen(
                                             Icon(
                                                 imageVector = if (isRemoved) Icons.Default.Close else Icons.Default.Check,
                                                 contentDescription = null,
-                                                tint = Color(0xFF14242A),
+                                                tint = Color(0xFF0E0F11),
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Text(
                                                 text = if (isRemoved) "Remove" else "Keep",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF14242A)
+                                                color = Color(0xFF0E0F11)
                                             )
                                         }
                                     }
@@ -717,7 +710,6 @@ fun SetReviewScreen(
                         if (nextBiggerCard != null) {
                             CleanCard(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -775,7 +767,7 @@ fun SetReviewScreen(
                                 advanceAfterConfirm(group.id)
                             },
                             enabled = canConfirm,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CircleShape,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Text(
@@ -818,8 +810,7 @@ fun SetReviewScreen(
                         Surface(
                             onClick = onOpenVideoSets,
                             shape = RoundedCornerShape(12.dp),
-                            color = ext.purpleContainer.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, ext.purple.copy(alpha = 0.4f)),
+                            color = ext.neutralContainer.copy(alpha = 0.65f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -838,7 +829,7 @@ fun SetReviewScreen(
                                 Text(
                                     "Review videos →",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = ext.purple,
+                                    color = ext.neutral,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -859,8 +850,8 @@ fun SetReviewScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xFF0E1412))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF17181B))
                             .clickable(enabled = focusedItem != null) {
                                 focusedItem?.let { previewModalGroupAndItem = group.id to it }
                             },
@@ -922,14 +913,14 @@ fun SetReviewScreen(
                                     Icon(
                                         if (isFocusedRemoved) Icons.Default.Close else Icons.Default.Check,
                                         contentDescription = null,
-                                        tint = Color(0xFF14242A),
+                                        tint = Color(0xFF0E0F11),
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         if (isFocusedRemoved) "Remove" else "Keep",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF14242A)
+                                        color = Color(0xFF0E0F11)
                                     )
                                 }
                             }
@@ -948,7 +939,7 @@ fun SetReviewScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFF0C36A), modifier = Modifier.size(14.dp))
                                     Text("Recommended", style = MaterialTheme.typography.labelSmall, color = Color.White)
                                 }
                             }
@@ -1020,7 +1011,7 @@ fun SetReviewScreen(
                                         color = when {
                                             isFocused -> MaterialTheme.colorScheme.primary
                                             isRemoved -> ext.danger
-                                            else -> ext.cardBorder
+                                            else -> Color.Transparent
                                         },
                                         shape = shape
                                     )
@@ -1051,7 +1042,7 @@ fun SetReviewScreen(
                                     Icon(
                                         Icons.Default.Star,
                                         contentDescription = "Recommended",
-                                        tint = Color(0xFFFBBF24),
+                                        tint = Color(0xFFF0C36A),
                                         modifier = Modifier.align(Alignment.TopStart).padding(3.dp).size(12.dp)
                                     )
                                 }
@@ -1076,7 +1067,6 @@ fun SetReviewScreen(
                         if (nextBiggerCard != null) {
                             CleanCard(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -1129,9 +1119,9 @@ fun SetReviewScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(
+                            SoftButton(
                                 onClick = { onOpenCompare(card, group) },
-                                shape = RoundedCornerShape(14.dp),
+                                shape = CircleShape,
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.Compare, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1144,7 +1134,7 @@ fun SetReviewScreen(
                                     advanceAfterConfirm(group.id)
                                 },
                                 enabled = canConfirm,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = CircleShape,
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 Text("Confirm")
@@ -1237,7 +1227,6 @@ private fun SetVideoShrinkPill(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
         color = Color.Black.copy(alpha = 0.68f),
-        border = BorderStroke(1.dp, ext.glassBorderBright),
         modifier = modifier
     ) {
         Row(
@@ -1248,7 +1237,7 @@ private fun SetVideoShrinkPill(
             Icon(
                 imageVector = if (hasCompressedCopy && activeJob == null) Icons.Default.Compare else Icons.Default.Compress,
                 contentDescription = label,
-                tint = ext.teal,
+                tint = ext.neutral,
                 modifier = Modifier.size(14.dp)
             )
             Text(
@@ -1289,8 +1278,7 @@ private fun SecondarySetVideoShrinkStrip(
         Surface(
             onClick = onShrink,
             shape = RoundedCornerShape(12.dp),
-            color = ext.glassSurface.copy(alpha = 0.72f),
-            border = BorderStroke(1.dp, ext.glassBorder),
+            color = ext.panel.copy(alpha = 0.72f),
             modifier = Modifier.weight(1.3f)
         ) {
             Row(
@@ -1303,7 +1291,7 @@ private fun SecondarySetVideoShrinkStrip(
                 Icon(
                     imageVector = if (hasCompressedCopy && activeJob == null) Icons.Default.Compare else Icons.Default.Compress,
                     contentDescription = null,
-                    tint = ext.teal,
+                    tint = ext.neutral,
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(Modifier.width(6.dp))
@@ -1320,8 +1308,7 @@ private fun SecondarySetVideoShrinkStrip(
         Surface(
             onClick = onTrim,
             shape = RoundedCornerShape(12.dp),
-            color = ext.glassSurface.copy(alpha = 0.72f),
-            border = BorderStroke(1.dp, ext.glassBorder),
+            color = ext.panel.copy(alpha = 0.72f),
             modifier = Modifier.weight(0.7f)
         ) {
             Row(
@@ -1334,7 +1321,7 @@ private fun SecondarySetVideoShrinkStrip(
                 Icon(
                     imageVector = Icons.Outlined.ContentCut,
                     contentDescription = null,
-                    tint = ext.teal,
+                    tint = ext.neutral,
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(Modifier.width(5.dp))
@@ -1355,12 +1342,12 @@ private fun locationVisualFor(category: LocationCategory): Triple<ImageVector, C
     val ext = CleanSpaceTheme.extended
     return when (category) {
         LocationCategory.CAMERA -> Triple(Icons.Outlined.CameraAlt, ext.success, ext.successContainer)
-        LocationCategory.WHATSAPP -> Triple(Icons.Outlined.Forum, ext.teal, ext.tealContainer)
+        LocationCategory.WHATSAPP -> Triple(Icons.Outlined.Forum, ext.neutral, ext.neutralContainer)
         LocationCategory.TELEGRAM -> Triple(Icons.AutoMirrored.Outlined.Send, ext.blue, ext.blueContainer)
-        LocationCategory.DOWNLOADS -> Triple(Icons.Outlined.Download, ext.purple, ext.purpleContainer)
-        LocationCategory.SCREENSHOTS -> Triple(Icons.Outlined.Screenshot, ext.cyan, ext.cyanContainer)
+        LocationCategory.DOWNLOADS -> Triple(Icons.Outlined.Download, ext.neutral, ext.neutralContainer)
+        LocationCategory.SCREENSHOTS -> Triple(Icons.Outlined.Screenshot, ext.neutral, ext.neutralContainer)
         LocationCategory.SOCIAL -> Triple(Icons.Outlined.PhotoLibrary, ext.warning, ext.warningContainer)
-        LocationCategory.FOLDER -> Triple(Icons.Outlined.Folder, ext.slate, ext.slateContainer)
+        LocationCategory.FOLDER -> Triple(Icons.Outlined.Folder, ext.neutral, ext.neutralContainer)
     }
 }
 
@@ -1503,7 +1490,7 @@ fun CompareScreen(
                             Icon(
                                 if (activePlayingSlot == 2) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = null,
-                                tint = ext.teal,
+                                tint = ext.neutral,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(3.dp))
@@ -1605,9 +1592,9 @@ fun CompareScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    OutlinedButton(
+                    SoftButton(
                         onClick = { keepWinner(keepA = true) },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
@@ -1618,16 +1605,16 @@ fun CompareScreen(
 
                     Button(
                         onClick = ::keepBoth,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.weight(1.05f).heightIn(min = 48.dp)
                     ) {
                         Text("Keep both", maxLines = 1)
                     }
 
-                    OutlinedButton(
+                    SoftButton(
                         onClick = { keepWinner(keepA = false) },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
@@ -1660,8 +1647,7 @@ private fun ComparePane(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF0E1412))
-            .border(1.dp, ext.glassBorder, RoundedCornerShape(16.dp))
+            .background(Color(0xFF17181B))
     ) {
         AnimatedContent(
             targetState = item,
@@ -1701,7 +1687,6 @@ private fun ComparePane(
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = Color.Black.copy(alpha = 0.72f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(8.dp)
@@ -1721,7 +1706,7 @@ private fun ComparePane(
                     Icon(
                         Icons.Default.Star,
                         contentDescription = "Recommended",
-                        tint = Color(0xFFFBBF24),
+                        tint = Color(0xFFF0C36A),
                         modifier = Modifier.size(13.dp)
                     )
                 }
@@ -1879,7 +1864,6 @@ private fun CompareInlineVideoStage(
                 onClick = onTogglePlay,
                 shape = RoundedCornerShape(999.dp),
                 color = Color.Black.copy(alpha = 0.68f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1913,7 +1897,7 @@ private fun CompareInlineVideoStage(
             val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
             LinearProgressIndicator(
                 progress = { progress },
-                color = ext.teal,
+                color = ext.neutral,
                 trackColor = Color.White.copy(alpha = 0.25f),
                 modifier = Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(999.dp))
             )
