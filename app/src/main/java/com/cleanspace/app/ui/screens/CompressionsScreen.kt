@@ -33,6 +33,8 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,6 +90,7 @@ fun CompressionsScreen(
     onDismissFailed: (String) -> Unit,
     onClearHistory: () -> Unit,
     onKeepCompressedCopy: (String) -> Unit,
+    onKeepAllCompressedCopies: (List<String>) -> Unit,
     onRestoreTrashEntry: (String) -> Unit,
     onOpenLargeVideos: () -> Unit
 ) {
@@ -96,8 +99,11 @@ fun CompressionsScreen(
     val queued = state.queuedCompressionJobs
     val failed = state.failedCompressionJobs
     val history = state.compressedHistory
+    // Copies whose original is still there and may be replaced: the same rule as the single "Keep" button.
+    val keepableIds = history.filter { canKeepSmallerCopy(state, it) }.map { it.id }
 
     var compareRecord by remember { mutableStateOf<CompressedVideoRecord?>(null) }
+    var confirmKeepAll by remember { mutableStateOf(false) }
     LaunchedEffect(requestedReviewId, history) {
         val record = history.firstOrNull { it.id == requestedReviewId } ?: return@LaunchedEffect
         compareRecord = record
@@ -290,6 +296,17 @@ fun CompressionsScreen(
                         fontWeight = FontWeight.Bold
                     )
                 }
+                if (keepableIds.size >= 2) {
+                    item(key = "keep_all") {
+                        Button(
+                            onClick = { confirmKeepAll = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Text("Keep all ${keepableIds.size} smaller copies")
+                        }
+                    }
+                }
                 items(history, key = { "h_${it.id}" }) { record ->
                     CompressedHistoryCard(
                         record = record,
@@ -298,6 +315,26 @@ fun CompressionsScreen(
                 }
             }
         }
+    }
+
+    if (confirmKeepAll) {
+        AlertDialog(
+            onDismissRequest = { confirmKeepAll = false },
+            title = { Text("Keep ${keepableIds.size} smaller copies?") },
+            text = {
+                Text(
+                    "Each smaller copy takes its original's place in the gallery, and the originals move to the " +
+                        "30-day trash. Favorites and protected videos are left out. Android may ask you to confirm."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmKeepAll = false
+                    onKeepAllCompressedCopies(keepableIds)
+                }) { Text("Keep all") }
+            },
+            dismissButton = { TextButton(onClick = { confirmKeepAll = false }) { Text("Cancel") } }
+        )
     }
 
     compareRecord?.let { record ->
@@ -701,4 +738,16 @@ private fun CompressedHistoryCard(
             }
         }
     }
+}
+
+/** Whether a compressed copy can replace its original: both exist, nothing is trashed, the original is not kept on purpose. */
+private fun canKeepSmallerCopy(state: CleanSpaceUiState, record: CompressedVideoRecord): Boolean {
+    val outputTrashed = state.activeTrash.any {
+        it.itemId == record.outputItem?.id || (record.outputUri.isNotBlank() && it.uri == record.outputUri)
+    }
+    val originalTrashed = state.activeTrash.any { it.itemId == record.originalItemId }
+    val original = state.allItemsById[record.originalItemId] ?: return false
+    val hasOutput = record.outputUri.isNotBlank() || record.outputPath.isNotBlank()
+    return record.originalItem != null && !outputTrashed && !originalTrashed && !original.isTrashed && hasOutput &&
+        !original.isFavorite && state.decisions[record.originalItemId]?.state != DecisionState.PROTECTED
 }

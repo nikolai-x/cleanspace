@@ -99,6 +99,7 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.CompressionJob
 import com.cleanspace.app.ui.CompressionJobStatus
 import com.cleanspace.app.ui.Formatters
+import com.cleanspace.app.ui.components.CompressVideoButton
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.CompressionQueueBanner
@@ -1067,29 +1068,13 @@ private fun SuggestedItemCard(
                         Spacer(Modifier.width(3.dp))
                         Text("Trim", maxLines = 1)
                     }
-                    OutlinedButton(
+                    CompressVideoButton(
+                        item = item,
+                        job = compressionJob,
                         onClick = onShrink,
-                        shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.weight(1.25f)
-                    ) {
-                        Icon(
-                            Icons.Default.Compress,
-                            contentDescription = null,
-                            tint = if (compressionJob != null) ext.purple else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = when (compressionJob?.status) {
-                                CompressionJobStatus.RUNNING -> "${(compressionJob.progress * 100).toInt()}%"
-                                CompressionJobStatus.QUEUED -> "Queued"
-                                else -> if (quickEst.likelyWorthwhile) "\u2212${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Shrink"
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    )
                 }
             } else if (item.type == MediaType.VIDEO) {
                 OutlinedButton(

@@ -964,6 +964,9 @@ private fun StorageHeroPanel(
                             text = when {
                                 !state.hasAnyScanPermission -> "Grant storage permission to begin"
                                 !state.isLibraryLoaded -> "Restoring your indexed library…"
+                                // Results already found stay the headline; a quick re-scan only adds a note.
+                                state.totalSuggestedCount > 0 && state.isScanning ->
+                                    "${state.totalSuggestedCount} items ready to review · checking for new ones"
                                 state.isScanning -> "Scanning your phone storage…"
                                 state.allItemsById.isEmpty() -> "Tap below to scan your library"
                                 state.totalSuggestedCount > 0 -> "${state.totalSuggestedCount} items ready to review"
@@ -1080,7 +1083,7 @@ private fun StorageHeroPanel(
         // Primary glossy gradient CTA right below hero panel (matches language-app's signature CTA placement!)
         when {
             !state.hasAnyScanPermission || !state.isLibraryLoaded -> Unit
-            state.allItemsById.isEmpty() && !state.isScanning -> {
+            state.allItemsById.isEmpty() && !state.isScanning && state.totalMediaCount == 0 -> {
                 GradientActionButton(
                     text = "Scan phone storage now",
                     leadingIcon = Icons.Outlined.Refresh,

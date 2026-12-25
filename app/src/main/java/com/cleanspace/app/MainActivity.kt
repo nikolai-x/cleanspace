@@ -653,6 +653,7 @@ class MainActivity : ComponentActivity() {
                                             onDismissFailed = viewModel::dismissFailedCompression,
                                             onClearHistory = viewModel::clearCompressionHistory,
                                             onKeepCompressedCopy = viewModel::keepCompressedCopy,
+                                            onKeepAllCompressedCopies = viewModel::keepAllCompressedCopies,
                                             onRestoreTrashEntry = { entryId -> viewModel.restoreTrashEntries(listOf(entryId)) },
                                             onOpenLargeVideos = { viewModel.openCard(CleanupCard.LARGE_VIDEOS) }
                                         )

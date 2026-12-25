@@ -971,7 +971,7 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("View Last Crash Log")
+                        Text("Problem log")
                     }
                 }
             }
@@ -999,7 +999,7 @@ fun CrashLogScreen(
         topBar = {
             TopAppBar(
                 colors = calmTopAppBarColors(),
-                title = { Text("Last Crash Log", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("Problem log", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -1024,7 +1024,7 @@ fun CrashLogScreen(
                 .padding(16.dp)
         ) {
             Text(
-                text = crashLog ?: "No crash recorded.",
+                text = crashLog ?: "No problems recorded.",
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.bodySmall
             )

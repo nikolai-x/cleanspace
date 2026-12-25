@@ -499,6 +499,7 @@ class VideoCompressionWorker(
                         throw cancelled
                     } catch (error: Exception) {
                         Log.w("CleanSpace", "Could not index the exported copy", error)
+                        com.cleanspace.platform.crash.CrashLogStore.recordProblem("Index exported copy", error)
                     }
                 }
             } else {

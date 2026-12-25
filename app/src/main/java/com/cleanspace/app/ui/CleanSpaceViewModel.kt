@@ -102,177 +102,6 @@ sealed interface AppScreen {
     data object CrashLog : AppScreen
 }
 
-sealed interface UiEvent {
-    data class Snackbar(
-        val message: String,
-        val undoBatchId: String? = null,
-        val reviewCompressionId: String? = null
-    ) : UiEvent
-    data class Navigate(
-        val screen: AppScreen,
-        val replaceCurrent: Boolean = false,
-        val popToHomeFirst: Boolean = false
-    ) : UiEvent
-    data object NavigateBack : UiEvent
-    data class LaunchIntentSenders(
-        val senders: List<IntentSender>,
-        val pendingItems: List<MediaItem>,
-        val card: CleanupCard?,
-        val label: String,
-        val isPermanentDelete: Boolean = false,
-        val entryIdsForDelete: List<String> = emptyList()
-    ) : UiEvent
-}
-
-data class ShrinkProgressState(
-    val itemId: String,
-    val displayName: String,
-    val progress: Float
-)
-
-data class PermissionSnapshot(
-    val hasMediaPermission: Boolean = false,
-    val hasPartialMediaOnly: Boolean = false,
-    val hasAllFilesPermission: Boolean = false,
-    val hasManageMediaPermission: Boolean = false,
-    val hasUsagePermission: Boolean = false,
-    val deviceTotalBytes: Long = 0L,
-    val deviceFreeBytes: Long = 0L
-) {
-    val hasAnyScanPermission: Boolean
-        get() = hasMediaPermission || hasPartialMediaOnly || hasAllFilesPermission
-}
-
-data class GuidedProgress(
-    val stepIndex: Int,
-    val totalSteps: Int,
-    val currentCard: CleanupCard,
-    val nextCard: CleanupCard?,
-    val nextCardBytes: Long
-)
-
-data class CleanSpaceUiState(
-    val screen: AppScreen = AppScreen.Home,
-    val settingsLoaded: Boolean = false,
-    val isLibraryLoaded: Boolean = false,
-    val homeTab: Int = 0, // 0 = By type, 1 = By month
-    val isScanning: Boolean = false,
-    val settings: CleanSpaceSettings = CleanSpaceSettings(),
-    val allItemsById: Map<String, MediaItem> = emptyMap(),
-    val decisions: Map<String, Decision> = emptyMap(),
-    val snapshot: AnalysisSnapshot? = null,
-    val selectedForRemoval: Set<String> = emptySet(),
-    val activeTrash: List<TrashEntry> = emptyList(),
-    val batches: List<Batch> = emptyList(),
-    val permanentlyFreedBytes: Long = 0L,
-    val showApplySheet: Boolean = false,
-    val newSinceLastCleanupOnly: Boolean = false,
-    val shrinkProgress: ShrinkProgressState? = null,
-    val compressionQueue: List<CompressionJob> = emptyList(),
-    val compressedHistory: List<CompressedVideoRecord> = emptyList(),
-    val keptAppPackages: Set<String> = emptySet(),
-    val cloudTestPhoto: MediaItem? = null,
-    val cloudTestTrashedBatchId: String? = null,
-    val lastCrashLog: String? = null,
-    val monthSortNewestFirst: Boolean = false,
-    val hasUsagePermission: Boolean = false,
-    val hasMediaPermission: Boolean = false,
-    val hasPartialMediaOnly: Boolean = false,
-    val hasAllFilesPermission: Boolean = false,
-    val hasManageMediaPermission: Boolean = false,
-    val deviceTotalBytes: Long = 0L,
-    val deviceFreeBytes: Long = 0L,
-    val pendingAnalysisCount: Int = 0,
-    val totalMediaCount: Int = 0,
-    val isLoadingApps: Boolean = false,
-    val guidedProgress: GuidedProgress? = null,
-    val lastScanError: String? = null
-) {
-    val hasAnyScanPermission: Boolean
-        get() = hasMediaPermission || hasPartialMediaOnly || hasAllFilesPermission
-
-    val isAnalyzing: Boolean
-        get() = totalMediaCount > 0 && pendingAnalysisCount > 0
-
-    val activeCompressionJob: CompressionJob?
-        get() = compressionQueue.firstOrNull { it.status == CompressionJobStatus.RUNNING }
-
-    val queuedCompressionJobs: List<CompressionJob>
-        get() = compressionQueue.filter { it.status == CompressionJobStatus.QUEUED }
-
-    val failedCompressionJobs: List<CompressionJob>
-        get() = compressionQueue.filter { it.status == CompressionJobStatus.FAILED }
-
-    val totalCompressionReductionBytes: Long
-        get() = compressedHistory.sumOf { it.savedBytes }
-
-    val isCompressingOrQueued: Boolean
-        get() = activeCompressionJob != null || queuedCompressionJobs.isNotEmpty()
-
-    fun compressionJobForItem(itemId: String): CompressionJob? =
-        compressionQueue.firstOrNull {
-            it.item.id == itemId &&
-                (it.status == CompressionJobStatus.RUNNING || it.status == CompressionJobStatus.QUEUED)
-        }
-
-    val analyzedMediaCount: Int
-        get() = (totalMediaCount - pendingAnalysisCount).coerceAtLeast(0)
-
-    val inTrashBytes: Long get() = activeTrash.sumOf { it.sizeBytes }
-    val selectedBytes: Long get() = selectedForRemoval.sumOf { allItemsById[it]?.sizeBytes ?: 0L }
-
-    val totalReclaimableBytes: Long
-        get() = snapshot?.cardSummaries.orEmpty()
-            .filter { !it.card.isReadOnly }
-            .sumOf { it.reclaimableBytes }
-
-    val totalSuggestedCount: Int
-        get() = snapshot?.cardSummaries.orEmpty()
-            .filter { !it.card.isReadOnly }
-            .sumOf { it.unreviewedItems }
-
-    /**
-     * Picks the highest-impact unreviewed cleanup category first (biggest reclaimable bytes),
-     * preferring categories with meaningful savings (>= 1 MB) before tiny KB leftovers.
-     */
-    val nextGuidedSummary: com.cleanspace.core.model.CardSummary?
-        get() {
-            val actionable = snapshot?.cardSummaries.orEmpty()
-                .filter { !it.isDone && !it.card.isReadOnly && it.unreviewedItems > 0 }
-            if (actionable.isEmpty()) return null
-            val meaningful = actionable.filter { it.reclaimableBytes >= 1024L * 1024L }
-            val pool = meaningful.ifEmpty { actionable }
-            return pool.maxByOrNull { it.reclaimableBytes }
-        }
-
-    fun nextBiggestOtherCard(excluding: CleanupCard): com.cleanspace.core.model.CardSummary? {
-        return snapshot?.cardSummaries.orEmpty()
-            .filter {
-                it.card != excluding &&
-                    !it.isDone &&
-                    !it.card.isReadOnly &&
-                    it.reclaimableBytes >= 1024L * 1024L
-            }
-            .maxByOrNull { it.reclaimableBytes }
-    }
-
-    val overallProgressPercent: Int
-        get() {
-            if (allItemsById.isEmpty()) return 0
-            val cards = snapshot?.cardSummaries.orEmpty().filter { !it.card.isReadOnly }
-            if (cards.isEmpty()) return 0
-            val done = cards.count { it.isDone }
-            return (done * 100) / cards.size
-        }
-
-    val allStepsDone: Boolean
-        get() {
-            if (allItemsById.isEmpty() || isAnalyzing) return false
-            val cards = snapshot?.cardSummaries.orEmpty().filter { !it.card.isReadOnly }
-            return cards.isNotEmpty() && cards.all { it.isDone }
-        }
-}
-
 class CleanSpaceViewModel(application: Application) : AndroidViewModel(application) {
     val db = CleanSpaceDatabase.getInstance(application)
     val settingsStore = SettingsStore(application)
@@ -310,6 +139,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     private val safeCoroutineHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable is CancellationException) return@CoroutineExceptionHandler
+        CrashLogStore.recordProblem("Background task", throwable)
+        _lastCrashLog.value = CrashLogStore.readLastCrash(getApplication())
         _events.tryEmit(
             UiEvent.Snackbar("Something went wrong: ${throwable.localizedMessage ?: throwable.javaClass.simpleName}")
         )
@@ -423,7 +254,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             )
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            CrashLogStore.recordProblem("Analyze library", error)
             null
         } finally {
             android.os.Trace.endSection()
@@ -674,6 +506,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         _permissions.value = next
 
         viewModelScope.launch(safeCoroutineHandler) { trash.runMaintenance() }
+        _lastCrashLog.value = CrashLogStore.readLastCrash(getApplication())
 
         val gainedScanAccess = (!prev.hasMediaPermission && next.hasMediaPermission) ||
             (!prev.hasPartialMediaOnly && next.hasPartialMediaOnly) ||
@@ -726,6 +559,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
             _lastScanError.value = mediaLibrary.lastScanError
+            mediaLibrary.lastScanError?.let { CrashLogStore.recordProblem("Scan", message = it) }
 
             // An incremental walk can see an indexed path whose MediaStore row was unchanged.
             val alreadyIndexedPaths = if (doFullScan) emptySet() else scanned.asSequence()
@@ -792,6 +626,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            CrashLogStore.recordProblem("Scan", error)
             _lastScanError.value = error.message ?: error.javaClass.simpleName
         } finally {
             android.os.Trace.endAsyncSection("CleanSpace scan", 1)
@@ -1279,6 +1114,9 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     fun keepCompressedCopy(recordId: String) = trashComparedCopy(recordId, discardOutput = false)
 
+    /** Keeps several smaller copies; each runs the same checks as a single keep, one after another. */
+    fun keepAllCompressedCopies(recordIds: List<String>) = recordIds.forEach { keepCompressedCopy(it) }
+
     fun discardCompressedCopy(recordId: String) = trashComparedCopy(recordId, discardOutput = true)
 
     private fun trashComparedCopy(recordId: String, discardOutput: Boolean) {
@@ -1386,6 +1224,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            CrashLogStore.recordProblem("Move smaller copy", error)
             _events.tryEmit(UiEvent.Snackbar("Could not move the smaller copy to the original folder. Original kept."))
             return false
         }
@@ -1524,7 +1363,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     fun clearCrashLog() {
         CrashLogStore.clear(getApplication())
         _lastCrashLog.value = null
-        _events.tryEmit(UiEvent.Snackbar("Crash log cleared"))
+        _events.tryEmit(UiEvent.Snackbar("Problem log cleared"))
     }
 
     fun toggleKeepApp(packageName: String, appName: String) {

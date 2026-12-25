@@ -75,6 +75,7 @@ import coil.compose.AsyncImage
 import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.CompressionJobStatus
 import com.cleanspace.app.ui.Formatters
+import com.cleanspace.app.ui.components.CompressVideoButton
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.CompressionQueueBanner
@@ -613,32 +614,16 @@ fun BrowseMediaScreen(
                                                 Spacer(Modifier.width(4.dp))
                                                 Text("Watch")
                                             }
-                                            OutlinedButton(
+                                            CompressVideoButton(
+                                                item = item,
+                                                job = activeJob,
                                                 onClick = {
                                                     if (activeJob != null) onOpenCompressions()
                                                     else shrinkDialogItem = item
                                                 },
-                                                shape = RoundedCornerShape(12.dp),
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                 modifier = Modifier.weight(1.25f)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Compress,
-                                                    contentDescription = null,
-                                                    tint = if (activeJob != null) ext.purple else MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(
-                                                    text = when (activeJob?.status) {
-                                                        CompressionJobStatus.RUNNING -> "${(activeJob.progress * 100).toInt()}%"
-                                                        CompressionJobStatus.QUEUED -> "In queue"
-                                                        else -> if (quickEst.likelyWorthwhile) "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}" else "Shrink"
-                                                    },
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
+                                            )
                                         }
                                     } else if (item.type == MediaType.FILE) {
                                         val isPdf = item.displayName.lowercase().endsWith(".pdf") || item.mimeType == "application/pdf"

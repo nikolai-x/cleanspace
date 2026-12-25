@@ -15,9 +15,34 @@ import java.util.Locale
  */
 object CrashLogStore {
     private const val FILE_NAME = "last_crash.txt"
+    private const val ERRORS_FILE = "recent_problems.txt"
+    private const val MAX_ERROR_CHARS = 48_000
+    @Volatile private var appContext: Context? = null
+
+    /**
+     * Notes a problem the app recovered from (a failed scan, move or background job), so it can be
+     * seen later in Settings instead of disappearing silently. Keeps only the most recent problems.
+     */
+    fun recordProblem(where: String, error: Throwable? = null, message: String? = null) {
+        val context = appContext ?: return
+        runCatching {
+            val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            val detail = message ?: error?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: ""
+            val cause = error?.stackTrace?.firstOrNull { it.className.startsWith("com.cleanspace") }
+            val line = "$time  $where — $detail" + (cause?.let { "\n    at ${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" } ?: "")
+            synchronized(this) {
+                val file = File(context.filesDir, ERRORS_FILE)
+                val all = (if (file.exists()) file.readText() else "") + line + "\n"
+                // When trimming, start at a whole line.
+                val kept = if (all.length <= MAX_ERROR_CHARS) all else all.takeLast(MAX_ERROR_CHARS).substringAfter('\n')
+                file.writeText(kept)
+            }
+        }
+    }
 
     fun install(context: Context, appVersion: String, flavor: String) {
         val appContext = context.applicationContext
+        this.appContext = appContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
@@ -39,12 +64,29 @@ object CrashLogStore {
         }
     }
 
+    /** The last crash and the recent recovered problems, newest problems last; null when there are none. */
     fun readLastCrash(context: Context): String? {
-        val file = File(context.applicationContext.filesDir, FILE_NAME)
-        return if (file.exists()) runCatching { file.readText() }.getOrNull() else null
+        val dir = context.applicationContext.filesDir
+        fun read(name: String) = File(dir, name).takeIf { it.exists() }?.let { runCatching { it.readText() }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
+        val crash = read(FILE_NAME)
+        val problems = read(ERRORS_FILE)
+        if (crash == null && problems == null) return null
+        return buildString {
+            if (problems != null) {
+                appendLine("RECENT PROBLEMS")
+                appendLine(problems.trimEnd())
+            }
+            if (crash != null) {
+                if (problems != null) appendLine().appendLine()
+                appendLine("LAST CRASH")
+                append(crash)
+            }
+        }
     }
 
     fun clear(context: Context) {
         runCatching { File(context.applicationContext.filesDir, FILE_NAME).delete() }
+        runCatching { File(context.applicationContext.filesDir, ERRORS_FILE).delete() }
     }
 }
