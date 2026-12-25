@@ -218,7 +218,7 @@ fun MediaPreviewDialog(
     MediaViewerDialog(fullscreen, { if (fullscreen) fullscreen = false else onDismiss() }) { safeInsets ->
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = if (fullscreen) Color.Black else Color(0xFF0E0F11),
+            color = if (fullscreen) Color.Black else Color(0xFF0A1230),
             contentColor = MaterialTheme.colorScheme.onBackground
         ) {
             Column(
@@ -449,7 +449,7 @@ fun MediaPreviewDialog(
                                     },
                                     shape = RoundedCornerShape(15.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isSelected && onMoveToTrash == null) Color(0xFF33363B) else MaterialTheme.colorScheme.error,
+                                        containerColor = if (isSelected && onMoveToTrash == null) Color(0xFF2B3A6B) else MaterialTheme.colorScheme.error,
                                         contentColor = Color(0xFFF6FFFD)
                                     ),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -658,7 +658,7 @@ private fun FileInfoStage(
         Box(
             modifier = Modifier
                 .size(72.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(CleanSpaceTheme.extended.panel),
             contentAlignment = Alignment.Center
         ) {
@@ -676,7 +676,7 @@ private fun FileInfoStage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        Button(
+        GlowButton(
             onClick = onOpenExternally,
             shape = CircleShape
         ) {
@@ -903,7 +903,7 @@ fun InlineVideoPlayer(
 
             if (playbackError != null) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = ext.panel.copy(alpha = 0.92f),
                     modifier = Modifier.padding(24.dp)
                 ) {
@@ -1008,7 +1008,7 @@ fun InlineVideoPlayer(
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = MediaGlassColor,
                         border = MediaGlassBorder,
                 modifier = Modifier
@@ -1054,7 +1054,7 @@ fun InlineVideoPlayer(
                             colors = SliderDefaults.colors(
                                 thumbColor = ext.success,
                                 activeTrackColor = ext.success,
-                                inactiveTrackColor = Color(0xFF33363B)
+                                inactiveTrackColor = Color(0xFF2B3A6B)
                             ),
                             modifier = Modifier.weight(1f)
                         )
@@ -1119,7 +1119,7 @@ fun InlineVideoPlayer(
                                 exoPlayer.setPlaybackSpeed(speeds[speedIndex])
                             },
                             shape = RoundedCornerShape(999.dp),
-                            color = if (speedIndex == 1) Color(0xFF25272B).copy(alpha = 0.7f) else ext.successContainer,
+                            color = if (speedIndex == 1) Color(0xFF22305C).copy(alpha = 0.7f) else ext.successContainer,
                         ) {
                             Text(
                                 text = speedLabels[speedIndex],
@@ -1225,7 +1225,7 @@ fun BeforeAfterVideoDialog(
     MediaViewerDialog(fullscreen, { if (fullscreen) fullscreen = false else onDismiss() }) { safeInsets ->
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = if (fullscreen) Color.Black else Color(0xFF0E0F11),
+            color = if (fullscreen) Color.Black else Color(0xFF0A1230),
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             Column(
@@ -1357,7 +1357,7 @@ fun BeforeAfterVideoDialog(
                                     )
                                 }
                                 if (mainAction != null) {
-                                    Button(
+                                    GlowButton(
                                         onClick = {
                                             if (mainAction.confirmText != null) {
                                                 confirmMain = true
@@ -1389,7 +1389,7 @@ fun BeforeAfterVideoDialog(
                 TextButton(onClick = { confirmMain = false }) { Text("Cancel") }
             },
             confirmButton = {
-                Button(onClick = {
+                GlowButton(onClick = {
                     confirmMain = false
                     mainAction.onClick()
                     onDismiss()

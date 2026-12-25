@@ -1,5 +1,13 @@
 package com.cleanspace.app.ui.components
 
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.selection.selectableGroup
@@ -90,12 +98,6 @@ data class NavTabItem(
     val badgeCount: Int = 0
 )
 
-/** Flat background: the content brings the colour. */
-@Composable
-fun CalmBackdrop(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun calmTopAppBarColors(): TopAppBarColors = TopAppBarDefaults.topAppBarColors(
@@ -115,40 +117,66 @@ fun PrimaryActionButton(
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null
 ) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = CircleShape,
-        colors = ButtonDefaults.buttonColors(
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-        ),
-        modifier = modifier.fillMaxWidth().heightIn(min = 54.dp)
+    val content = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (enabled) Modifier.shadow(12.dp, CircleShape, ambientColor = ActionGlow, spotColor = ActionGlow) else Modifier)
+            .clip(CircleShape)
+            .background(if (enabled) ActionBrush else SolidColor(MaterialTheme.colorScheme.surfaceContainerHigh))
+            .border(1.dp, if (enabled) ActionEdge else SolidColor(MaterialTheme.colorScheme.outlineVariant), CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         if (leadingIcon != null) {
-            Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(leadingIcon, contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2)
+        Text(text, style = MaterialTheme.typography.titleMedium, color = content, textAlign = TextAlign.Center, maxLines = 2)
     }
 }
 
-/** How full the phone is: used space, the part that could be freed, and what is still empty. */
+private val ActionGlow = Color(0xFF35B8F5)
+internal val ActionBrush = Brush.horizontalGradient(listOf(Color(0xFF3B5BE8), Color(0xFF1273CC), Color(0xFF0B8178)))
+internal val ActionEdge = Brush.verticalGradient(listOf(Color(0xFFDDF6FF).copy(alpha = 0.75f), Color(0xFF7FD8FF).copy(alpha = 0.35f)))
+
+/** Each kind of clutter has its own colour, the same everywhere in the app. */
+object Accents {
+    val violet = Color(0xFFC0A8FF)
+    val aqua = Color(0xFF7DDCFF)
+    val mint = Color(0xFF85EBC1)
+    val amber = Color(0xFFFFC978)
+    val coral = Color(0xFFFFA48F)
+    val pink = Color(0xFFFF9FCB)
+    val blue = Color(0xFF93B9FF)
+}
+
+fun categoryAccentFor(card: CleanupCard): Color = when (card) {
+    CleanupCard.LARGE_VIDEOS -> Accents.violet
+    CleanupCard.EXACT_DUPLICATES -> Accents.amber
+    CleanupCard.SIMILAR_SETS -> Accents.aqua
+    CleanupCard.NOT_FROM_CAMERA -> Accents.mint
+    CleanupCard.SCREENSHOTS -> Accents.pink
+    CleanupCard.PROBABLY_NOT_KEEPERS -> Accents.coral
+    CleanupCard.FILES, CleanupCard.REFERENCE_PHOTOS, CleanupCard.BIGGEST_APPS -> Accents.blue
+}
+
+/** Icon on a softly lit tile. */
 @Composable
-fun StorageBar(usedFraction: Float, reclaimableFraction: Float, modifier: Modifier = Modifier) {
-    val used by animateFloatAsState(usedFraction.coerceIn(0f, 1f), tween(650, easing = FastOutSlowInEasing), label = "storageUsed")
-    // A sliver stays visible even when little can be freed.
-    val free = if (reclaimableFraction > 0f) reclaimableFraction.coerceIn(0.02f, 1f).coerceAtMost(used) else 0f
-    val track = MaterialTheme.colorScheme.secondaryContainer
-    val usedColor = MaterialTheme.colorScheme.outline
-    val accent = MaterialTheme.colorScheme.primary
-    Canvas(modifier.fillMaxWidth().height(12.dp).clip(CircleShape)) {
-        val gap = 3.dp.toPx()
-        val keepEnd = size.width * (used - free)
-        val usedEnd = size.width * used
-        drawRect(usedColor, size = Size(keepEnd.coerceAtLeast(0f), size.height))
-        if (free > 0f) drawRect(accent, Offset(keepEnd + gap, 0f), Size((usedEnd - keepEnd - gap).coerceAtLeast(0f), size.height))
-        drawRect(track, Offset(usedEnd + gap, 0f), Size((size.width - usedEnd - gap).coerceAtLeast(0f), size.height))
+fun AccentIconTile(icon: ImageVector, accent: Color, modifier: Modifier = Modifier, size: Dp = 46.dp) {
+    val shape = RoundedCornerShape(size * 0.32f)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.40f), accent.copy(alpha = 0.13f))))
+            .border(1.dp, accent.copy(alpha = 0.42f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = lerp(accent, Color.White, 0.35f), modifier = Modifier.size(size * 0.52f))
     }
 }
 
@@ -169,7 +197,7 @@ fun RoundIconButton(
             disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
         ),
-        modifier = modifier.size(42.dp)
+        modifier = modifier.size(44.dp).border(1.dp, Color(0xFFD6ECFF).copy(alpha = 0.28f), CircleShape)
     ) {
         Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(21.dp))
     }
@@ -192,7 +220,7 @@ fun BottomTabs(
             .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
             .fillMaxWidth()
             .height(66.dp)
-            .glass(backdrop, CircleShape)
+            .glass(backdrop, RoundedCornerShape(27.dp))
             // Taps between the tabs must not reach the list underneath.
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(6.dp)
@@ -200,14 +228,15 @@ fun BottomTabs(
     ) {
         items.forEachIndexed { index, item ->
             val selected = index == selectedIndex
-            val pill by animateColorAsState(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent, label = "tabPill")
-            val tint = if (selected) scheme.onSurface else scheme.onSurface.copy(alpha = 0.72f)
+            val lit by animateFloatAsState(if (selected) 1f else 0f, tween(210), label = "tabPill")
+            val tint = if (selected) Color.White else Color(0xFFCBD7F2)
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(pill)
+                    .clip(RoundedCornerShape(21.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF4FB4F2).copy(alpha = 0.62f * lit), Color(0xFF2B62D0).copy(alpha = 0.50f * lit))))
+                    .border(1.dp, Color(0xFFBFE8FF).copy(alpha = 0.45f * lit), RoundedCornerShape(21.dp))
                     .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) }),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
@@ -215,7 +244,7 @@ fun BottomTabs(
                 BadgedBox(badge = {
                     if (item.badgeCount > 0) Badge(containerColor = scheme.error, contentColor = scheme.onError) { Text("${item.badgeCount}") }
                 }) {
-                    Icon(item.icon, contentDescription = null, tint = if (selected) scheme.primary else tint, modifier = Modifier.size(23.dp))
+                    Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(23.dp))
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(item.label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
@@ -243,24 +272,28 @@ fun cardDependsOnDeepAnalysis(card: CleanupCard): Boolean = when (card) {
     else -> false
 }
 
-/** A card is a lighter surface. It only gets an outline when [borderColor] says something, such as "selected". */
+/** Raised panel with a soft light from the top left. [borderColor] marks something, such as "selected". */
 @Composable
 fun CleanCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    containerColor: Color = Color.Unspecified,
     borderColor: Color = Color.Transparent,
     content: @Composable () -> Unit
 ) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor, contentColor = MaterialTheme.colorScheme.onSurface),
-        border = if (borderColor == Color.Transparent) null else BorderStroke(1.5.dp, borderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val shape = RoundedCornerShape(20.dp)
+    val marked = borderColor != Color.Transparent
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(if (containerColor.isSpecified) SolidColor(containerColor) else PanelBrush)
+            .border(if (marked) 1.5.dp else 1.dp, if (marked) SolidColor(borderColor) else PanelEdge, shape)
     ) {
-        content()
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
     }
 }
+
+private val PanelBrush = Brush.linearGradient(listOf(Color(0xFF293C74), Color(0xFF1B2853), Color(0xFF141E42)))
+private val PanelEdge = Brush.verticalGradient(listOf(Color(0xFF9DBBF5).copy(alpha = 0.42f), Color(0xFF7F9BDB).copy(alpha = 0.18f)))
 
 @Composable
 fun CompactTag(
@@ -397,7 +430,7 @@ fun LiveAnalysisBanner(
                         .height(5.dp)
                         .clip(RoundedCornerShape(999.dp)),
                     color = ext.success,
-                    trackColor = Color(0xFF33363B),
+                    trackColor = Color(0xFF2B3A6B),
                     strokeCap = StrokeCap.Round
                 )
             } else {
@@ -408,7 +441,7 @@ fun LiveAnalysisBanner(
                         .height(5.dp)
                         .clip(RoundedCornerShape(999.dp)),
                     color = ext.success,
-                    trackColor = Color(0xFF33363B),
+                    trackColor = Color(0xFF2B3A6B),
                     strokeCap = StrokeCap.Round
                 )
             }
@@ -446,20 +479,7 @@ fun EmptyStateView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(68.dp)
-                .clip(CircleShape)
-                .background(ext.panel),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = ext.success,
-                modifier = Modifier.size(30.dp)
-            )
-        }
+        AccentIconTile(icon, Accents.aqua, size = 76.dp)
         Spacer(Modifier.height(16.dp))
         Text(
             text = title,
@@ -568,34 +588,23 @@ fun CompressionQueueBanner(
     val isActive = activeName != null || queuedCount > 0
 
     CleanCard(
-        containerColor = if (isActive) ext.neutralContainer.copy(alpha = 0.78f) else ext.successContainer.copy(alpha = 0.55f),
+        containerColor = if (isActive) ext.neutralContainer else Color.Unspecified,
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onOpenQueue)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .background(Brush.horizontalGradient(0f to Accents.mint.copy(alpha = 0.26f), 1f to Accents.mint.copy(alpha = 0.06f)))
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(if (isActive) ext.neutralContainer else ext.successContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Compress,
-                        contentDescription = null,
-                        tint = if (isActive) ext.neutral else ext.success,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
+                AccentIconTile(Icons.Default.Compress, if (isActive) Accents.blue else Accents.mint, size = 42.dp)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = if (activeName != null) {
@@ -627,7 +636,7 @@ fun CompressionQueueBanner(
                 }
                 CompactTag(
                     text = if (isActive) "Queue" else "View",
-                    containerColor = if (isActive) ext.neutralContainer else ext.successContainer,
+                    containerColor = Color.White.copy(alpha = 0.12f),
                     contentColor = if (isActive) ext.neutral else ext.success
                 )
             }
@@ -639,7 +648,7 @@ fun CompressionQueueBanner(
                         .height(5.dp)
                         .clip(RoundedCornerShape(999.dp)),
                     color = ext.neutral,
-                    trackColor = Color(0xFF33363B),
+                    trackColor = Color(0xFF2B3A6B),
                     strokeCap = StrokeCap.Round
                 )
             }

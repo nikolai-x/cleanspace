@@ -1,5 +1,8 @@
 package com.cleanspace.app.ui.theme
 
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.Font
+import com.cleanspace.app.R
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -28,72 +31,86 @@ data class CleanSpaceExtendedColors(
     val neutralContainer: Color
 )
 
-/** Neutral dark surfaces and one accent. Amber and red are kept for warnings and deleting. */
+/** Midnight blue with aqua. Mint means freed or safe, amber is a warning, red deletes. */
 private val DarkExtended = CleanSpaceExtendedColors(
-    panel = Color(0xFF1A1B1E),
-    success = Color(0xFF5FE3B0),
-    successContainer = Color(0xFF17352A),
-    warning = Color(0xFFF0C36A),
-    warningContainer = Color(0xFF33291A),
-    danger = Color(0xFFFF8F87),
-    dangerContainer = Color(0xFF3A1F1E),
-    blue = Color(0xFF8AB4F8),
-    blueContainer = Color(0xFF1C2A40),
-    neutral = Color(0xFFC9CCD2),
-    neutralContainer = Color(0xFF25272B)
+    panel = Color(0xFF182449),
+    success = Color(0xFF7FE8BE),
+    successContainer = Color(0xFF17453F),
+    warning = Color(0xFFFFC978),
+    warningContainer = Color(0xFF453726),
+    danger = Color(0xFFFF9C9C),
+    dangerContainer = Color(0xFF4A2440),
+    blue = Color(0xFF8CC4FF),
+    blueContainer = Color(0xFF1E3D73),
+    neutral = Color(0xFFC9D4F2),
+    neutralContainer = Color(0xFF263463)
 )
 
 val LocalCleanSpaceColors = staticCompositionLocalOf { DarkExtended }
 
 private val DarkScheme = darkColorScheme(
     // Also the colour of text buttons, so it has to read well on the dark cards.
-    primary = Color(0xFF5FE3B0),
-    onPrimary = Color(0xFF00281A),
-    primaryContainer = Color(0xFF17352A),
-    onPrimaryContainer = Color(0xFFC9F7E2),
-    secondary = Color(0xFFC9CCD2),
-    onSecondary = Color(0xFF1A1B1E),
+    primary = Color(0xFF86DDFF),
+    onPrimary = Color(0xFF03263D),
+    primaryContainer = Color(0xFF1B4A78),
+    onPrimaryContainer = Color(0xFFD9F4FF),
+    secondary = Color(0xFFC9D4F2),
+    onSecondary = Color(0xFF14204A),
     // Material uses this for the empty part of progress bars and sliders.
-    secondaryContainer = Color(0xFF33363B),
-    onSecondaryContainer = Color(0xFFF2F3F5),
-    tertiary = Color(0xFF8AB4F8),
-    onTertiary = Color(0xFF0B1B33),
-    tertiaryContainer = Color(0xFF1C2A40),
-    onTertiaryContainer = Color(0xFFD6E4FF),
-    background = Color(0xFF0E0F11),
-    onBackground = Color(0xFFF2F3F5),
-    surface = Color(0xFF0E0F11),
-    onSurface = Color(0xFFF2F3F5),
-    surfaceVariant = Color(0xFF25272B),
-    onSurfaceVariant = Color(0xFFA3A7AE),
-    surfaceContainerLowest = Color(0xFF0A0B0C),
-    surfaceContainerLow = Color(0xFF1A1B1E),
-    surfaceContainer = Color(0xFF1A1B1E),
-    surfaceContainerHigh = Color(0xFF25272B),
-    surfaceContainerHighest = Color(0xFF2E3035),
-    outline = Color(0xFF6B7078),
-    outlineVariant = Color(0xFF2E3035),
-    error = Color(0xFFC9413C),
+    secondaryContainer = Color(0xFF2B3A6B),
+    onSecondaryContainer = Color(0xFFF4F8FF),
+    tertiary = Color(0xFFC3B2FF),
+    onTertiary = Color(0xFF1E1450),
+    tertiaryContainer = Color(0xFF382F6E),
+    onTertiaryContainer = Color(0xFFE9E2FF),
+    background = Color(0xFF0A1230),
+    onBackground = Color(0xFFF6F9FF),
+    surface = Color(0xFF0A1230),
+    onSurface = Color(0xFFF6F9FF),
+    surfaceVariant = Color(0xFF22305C),
+    onSurfaceVariant = Color(0xFFB9C5E6),
+    surfaceContainerLowest = Color(0xFF080E26),
+    surfaceContainerLow = Color(0xFF15204A),
+    surfaceContainer = Color(0xFF182449),
+    surfaceContainerHigh = Color(0xFF22305C),
+    surfaceContainerHighest = Color(0xFF2B3A6B),
+    outline = Color(0xFF6F80B5),
+    outlineVariant = Color(0xFF34447A),
+    error = Color(0xFFC93F55),
     onError = Color.White,
-    errorContainer = Color(0xFF3A1F1E),
-    onErrorContainer = Color(0xFFFFD9D6)
+    errorContainer = Color(0xFF4A2440),
+    onErrorContainer = Color(0xFFFFDADF)
 )
 
-/** The phone's own font, so the app looks at home next to the system apps. */
+val DisplayFontFamily = FontFamily(
+    Font(R.font.sofia_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.sofia_sans_bold, FontWeight.Bold),
+    Font(R.font.sofia_sans_extrabold, FontWeight.ExtraBold),
+    Font(R.font.sofia_sans_black, FontWeight.Black)
+)
+
+val BodyFontFamily = FontFamily(
+    Font(R.font.nunito_regular, FontWeight.Normal),
+    Font(R.font.nunito_semibold, FontWeight.Medium),
+    Font(R.font.nunito_semibold, FontWeight.SemiBold),
+    Font(R.font.nunito_bold, FontWeight.Bold),
+    Font(R.font.nunito_extrabold, FontWeight.ExtraBold)
+)
+
 private val CleanSpaceTypography = Typography(
-    displaySmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 44.sp, lineHeight = 50.sp, letterSpacing = (-1.2).sp),
-    headlineLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.5).sp),
-    headlineMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.3).sp),
-    headlineSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 27.sp, letterSpacing = (-0.2).sp),
-    titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.1).sp),
-    titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
-    titleSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 20.sp),
-    bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 23.sp),
-    bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp),
-    bodySmall = TextStyle(fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.sp),
-    labelLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp),
-    labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 17.sp),
-    labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.5.sp, lineHeight = 15.sp)
+    displaySmall = TextStyle(fontFamily = DisplayFontFamily, fontWeight = FontWeight.Black, fontSize = 46.sp, lineHeight = 50.sp, letterSpacing = (-0.5).sp),
+    headlineLarge = TextStyle(fontFamily = DisplayFontFamily, fontWeight = FontWeight.Black, fontSize = 32.sp, lineHeight = 37.sp, letterSpacing = (-0.2).sp),
+    headlineMedium = TextStyle(fontFamily = DisplayFontFamily, fontWeight = FontWeight.Black, fontSize = 27.sp, lineHeight = 32.sp),
+    headlineSmall = TextStyle(fontFamily = DisplayFontFamily, fontWeight = FontWeight.Black, fontSize = 23.sp, lineHeight = 28.sp),
+    titleLarge = TextStyle(fontFamily = DisplayFontFamily, fontWeight = FontWeight.Black, fontSize = 21.sp, lineHeight = 26.sp),
+    titleMedium = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp, lineHeight = 22.sp),
+    titleSmall = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, lineHeight = 20.sp),
+    bodyLarge = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 23.sp),
+    bodyMedium = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp),
+    labelLarge = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, lineHeight = 19.sp),
+    labelMedium = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.Bold, fontSize = 13.sp, lineHeight = 17.sp),
+    labelSmall = TextStyle(fontFamily = BodyFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 15.sp)
 )
 
 object CleanSpaceTheme {

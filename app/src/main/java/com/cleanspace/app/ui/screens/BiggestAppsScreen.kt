@@ -1,5 +1,6 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.GlowButton
 import com.cleanspace.app.ui.components.ChoiceChip
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.graphics.Bitmap
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.cleanspace.app.ui.components.PillChip
@@ -302,7 +302,7 @@ fun BiggestAppsScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Button(
+                                GlowButton(
                                     onClick = onRequestUsageAccess,
                                     shape = CircleShape,
                                     modifier = Modifier.fillMaxWidth()
@@ -425,7 +425,7 @@ fun BiggestAppsScreen(
                                 "Tap Refresh to reload installed apps."
                             },
                             action = {
-                                Button(onClick = {
+                                GlowButton(onClick = {
                                     filterMode = AppFilterMode.ALL
                                     searchQuery = ""
                                     onRefresh()

@@ -76,14 +76,15 @@ fun Modifier.glass(backdrop: GlassBackdrop, shape: Shape): Modifier {
                 drawLayer(blurred)
             }
             // Dark enough that labels stay readable over bright photos.
-            drawRect(surface.copy(alpha = if (canBlur) 0.52f else 1f))
+            val alpha = if (canBlur) 0.58f else 1f
+            drawRect(Brush.linearGradient(listOf(Color(0xFF35599B).copy(alpha = alpha), surface.copy(alpha = alpha), Color(0xFF1D4470).copy(alpha = alpha))))
         }
         .border(1.dp, glassEdge, shape)
 }
 
 /** Light catches the upper edge of glass. */
-private val glassEdge = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f)))
+private val glassEdge = Brush.verticalGradient(listOf(Color(0xFFD6ECFF).copy(alpha = 0.42f), Color(0xFFBFD9FF).copy(alpha = 0.14f)))
 
 /** Round controls on top of photos and videos. A playing video cannot be blurred, so these are only translucent. */
-val MediaGlassColor = Color.Black.copy(alpha = 0.42f)
+val MediaGlassColor = Color(0xFF0A1230).copy(alpha = 0.58f)
 val MediaGlassBorder = BorderStroke(1.dp, glassEdge)

@@ -1,5 +1,6 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.GlowButton
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.view.ViewGroup
@@ -62,7 +63,6 @@ import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.ZoomIn
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -473,8 +473,8 @@ fun SetReviewScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(210.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFF17181B))
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xFF121C40))
                                 .clickable { previewModalGroupAndItem = group.id to sampleItem },
                             contentAlignment = Alignment.Center
                         ) {
@@ -608,7 +608,7 @@ fun SetReviewScreen(
                             CleanCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(20.dp))
                                     .clickable {
                                         setRemovedIdsFor(
                                             group,
@@ -689,14 +689,14 @@ fun SetReviewScreen(
                                             Icon(
                                                 imageVector = if (isRemoved) Icons.Default.Close else Icons.Default.Check,
                                                 contentDescription = null,
-                                                tint = Color(0xFF0E0F11),
+                                                tint = Color(0xFF0A1230),
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Text(
                                                 text = if (isRemoved) "Remove" else "Keep",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF0E0F11)
+                                                color = Color(0xFF0A1230)
                                             )
                                         }
                                     }
@@ -761,7 +761,7 @@ fun SetReviewScreen(
                                 color = ext.danger
                             )
                         }
-                        Button(
+                        GlowButton(
                             onClick = {
                                 onConfirmSet(group, removedIds)
                                 advanceAfterConfirm(group.id)
@@ -850,8 +850,8 @@ fun SetReviewScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF17181B))
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF121C40))
                             .clickable(enabled = focusedItem != null) {
                                 focusedItem?.let { previewModalGroupAndItem = group.id to it }
                             },
@@ -913,14 +913,14 @@ fun SetReviewScreen(
                                     Icon(
                                         if (isFocusedRemoved) Icons.Default.Close else Icons.Default.Check,
                                         contentDescription = null,
-                                        tint = Color(0xFF0E0F11),
+                                        tint = Color(0xFF0A1230),
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         if (isFocusedRemoved) "Remove" else "Keep",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0E0F11)
+                                        color = Color(0xFF0A1230)
                                     )
                                 }
                             }
@@ -1128,7 +1128,7 @@ fun SetReviewScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Compare")
                             }
-                            Button(
+                            GlowButton(
                                 onClick = {
                                     onConfirmSet(group, removedIds)
                                     advanceAfterConfirm(group.id)
@@ -1603,7 +1603,7 @@ fun CompareScreen(
                         Text("Keep A", maxLines = 1)
                     }
 
-                    Button(
+                    GlowButton(
                         onClick = ::keepBoth,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 8.dp),
@@ -1646,8 +1646,8 @@ private fun ComparePane(
     val ext = CleanSpaceTheme.extended
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF17181B))
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFF121C40))
     ) {
         AnimatedContent(
             targetState = item,

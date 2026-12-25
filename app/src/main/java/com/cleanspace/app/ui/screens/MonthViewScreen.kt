@@ -1,5 +1,7 @@
 package com.cleanspace.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import com.cleanspace.app.ui.components.GlowButton
 import com.cleanspace.core.rules.sortMedia
 import com.cleanspace.core.rules.MediaSort
 import com.cleanspace.app.ui.components.SortChip
@@ -33,7 +35,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BurstMode
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.cleanspace.app.ui.components.PillChip
@@ -341,7 +342,7 @@ fun MonthViewScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Button(
+                                    GlowButton(
                                         onClick = { onSelectAll(monthSuggestions.map { it.item.id }) },
                                         shape = CircleShape,
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
@@ -359,7 +360,7 @@ fun MonthViewScreen(
                                 borderColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(20.dp))
                                     .clickable { onToggleSelect(sug.item.id) }
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -560,7 +561,7 @@ fun MonthViewScreen(
                                         ) {
                                             Text("Keep all")
                                         }
-                                        Button(
+                                        GlowButton(
                                             onClick = {
                                                 val members = moment.itemIds.mapIndexed { idx, id ->
                                                     GroupMember(
@@ -595,7 +596,7 @@ fun MonthViewScreen(
 
                         item {
                             Spacer(Modifier.height(6.dp))
-                            Button(
+                            GlowButton(
                                 onClick = { onMarkMonthDone(month.key) },
                                 shape = CircleShape,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -646,7 +647,8 @@ private fun MonthTabPill(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = modifier
     ) {
         Box(
@@ -657,7 +659,7 @@ private fun MonthTabPill(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -242,7 +241,7 @@ fun TrimVideoDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(210.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
@@ -377,7 +376,7 @@ fun TrimVideoDialog(
                             .fillMaxWidth()
                             .height(52.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF17181B))
+                            .background(Color(0xFF121C40))
                     ) {
                         val validFrames = remember(filmstrip) { filmstrip.filter { !it.isRecycled } }
                         if (validFrames.isNotEmpty()) {
@@ -432,7 +431,7 @@ fun TrimVideoDialog(
                         colors = SliderDefaults.colors(
                             thumbColor = ext.neutral,
                             activeTrackColor = ext.neutral,
-                            inactiveTrackColor = Color(0xFF33363B)
+                            inactiveTrackColor = Color(0xFF2B3A6B)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -554,7 +553,7 @@ fun TrimVideoDialog(
                     ) {
                         Text("Cancel")
                     }
-                    Button(
+                    GlowButton(
                         onClick = { onConfirmTrim(startMs, endMs, chosenTarget) },
                         enabled = canConfirm,
                         shape = CircleShape,

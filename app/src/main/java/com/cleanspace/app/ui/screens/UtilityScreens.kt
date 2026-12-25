@@ -147,7 +147,7 @@ fun ApplyConfirmationSheet(
                 ) {
                         items(selectedItems, key = { "rev_${it.id}" }) { item ->
                             CleanCard(
-                                containerColor = Color(0xFF25272B).copy(alpha = 0.9f),
+                                containerColor = Color(0xFF22305C).copy(alpha = 0.9f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Box(modifier = Modifier.padding(10.dp)) {

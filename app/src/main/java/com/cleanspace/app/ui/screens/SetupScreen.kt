@@ -1,5 +1,7 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.GlowButton
+import com.cleanspace.app.ui.components.DawnScenery
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -31,7 +33,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material3.Button
 import com.cleanspace.app.ui.components.PillChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,6 +83,7 @@ fun SetupScreen(
     val ext = CleanSpaceTheme.extended
     var showCloudSection by remember { mutableStateOf(state.cloudTestPhoto != null) }
 
+    DawnScenery()
     Scaffold(
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -126,20 +128,7 @@ fun SetupScreen(
         ) {
             // Welcome hero
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
+                Spacer(Modifier.height(124.dp))
                 Text(
                     "Free up space calmly",
                     style = MaterialTheme.typography.headlineLarge
@@ -377,7 +366,7 @@ fun SetupScreen(
 
                                 Text("Did it disappear from your cloud app too?", style = MaterialTheme.typography.labelLarge)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Button(
+                                    GlowButton(
                                         onClick = { onFinishCloudTest(CloudTestOutcome.DELETES_CLOUD_TOO) },
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.weight(1f)
@@ -447,7 +436,7 @@ private fun PermissionRow(
         }
         if (!granted) {
             if (isPrimary) {
-                Button(
+                GlowButton(
                     onClick = onClick,
                     shape = CircleShape,
                     modifier = Modifier.fillMaxWidth()

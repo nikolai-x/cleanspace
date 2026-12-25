@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -157,7 +156,7 @@ fun ShrinkVideoDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlowButton(
                 onClick = { onConfirmShrink(chosen) },
                 enabled = !checkingMetadata,
                 shape = CircleShape

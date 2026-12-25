@@ -532,7 +532,7 @@ fun BrowseMediaScreen(
                                 borderColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(20.dp))
                                     .combinedClickable(
                                         onClick = { onToggleSelect(item.id) },
                                         onLongClick = { selectByLongPress(item) }

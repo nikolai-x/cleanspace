@@ -1,5 +1,7 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.AccentIconTile
+import com.cleanspace.app.ui.components.Accents
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -248,11 +250,18 @@ private fun StorageRow(
     previews: List<MediaItem> = emptyList(),
     onClick: () -> Unit
 ) {
-    val ext = CleanSpaceTheme.extended
-    CleanCard(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
+    // The same colours as on the home page.
+    val accent = when (icon.name.substringAfterLast('.')) {
+        "Forum" -> Accents.mint
+        "PhotoCamera", "CameraAlt" -> Accents.aqua
+        "Screenshot" -> Accents.pink
+        "Download", "FileDownload" -> Accents.amber
+        else -> Accents.blue
+    }
+    CleanCard(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(icon, contentDescription = null, tint = ext.success, modifier = Modifier.size(24.dp))
+                AccentIconTile(icon, accent, size = 42.dp)
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
@@ -267,7 +276,7 @@ private fun StorageRow(
             if (totalBytes > 0L && bytes < totalBytes) {
                 LinearProgressIndicator(
                     progress = { bytes.toFloat() / totalBytes },
-                    color = ext.success,
+                    color = accent,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier.fillMaxWidth().height(4.dp),
                     gapSize = 0.dp,

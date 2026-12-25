@@ -1,5 +1,13 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.GlowButton
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Brush
+import com.cleanspace.app.ui.components.categoryAccentFor
+import com.cleanspace.app.ui.components.AccentIconTile
+import com.cleanspace.app.ui.components.Accents
+import com.cleanspace.app.ui.components.StorageOrb
+import com.cleanspace.app.ui.components.DawnScenery
 import com.cleanspace.core.rules.MediaSources
 import com.cleanspace.core.rules.MediaSort
 import com.cleanspace.app.ui.components.rememberInBackground
@@ -49,7 +57,6 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +92,6 @@ import com.cleanspace.app.ui.components.PrimaryActionButton
 import com.cleanspace.app.ui.components.LiveAnalysisBanner
 import com.cleanspace.app.ui.components.LiveDiscoveryPill
 import com.cleanspace.app.ui.components.NavTabItem
-import com.cleanspace.app.ui.components.StorageBar
 import com.cleanspace.app.ui.components.cardDependsOnDeepAnalysis
 import com.cleanspace.app.ui.components.glassSource
 import com.cleanspace.app.ui.components.rememberGlassBackdrop
@@ -122,6 +128,7 @@ fun HomeScreen(
 
     val backdrop = rememberGlassBackdrop()
     Box(modifier = Modifier.fillMaxSize()) {
+        DawnScenery()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -147,8 +154,8 @@ fun HomeScreen(
                         } else {
                             "Calm, offline phone storage cleanup"
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFDCE8FF)
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -245,38 +252,8 @@ private fun ByTypeTab(
     val visibleCards = remember(orderedCards, showAllCards) {
         if (showAllCards || orderedCards.size <= 6) orderedCards else orderedCards.take(5)
     }
-    val previewUrisByCard = remember(state.snapshot, state.allItemsById) {
-        val snap = state.snapshot ?: return@remember emptyMap()
-        mapOf(
-            CleanupCard.EXACT_DUPLICATES to snap.exactDuplicateGroups
-                .flatMap { g -> g.members.take(1).mapNotNull { state.allItemsById[it.itemId] } }
-                .filter { it.type != MediaType.FILE }
-                .take(4)
-                .map { it.uri },
-            CleanupCard.LARGE_VIDEOS to snap.largeVideos
-                .take(4)
-                .map { it.item.uri },
-            CleanupCard.SIMILAR_SETS to snap.similarSetGroups
-                .flatMap { g -> g.members.take(1).mapNotNull { state.allItemsById[it.itemId] } }
-                .filter { it.type != MediaType.FILE }
-                .take(4)
-                .map { it.uri },
-            CleanupCard.NOT_FROM_CAMERA to snap.notFromCameraItems
-                .filter { it.item.type != MediaType.FILE }
-                .take(4)
-                .map { it.item.uri },
-            CleanupCard.SCREENSHOTS to snap.screenshotItems
-                .take(4)
-                .map { it.item.uri },
-            CleanupCard.PROBABLY_NOT_KEEPERS to snap.probablyNotKeeperItems
-                .filter { it.item.type != MediaType.FILE }
-                .take(4)
-                .map { it.item.uri }
-        )
-    }
-
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 128.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -374,7 +351,7 @@ private fun ByTypeTab(
                     containerColor = ext.warningContainer.copy(alpha = 0.78f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .clickable { onNavigate(AppScreen.CrashLog) }
                 ) {
                     Row(
@@ -413,7 +390,7 @@ private fun ByTypeTab(
             }
         }
 
-        // 3. Luminous Hero Panel with StorageRing + glossy PrimaryActionButton
+        // 3. What to do now
         item(key = "hero_dashboard") {
             StorageHeroPanel(
                 state = state,
@@ -473,11 +450,6 @@ private fun ByTypeTab(
             }
         }
 
-        // 4b. Everything on the phone, one tap away
-        if (state.allItemsById.isNotEmpty()) {
-            item(key = "browse_tiles") { BrowseTiles(state, onNavigate) }
-        }
-
         // 5. Section header
         item(key = "categories_header") {
             Row(
@@ -489,23 +461,20 @@ private fun ByTypeTab(
             ) {
                 Text(
                     "Cleanup suggestions",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.titleLarge
                 )
             }
         }
 
         // 6. All suggestions in one list
         item(key = "categories") {
-            CleanCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(vertical = 4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     visibleCards.forEach { summary ->
                         SuggestionRow(
                             summary = summary,
                             isLibraryEmpty = state.allItemsById.isEmpty(),
                             isLibraryLoaded = state.isLibraryLoaded,
                             isDeepAnalyzing = state.isAnalyzing && cardDependsOnDeepAnalysis(summary.card),
-                            previewUri = previewUrisByCard[summary.card]?.firstOrNull(),
                             onClick = { onOpenCard(summary.card) }
                         )
                     }
@@ -514,8 +483,12 @@ private fun ByTypeTab(
                             Text(if (showAllCards) "Show fewer" else "Show ${orderedCards.size - 5} more")
                         }
                     }
-                }
             }
+        }
+
+        // 4b. Everything on the phone, one tap away
+        if (state.allItemsById.isNotEmpty()) {
+            item(key = "browse_tiles") { BrowseTiles(state, onNavigate) }
         }
 
         if (state.allItemsById.isNotEmpty()) {
@@ -598,36 +571,36 @@ private fun BrowseTiles(state: CleanSpaceUiState, onNavigate: (AppScreen) -> Uni
     fun size(pair: Pair<Int, Long>?) = pair?.let { Formatters.formatBytes(it.second) } ?: "…"
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("On this phone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("On this phone", style = MaterialTheme.typography.titleLarge)
         val tiles = buildList<@Composable (Modifier) -> Unit> {
             add { m ->
-                QuickBrowseCard(Icons.Outlined.Movie, "Videos", size(stats?.videos), m) {
+                QuickBrowseCard(Accents.violet, Icons.Outlined.Movie, "Videos", size(stats?.videos), m) {
                     onNavigate(AppScreen.BrowseMedia(MediaType.VIDEO))
                 }
             }
             add { m ->
-                QuickBrowseCard(Icons.Outlined.PhotoLibrary, "Photos", size(stats?.photos), m) {
+                QuickBrowseCard(Accents.aqua, Icons.Outlined.PhotoLibrary, "Photos", size(stats?.photos), m) {
                     onNavigate(AppScreen.BrowseMedia(MediaType.PHOTO))
                 }
             }
             add { m ->
-                QuickBrowseCard(Icons.Outlined.InsertDriveFile, "Files", size(stats?.files), m) {
+                QuickBrowseCard(Accents.amber, Icons.Outlined.InsertDriveFile, "Files", size(stats?.files), m) {
                     onNavigate(AppScreen.BrowseMedia(MediaType.FILE))
                 }
             }
             add { m ->
-                QuickBrowseCard(Icons.Outlined.FolderOpen, "Folders", "By place", m) {
+                QuickBrowseCard(Accents.blue, Icons.Outlined.FolderOpen, "Folders", "By place", m) {
                     onNavigate(AppScreen.Folders())
                 }
             }
             if (BuildConfig.IS_FULL_FLAVOR) add { m ->
                 QuickBrowseCard(
-                    Icons.Outlined.Apps, "Apps",
+                    Accents.mint, Icons.Outlined.Apps, "Apps",
                     stats?.let { Formatters.formatBytes(it.appBytes) } ?: "…", m
                 ) { onNavigate(AppScreen.BiggestApps) }
             }
             add { m ->
-                QuickBrowseCard(Icons.Outlined.Storage, "All", "Biggest first", m) {
+                QuickBrowseCard(Accents.coral, Icons.Outlined.Storage, "All", "Biggest first", m) {
                     onNavigate(AppScreen.BrowseMedia())
                 }
             }
@@ -643,16 +616,17 @@ private fun BrowseTiles(state: CleanSpaceUiState, onNavigate: (AppScreen) -> Uni
 
 @Composable
 private fun QuickBrowseCard(
+    accent: Color,
     icon: ImageVector,
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    CleanCard(modifier = modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
+    CleanCard(modifier = modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
-            Spacer(Modifier.height(12.dp))
+            AccentIconTile(icon, accent, size = 40.dp)
+            Spacer(Modifier.height(10.dp))
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
             Text(
                 subtitle,
@@ -681,45 +655,39 @@ private fun StorageHeroPanel(
         (state.totalReclaimableBytes.toFloat() / state.deviceTotalBytes.toFloat()).coerceIn(0f, usedFraction)
     } else 0f
 
-    Column(modifier = Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Column {
-            Text(
-                text = when {
-                    !state.isLibraryLoaded -> "Loading your library"
-                    state.allItemsById.isEmpty() -> "Ready to scan"
-                    else -> "You can free up"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = if (!state.isLibraryLoaded) "…" else Formatters.formatBytes(state.totalReclaimableBytes),
-                style = MaterialTheme.typography.displaySmall
-            )
-            val status = when {
-                !state.hasAnyScanPermission -> "Allow access to your files to begin"
-                !state.isLibraryLoaded -> null
-                // Results already found stay the headline; a quick re-scan only adds a note.
-                state.totalSuggestedCount > 0 && state.isScanning -> "Checking for new files…"
-                state.isScanning -> "Scanning your phone…"
-                state.allItemsById.isEmpty() -> "Tap below to scan your phone"
-                state.totalSuggestedCount > 0 -> null
-                state.isAnalyzing -> "Checking for duplicates and blurry photos…"
-                else -> "Nothing left to clean up"
-            }
-            if (status != null) Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val status = when {
+            !state.hasAnyScanPermission -> "Allow access to your files to begin"
+            !state.isLibraryLoaded -> null
+            // Results already found stay the headline; a quick re-scan only adds a note.
+            state.totalSuggestedCount > 0 && state.isScanning -> "Checking for new files…"
+            state.isScanning -> "Scanning your phone…"
+            state.allItemsById.isEmpty() -> "Tap below to scan your phone"
+            state.totalSuggestedCount > 0 -> null
+            state.isAnalyzing -> "Checking for duplicates and blurry photos…"
+            else -> "Nothing left to clean up"
         }
-
-        if (state.deviceTotalBytes > 0L) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StorageBar(usedFraction, reclaimableFraction)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    val style = MaterialTheme.typography.bodySmall
-                    val color = MaterialTheme.colorScheme.onSurfaceVariant
-                    Text("${(usedFraction * 100f).roundToInt()}% full", style = style, color = color)
-                    Text("${Formatters.formatBytes(state.deviceFreeBytes)} free", style = style, color = color)
+    CleanCard(modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = when {
+                        !state.isLibraryLoaded -> "Loading your library"
+                        state.allItemsById.isEmpty() -> "Ready to scan"
+                        else -> "You can free up"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Accents.mint
+                )
+                Text(
+                    text = if (!state.isLibraryLoaded) "…" else Formatters.formatBytes(state.totalReclaimableBytes),
+                    style = MaterialTheme.typography.displaySmall
+                )
+                val note = status ?: if (state.deviceTotalBytes > 0L) "${Formatters.formatBytes(state.deviceFreeBytes)} free right now" else null
+                if (note != null) {
+                    Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if (state.deviceTotalBytes > 0L) StorageOrb(usedFraction, reclaimableFraction)
         }
 
         when {
@@ -761,6 +729,7 @@ private fun StorageHeroPanel(
         }
     }
 }
+}
 
 @Composable
 private fun HomeLinkRow(icon: ImageVector, text: String, onClick: () -> Unit) {
@@ -790,33 +759,20 @@ private fun SuggestionRow(
     isLibraryEmpty: Boolean,
     isLibraryLoaded: Boolean,
     isDeepAnalyzing: Boolean,
-    previewUri: String?,
     onClick: () -> Unit
 ) {
     val isDone = isLibraryLoaded && !isLibraryEmpty && !isDeepAnalyzing && summary.isDone
     val scheme = MaterialTheme.colorScheme
-    Row(
+    val accent = categoryAccentFor(summary.card)
+    CleanCard(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)) { Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .background(Brush.horizontalGradient(0f to accent.copy(alpha = 0.20f), 0.6f to Color.Transparent))
+            .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        Box(
-            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(scheme.surfaceContainerHigh),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(categoryIconFor(summary.card), contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
-            if (previewUri != null) {
-                AsyncImage(
-                    model = Uri.parse(previewUri),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
+        AccentIconTile(categoryIconFor(summary.card), accent)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(summary.card.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -836,9 +792,14 @@ private fun SuggestionRow(
         if (isDone) {
             Icon(Icons.Default.CheckCircle, contentDescription = "Clean", tint = scheme.primary, modifier = Modifier.size(20.dp))
         } else if (summary.reclaimableBytes > 0L) {
-            Text(Formatters.formatBytes(summary.reclaimableBytes), style = MaterialTheme.typography.titleMedium)
+            Text(
+                Formatters.formatBytes(summary.reclaimableBytes),
+                style = MaterialTheme.typography.titleSmall,
+                color = lerp(accent, Color.White, 0.35f),
+                modifier = Modifier.clip(CircleShape).background(accent.copy(alpha = 0.17f)).padding(horizontal = 11.dp, vertical = 5.dp)
+            )
         }
-    }
+    } }
 }
 
 @Composable
@@ -886,7 +847,7 @@ private fun ByMonthTab(
                     "Tap Rescan to index your library and browse by month."
                 },
                 action = {
-                    Button(
+                    GlowButton(
                         onClick = if (!state.hasAnyScanPermission) onRequestMediaPermissions else onFullRescan,
                         shape = CircleShape
                     ) {
@@ -899,7 +860,7 @@ private fun ByMonthTab(
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 128.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -937,7 +898,7 @@ private fun ByMonthTab(
                             for (m in 1..12) {
                                 val matching = yearSummaries.firstOrNull { m in it.monthStart..it.monthEnd }
                                 val bg = when {
-                                    matching == null -> Color(0xFF25272B).copy(alpha = 0.55f)
+                                    matching == null -> Color(0xFF22305C).copy(alpha = 0.55f)
                                     matching.isDone -> ext.success
                                     else -> MaterialTheme.colorScheme.outline
                                 }
@@ -971,7 +932,7 @@ private fun ByMonthTab(
             CleanCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .clickable { onOpenMonth(month.key) }
             ) {
                 Column(

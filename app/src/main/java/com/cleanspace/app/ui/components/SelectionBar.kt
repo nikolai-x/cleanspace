@@ -84,7 +84,7 @@ fun SelectionBar(
                 Text(listOfNotNull("${Formatters.formatBytes(bytes)}. You can restore them for 30 days.", trashNotice).joinToString("\n\n"))
             },
             confirmButton = {
-                Button(onClick = {
+                GlowButton(onClick = {
                     confirmTrash = false
                     onMoveToTrash()
                 }) { Text("Move to trash") }

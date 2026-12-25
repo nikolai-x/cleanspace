@@ -1,5 +1,6 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.GlowButton
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -302,7 +302,7 @@ fun CompressionsScreen(
                 }
                 if (keepableIds.size >= 2) {
                     item(key = "keep_all") {
-                        Button(
+                        GlowButton(
                             onClick = { confirmKeepAll = true },
                             shape = CircleShape,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -421,7 +421,7 @@ private fun SummaryPill(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF25272B).copy(alpha = 0.68f),
+        color = Color(0xFF22305C).copy(alpha = 0.68f),
         modifier = modifier
     ) {
         Column(
@@ -529,7 +529,7 @@ private fun ActiveCompressionCard(
                     .height(6.dp)
                     .clip(RoundedCornerShape(999.dp)),
                 color = ext.success,
-                trackColor = Color(0xFF33363B),
+                trackColor = Color(0xFF2B3A6B),
                 strokeCap = StrokeCap.Round
             )
 
@@ -690,7 +690,7 @@ private fun CompressedHistoryCard(
     CleanCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onPlay)
     ) {
         Row(

@@ -1,5 +1,6 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.GlowButton
 import com.cleanspace.core.rules.sortMedia
 import com.cleanspace.core.rules.MediaSources
 import com.cleanspace.core.rules.MediaSort
@@ -57,7 +58,6 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Swipe
 import androidx.compose.material.icons.outlined.ZoomIn
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
@@ -551,7 +551,7 @@ fun CardListScreen(
                         },
                         action = if (needsAllFilesForFilesCard) {
                             {
-                                Button(onClick = onRequestAllFilesAccess, shape = CircleShape) {
+                                GlowButton(onClick = onRequestAllFilesAccess, shape = CircleShape) {
                                     Text("Allow All Files Access")
                                 }
                             }
@@ -629,7 +629,7 @@ fun CardListScreen(
                             CleanCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(20.dp))
                                     .combinedClickable(onClick = { onOpenSetGroup(CleanupCard.LARGE_VIDEOS, takeGroup.id) })
                             ) {
                                 Column(
@@ -1009,7 +1009,7 @@ private fun SuggestedItemCard(
         borderColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
                 onClick = onToggleSelect,
                 onLongClick = onLongPress
@@ -1301,7 +1301,7 @@ private fun SwipeReviewPane(
                         .fillMaxWidth()
                         .weight(1f)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF17181B)),
+                        .background(Color(0xFF121C40)),
                     contentAlignment = Alignment.Center
                 ) {
                     AsyncImage(
