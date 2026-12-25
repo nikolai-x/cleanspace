@@ -6,16 +6,13 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,11 +33,9 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -201,9 +196,8 @@ fun TrimVideoDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(26.dp),
-            color = ext.panelMid,
+            color = ext.panel,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(1.dp, ext.glassBorderBright),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 24.dp)
@@ -224,7 +218,7 @@ fun TrimVideoDialog(
                     Icon(
                         Icons.Outlined.ContentCut,
                         contentDescription = null,
-                        tint = ext.teal,
+                        tint = ext.neutral,
                         modifier = Modifier.size(22.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
@@ -247,7 +241,7 @@ fun TrimVideoDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(210.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
@@ -341,7 +335,6 @@ fun TrimVideoDialog(
                             },
                             shape = RoundedCornerShape(14.dp),
                             color = ext.successContainer.copy(alpha = 0.72f),
-                            border = BorderStroke(1.dp, ext.success.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             Row(
@@ -383,8 +376,7 @@ fun TrimVideoDialog(
                             .fillMaxWidth()
                             .height(52.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0C171B))
-                            .border(1.dp, ext.glassBorder, RoundedCornerShape(12.dp))
+                            .background(Color(0xFF121C40))
                     ) {
                         val validFrames = remember(filmstrip) { filmstrip.filter { !it.isRecycled } }
                         if (validFrames.isNotEmpty()) {
@@ -437,9 +429,9 @@ fun TrimVideoDialog(
                             exoPlayer.seekTo(seekMs)
                         },
                         colors = SliderDefaults.colors(
-                            thumbColor = ext.teal,
-                            activeTrackColor = ext.teal,
-                            inactiveTrackColor = Color(0xFF22373F)
+                            thumbColor = ext.neutral,
+                            activeTrackColor = ext.neutral,
+                            inactiveTrackColor = Color(0xFF2B3A6B)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -456,8 +448,8 @@ fun TrimVideoDialog(
                         )
                         CompactTag(
                             text = "Keep ${formatTrimClock(keptMs)}",
-                            containerColor = ext.tealContainer,
-                            contentColor = ext.teal
+                            containerColor = ext.neutralContainer,
+                            contentColor = ext.neutral
                         )
                         Text(
                             "End ${formatTrimClock(endMs)}",
@@ -493,8 +485,7 @@ fun TrimVideoDialog(
                 // Live savings & optional compression switch
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = ext.glassSurface,
-                    border = BorderStroke(1.dp, ext.glassBorder),
+                    color = ext.panel,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -555,17 +546,17 @@ fun TrimVideoDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
+                    SoftButton(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         modifier = Modifier.weight(1f).heightIn(min = 46.dp)
                     ) {
                         Text("Cancel")
                     }
-                    Button(
+                    GlowButton(
                         onClick = { onConfirmTrim(startMs, endMs, chosenTarget) },
                         enabled = canConfirm,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         modifier = Modifier.weight(1.3f).heightIn(min = 46.dp)
                     ) {
                         Text(if (isQueueBusy) "Queue trim" else "Trim video")

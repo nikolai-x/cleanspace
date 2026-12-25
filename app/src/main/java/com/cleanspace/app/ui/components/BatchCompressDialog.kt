@@ -4,13 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -92,13 +89,13 @@ fun BatchCompressDialog(
                             fontWeight = FontWeight.SemiBold
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
+                            PillChip(
                                 selected = selected == null,
                                 onClick = { choices[group.label] = null },
                                 label = { Text("Best") }
                             )
                             options.forEach { target ->
-                                FilterChip(
+                                PillChip(
                                     selected = selected == target,
                                     onClick = { choices[group.label] = target },
                                     label = { Text(target.label.removeSuffix(" HEVC")) }
@@ -119,7 +116,7 @@ fun BatchCompressDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
+            GlowButton(onClick = {
                 onConfirm(groups.map { it.items to choices[it.label] })
             }) { Text("Compress") }
         },

@@ -102,7 +102,7 @@ object DetectionEngine {
         // 3. Biggest apps (full flavor only)
         val rankedApps = if (isFullFlavor) classifyApps(appUsage, nowMillis, t) else emptyList()
 
-        // 4. Not from your camera (with WhatsApp Sent "Original in Camera" check)
+        // 4. Received & saved (with WhatsApp Sent "Original in Camera" check)
         val cameraPhotos = visibleItems.filter {
             it.type == MediaType.PHOTO && DateAndSourceRules.isInCameraFolder(it.path) && it.dHash != null
         }
@@ -119,7 +119,7 @@ object DetectionEngine {
             includeCrossFolderDuplicates = includeCrossFolderDuplicates
         )
 
-        // 6. Probably not keepers (1 strong or 2 weak reasons + "Only photo from this moment")
+        // 6. Blurry or dark shots (1 strong or 2 weak reasons + "Only photo from this moment")
         val (probablyNotKeepers, bigSeriesGroups) = detectProbablyNotKeepers(
             eligibleItems = nonRecentEligible,
             allVisibleItems = visibleItems,
@@ -257,8 +257,6 @@ object DetectionEngine {
             .filter { it.sizeBytes >= t.largeVideoMinBytes }
             .map { video ->
                 val chips = buildList {
-                    val mb = video.sizeBytes / MB
-                    add("${mb} MB")
                     if (video.width >= 3840 || video.height >= 3840) add("4K · Can shrink")
                     else if (video.width >= 1920 || video.height >= 1920) add("1080p")
                 }
@@ -412,7 +410,7 @@ object DetectionEngine {
     }
 
     /**
-     * Card 4: Not from your camera, grouped by source, sorted by size descending.
+     * Card 4: Received & saved, grouped by source, sorted by size descending.
      * WhatsApp Sent copies whose original exists in Camera get the "Original in Camera" chip.
      */
     fun detectNotFromCamera(
@@ -570,7 +568,7 @@ object DetectionEngine {
     }
 
     /**
-     * Card 6: Probably not keepers.
+     * Blurry or dark shots.
      * Suggested when an item has >= 1 strong reason OR >= 2 weak reasons.
      * Nothing starts pre-selected.
      * Adds "Only photo from this moment" chip when no other camera photo exists within 30 min.
@@ -593,9 +591,6 @@ object DetectionEngine {
             .sorted()
 
         val hasBaseline = sharpnessSample.size >= thresholds.minBaselinePhotosForPercentile
-        val veryBlurryCutoff = if (hasBaseline) {
-            percentile(sharpnessSample, thresholds.veryBlurryPercentile)
-        } else null
         val somewhatBlurryCutoff = if (hasBaseline) {
             percentile(sharpnessSample, thresholds.somewhatBlurryPercentile)
         } else null
@@ -647,13 +642,15 @@ object DetectionEngine {
             if (item.type == MediaType.PHOTO && !DateAndSourceRules.isScreenshot(item)) {
                 val sharp = item.sharpness
                 val bestInSet = sharpestInSetByItemId[item.id]
-                val isVeryBlurryByPercentile = sharp != null && veryBlurryCutoff != null && sharp <= veryBlurryCutoff
                 val isVeryBlurryInSet = sharp != null && bestInSet != null && bestInSet > 0.0 &&
                     sharp < bestInSet * thresholds.veryBlurryRelativeToBestRatio
 
-                if (isVeryBlurryByPercentile || isVeryBlurryInSet) {
+                // Being among the least sharp photos on this phone is only a hint: some share of the
+                // library always is, however good the photos are. Losing clearly to a better shot of
+                // the same scene is real evidence.
+                if (isVeryBlurryInSet) {
                     strong++
-                    chips += "Very blurry"
+                    chips += "Blurry, sharper shot exists"
                 } else if (sharp != null && somewhatBlurryCutoff != null && sharp <= somewhatBlurryCutoff) {
                     weak++
                     chips += "Somewhat blurry"
@@ -674,7 +671,7 @@ object DetectionEngine {
                 }
 
                 if (item.width > 0 && item.height > 0 && item.megapixels < thresholds.tinyImageMaxMegapixels) {
-                    strong++
+                    weak++
                     chips += "Tiny image"
                 }
 
@@ -780,9 +777,6 @@ object DetectionEngine {
                         isDoc -> add(ext.uppercase())
                         isArchive -> add("${ext.uppercase()} archive")
                         isAudio -> add("Audio")
-                    }
-                    if (file.sizeBytes >= t.largeFileChipBytes) {
-                        add("${file.sizeBytes / MB} MB file")
                     }
                 }
                 SuggestedItem(

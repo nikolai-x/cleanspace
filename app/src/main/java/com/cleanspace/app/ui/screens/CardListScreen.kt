@@ -1,5 +1,15 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.GlowButton
+import com.cleanspace.core.rules.sortMedia
+import com.cleanspace.core.rules.MediaSources
+import com.cleanspace.core.rules.MediaSort
+import com.cleanspace.app.ui.components.rememberInBackground
+import com.cleanspace.app.ui.components.SortChip
+import com.cleanspace.app.ui.components.ChoiceChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.LazyListState
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -33,13 +43,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Compress
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Undo
@@ -47,31 +54,25 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Swipe
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.ZoomIn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
+import com.cleanspace.app.ui.components.PillChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.cleanspace.app.ui.components.SoftButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,13 +98,11 @@ import coil.compose.AsyncImage
 import com.cleanspace.app.BuildConfig
 import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.CompressionJob
-import com.cleanspace.app.ui.CompressionJobStatus
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CompressVideoButton
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.CompressionQueueBanner
-import com.cleanspace.app.ui.components.CompressionSavingsBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.FileTypeIconTile
 import com.cleanspace.app.ui.components.GuidedStepBanner
@@ -113,6 +112,8 @@ import com.cleanspace.app.ui.components.ShrinkVideoDialog
 import com.cleanspace.app.ui.components.TrimVideoDialog
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.components.cardDependsOnDeepAnalysis
+import com.cleanspace.app.ui.components.LocalGlassBarHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.DecisionState
@@ -124,6 +125,15 @@ import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.VideoCompressionEstimator
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
 import kotlin.math.abs
+
+private class CardListResult(
+    val items: List<SuggestedItem>,
+    val sources: List<Pair<String, Long>>,
+    val sort: MediaSort,
+    val viewKey: String
+)
+
+private const val BIGGEST_VIDEOS = "Biggest videos"
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -141,7 +151,7 @@ fun CardListScreen(
     onSetDecision: (MediaItem, DecisionState) -> Unit,
     onClearDecision: (String) -> Unit,
     onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
-    onShrinkVideosBatch: (List<MediaItem>, ShrinkTarget?) -> Unit,
+    onMoveToTrash: (MediaItem) -> Unit,
     onTrimVideo: (MediaItem, Long, Long, ShrinkTarget) -> Unit,
     onOpenCompressions: () -> Unit,
     onOpenSetGroup: (CleanupCard, String) -> Unit
@@ -149,7 +159,8 @@ fun CardListScreen(
     val supportsPhotoGrid = card == CleanupCard.SCREENSHOTS ||
         card == CleanupCard.NOT_FROM_CAMERA ||
         card == CleanupCard.PROBABLY_NOT_KEEPERS
-    var sortMode by remember(card) { mutableIntStateOf(if (card == CleanupCard.SCREENSHOTS) 1 else 0) } // 0=Largest, 1=Oldest, 2=Newest
+    var sortMode by rememberSaveable(card) { mutableStateOf(if (card == CleanupCard.SCREENSHOTS) MediaSort.OLDEST else MediaSort.LARGEST) }
+    var sourceFilter by rememberSaveable(card) { mutableStateOf<String?>(null) }
     var mediaTypeFilter by remember(card) { mutableStateOf<MediaType?>(null) }
     var chipFilter by remember(card) { mutableStateOf<String?>(null) }
     var hideTinyItems by remember(card) { mutableStateOf(false) }
@@ -201,21 +212,23 @@ fun CardListScreen(
 
     val quickChips: List<String> = remember(rawItems, card) {
         when (card) {
-            CleanupCard.NOT_FROM_CAMERA -> rawItems.map { it.subGroup }.filter { it.isNotBlank() }.distinct()
+            CleanupCard.NOT_FROM_CAMERA -> emptyList() // the source menu covers these
             CleanupCard.LARGE_VIDEOS -> listOf("4K", "1080p", "> 100 MB", "> 250 MB")
-            CleanupCard.PROBABLY_NOT_KEEPERS -> listOf("Blurry", "Dark", "Short video", "Tiny")
+            CleanupCard.PROBABLY_NOT_KEEPERS -> listOf("Blurry", "Dark", "Short video")
             CleanupCard.FILES -> listOf("PDF", "Docs", "APK", "Archive", "Audio", "> 50 MB")
             CleanupCard.SCREENSHOTS -> listOf("> 30 days", "> 6 months", "> 1 year")
             else -> emptyList()
         }
     }
 
-    val filteredItems = remember(rawItems, mediaTypeFilter, chipFilter, hideTinyItems, searchQuery, card) {
+    // Filtering and sorting a large library takes a while, so it runs in the background.
+    val result by rememberInBackground(rawItems, mediaTypeFilter, chipFilter, hideTinyItems, searchQuery, card, sortMode, sourceFilter) {
         val q = searchQuery.trim().lowercase()
         val now = System.currentTimeMillis()
         val mb = 1024L * 1024L
         val dayMs = 86_400_000L
-        rawItems.filter { s ->
+        val sourceOf = MediaSources.lookup()
+        val beforeSource = rawItems.filter { s ->
             if (mediaTypeFilter != null && s.item.type != mediaTypeFilter) return@filter false
             if (hideTinyItems && s.item.sizeBytes < mb) return@filter false
             if (q.isNotEmpty() &&
@@ -224,7 +237,6 @@ fun CardListScreen(
             ) return@filter false
             val cf = chipFilter ?: return@filter true
             when (card) {
-                CleanupCard.NOT_FROM_CAMERA -> s.subGroup == cf
                 CleanupCard.LARGE_VIDEOS -> when (cf) {
                     "4K" -> s.item.width >= 3840 || s.item.height >= 3840
                     "1080p" -> minOf(s.item.width, s.item.height) in 1080..2159
@@ -236,7 +248,6 @@ fun CardListScreen(
                     "Blurry" -> s.chips.any { it.contains("blurry", ignoreCase = true) }
                     "Dark" -> s.chips.any { it.contains("dark", ignoreCase = true) }
                     "Short video" -> s.item.type == MediaType.VIDEO
-                    "Tiny" -> s.chips.any { it.contains("tiny", ignoreCase = true) }
                     else -> true
                 }
                 CleanupCard.FILES -> {
@@ -263,20 +274,21 @@ fun CardListScreen(
                 else -> true
             }
         }
+        val sources = beforeSource.groupBy { sourceOf(it.item) }
+            .map { (name, items) -> name to items.sumOf { it.item.sizeBytes } }
+            .sortedByDescending { it.second }
+        val list = if (sourceFilter == null) beforeSource else beforeSource.filter { sourceOf(it.item) == sourceFilter }
+        CardListResult(
+            items = sortMedia(list, sortMode) { it.item },
+            sources = sources,
+            sort = sortMode,
+            viewKey = listOf(card, sortMode, sourceFilter, chipFilter, mediaTypeFilter, hideTinyItems).joinToString("|")
+        )
     }
 
-    val sortedItems = remember(filteredItems, sortMode) {
-        when (sortMode) {
-            1 -> filteredItems.sortedBy { DateAndSourceRules.effectiveDateMillis(it.item) }
-            2 -> filteredItems.sortedByDescending { DateAndSourceRules.effectiveDateMillis(it.item) }
-            else -> filteredItems.sortedByDescending { it.item.sizeBytes }
-        }
-    }
-    val sortLabel = when (sortMode) {
-        1 -> "Oldest"
-        2 -> "Newest"
-        else -> "Largest"
-    }
+    val sortedItems = result?.items.orEmpty()
+    val shownSort = result?.sort ?: sortMode
+    val appNames = remember(snap) { snap?.appUsageItems.orEmpty().associate { it.packageName to it.appName } }
 
     val totalBytes = remember(sortedItems) { sortedItems.sumOf { it.item.sizeBytes } }
     val summary = snap?.cardSummaries?.firstOrNull { it.card == card }
@@ -298,7 +310,7 @@ fun CardListScreen(
                         )
                         if (sortedItems.isNotEmpty()) {
                             Text(
-                                "${sortedItems.size} items · ${Formatters.formatBytes(totalBytes)}",
+                                "${Formatters.itemCount(sortedItems.size)} · ${Formatters.formatBytes(totalBytes)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -316,16 +328,11 @@ fun CardListScreen(
                             Icon(
                                 Icons.Outlined.History,
                                 contentDescription = "Compression queue & history",
-                                tint = if (state.isCompressingOrQueued) ext.purple else MaterialTheme.colorScheme.onBackground
+                                tint = if (state.isCompressingOrQueued) ext.neutral else MaterialTheme.colorScheme.onBackground
                             )
                         }
                     }
                     if (rawItems.isNotEmpty()) {
-                        FilterChip(
-                            selected = sortMode != 0,
-                            onClick = { sortMode = (sortMode + 1) % 3 },
-                            label = { Text(sortLabel) }
-                        )
                         IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
                             Icon(
                                 if (showSearch) Icons.Default.Close else Icons.Outlined.Search,
@@ -379,14 +386,14 @@ fun CardListScreen(
                     onValueChange = { searchQuery = it },
                     placeholder = { Text("Search filename or folder…") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
 
-            if (rawItems.isNotEmpty() && (showMediaTypeFilter || hasTinyAndBigMix || quickChips.isNotEmpty())) {
+            if (rawItems.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -394,7 +401,23 @@ fun CardListScreen(
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilterChip(
+                    SortChip(sortMode) { sortMode = it }
+                    val sources = result?.sources.orEmpty()
+                    if (sources.size > 1 || sourceFilter != null) {
+                        ChoiceChip(
+                            selected = sourceFilter,
+                            options = listOf<String?>(null) + sources.map { it.first },
+                            label = { name ->
+                                val bytes = sources.firstOrNull { it.first == name }?.second
+                                if (name == null) "From anywhere"
+                                else sourceLabel(name, appNames) + (bytes?.let { " · ${Formatters.formatBytes(it)}" } ?: "")
+                            },
+                            chipLabel = sourceFilter?.let { "From ${sourceLabel(it, appNames)}" } ?: "From anywhere",
+                            onSelect = { sourceFilter = it },
+                            highlighted = sourceFilter != null
+                        )
+                    }
+                    if (showMediaTypeFilter || hasTinyAndBigMix || quickChips.isNotEmpty()) PillChip(
                         selected = mediaTypeFilter == null && chipFilter == null && !hideTinyItems,
                         onClick = {
                             mediaTypeFilter = null
@@ -404,21 +427,21 @@ fun CardListScreen(
                         label = { Text("All (${rawItems.size})") }
                     )
                     if (hasTinyAndBigMix) {
-                        FilterChip(
+                        PillChip(
                             selected = hideTinyItems,
                             onClick = { hideTinyItems = !hideTinyItems },
                             label = { Text("> 1 MB") }
                         )
                     }
                     if (showMediaTypeFilter) {
-                        FilterChip(
+                        PillChip(
                             selected = mediaTypeFilter == MediaType.VIDEO,
                             onClick = {
                                 mediaTypeFilter = if (mediaTypeFilter == MediaType.VIDEO) null else MediaType.VIDEO
                             },
                             label = { Text("Videos ($videoCount)") }
                         )
-                        FilterChip(
+                        PillChip(
                             selected = mediaTypeFilter == MediaType.PHOTO,
                             onClick = {
                                 mediaTypeFilter = if (mediaTypeFilter == MediaType.PHOTO) null else MediaType.PHOTO
@@ -427,7 +450,7 @@ fun CardListScreen(
                         )
                     }
                     quickChips.forEach { label ->
-                        FilterChip(
+                        PillChip(
                             selected = chipFilter == label,
                             onClick = {
                                 chipFilter = if (chipFilter == label) null else label
@@ -439,14 +462,13 @@ fun CardListScreen(
             }
 
             // Live compression queue / history banner
-            if (state.isCompressingOrQueued || (card == CleanupCard.LARGE_VIDEOS && state.compressedHistory.isNotEmpty())) {
+            if (state.isCompressingOrQueued || (card == CleanupCard.LARGE_VIDEOS && state.compressionsToCheck > 0)) {
                 val activeJob = state.activeCompressionJob
                 CompressionQueueBanner(
                     activeName = activeJob?.let { "${it.item.displayName} (${it.target.label})" },
                     activeProgress = activeJob?.progress ?: 0f,
                     queuedCount = state.queuedCompressionJobs.size,
-                    completedCount = state.compressedHistory.size,
-                    totalReductionText = Formatters.formatBytes(state.totalCompressionReductionBytes),
+                    toCheckCount = state.compressionsToCheck,
                     onOpenQueue = onOpenCompressions,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
@@ -469,7 +491,7 @@ fun CardListScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = { if (allVideosSelected) onDeselectAll(allVideoIds) else onSelectAll(allVideoIds) }) {
-                        Text(if (allVideosSelected) "Clear selection" else "Select all ${allVideoIds.size}")
+                        Text(if (allVideosSelected) "Clear selection" else "Select all")
                     }
                     Spacer(Modifier.weight(1f))
                     if (estSaved > 0L) {
@@ -486,7 +508,6 @@ fun CardListScreen(
             summary?.warningBanner?.let { warn ->
                 CleanCard(
                     containerColor = ext.warningContainer.copy(alpha = 0.55f),
-                    borderColor = ext.warning.copy(alpha = 0.35f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -509,7 +530,9 @@ fun CardListScreen(
                 )
             }
 
-            if (sortedItems.isEmpty()) {
+            if (result == null) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else if (sortedItems.isEmpty()) {
                 val needsAllFilesForFilesCard = card == CleanupCard.FILES &&
                     BuildConfig.IS_FULL_FLAVOR &&
                     !state.hasAllFilesPermission
@@ -528,7 +551,7 @@ fun CardListScreen(
                         },
                         action = if (needsAllFilesForFilesCard) {
                             {
-                                Button(onClick = onRequestAllFilesAccess, shape = RoundedCornerShape(12.dp)) {
+                                GlowButton(onClick = onRequestAllFilesAccess, shape = CircleShape) {
                                     Text("Allow All Files Access")
                                 }
                             }
@@ -536,8 +559,9 @@ fun CardListScreen(
                     )
                 }
             } else if (swipeMode) {
+                Box(Modifier.padding(bottom = LocalGlassBarHeight.current)) {
                 SwipeReviewPane(
-                    sessionKey = "${card.name}_${showSkippedOnly}_${sortMode}_${mediaTypeFilter}_${chipFilter}_$searchQuery",
+                    sessionKey = "${card.name}_${showSkippedOnly}_${sortMode}_${mediaTypeFilter}_${chipFilter}_${sourceFilter}_$searchQuery",
                     initialItems = sortedItems,
                     onRemove = { item -> onToggleSelect(item.id) },
                     onKeep = { item -> onSetDecision(item, DecisionState.KEEP) },
@@ -548,9 +572,12 @@ fun CardListScreen(
                     },
                     onPlayVideo = { item -> fullScreenItem = item }
                 )
+                }
             } else {
-                val grouped = remember(sortedItems) {
-                    if (card == CleanupCard.LARGE_VIDEOS) mapOf("Biggest videos" to sortedItems)
+                val grouped = remember(sortedItems, shownSort) {
+                    // By date means one timeline, not a separate one inside every group.
+                    if (shownSort.isByDate) sortedItems.groupBy { monthLabel(it.item) }
+                    else if (card == CleanupCard.LARGE_VIDEOS) mapOf(BIGGEST_VIDEOS to sortedItems)
                     else sortedItems.groupBy { it.subGroup.ifBlank { "All items" } }
                 }
                 val compSummary = remember(card, sortedItems) {
@@ -559,7 +586,11 @@ fun CardListScreen(
                     } else null
                 }
 
+                // A new sorting or filter starts at the top of the list.
+                val viewKey = result?.viewKey
+                val listState = rememberSaveable(viewKey, saver = LazyListState.Saver) { LazyListState() }
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
@@ -569,8 +600,8 @@ fun CardListScreen(
                     if (card == CleanupCard.LARGE_VIDEOS && takeGroups.isNotEmpty()) {
                         item(key = "video_tabs") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(selected = videoTab == 0, onClick = { videoTab = 0 }, label = { Text("Biggest") })
-                                FilterChip(selected = videoTab == 1, onClick = { videoTab = 1 }, label = { Text("Similar sets (${takeGroups.size})") })
+                                PillChip(selected = videoTab == 0, onClick = { videoTab = 0 }, label = { Text("Biggest") })
+                                PillChip(selected = videoTab == 1, onClick = { videoTab = 1 }, label = { Text("Similar sets (${takeGroups.size})") })
                             }
                         }
                     }
@@ -598,7 +629,7 @@ fun CardListScreen(
                             CleanCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(20.dp))
                                     .combinedClickable(onClick = { onOpenSetGroup(CleanupCard.LARGE_VIDEOS, takeGroup.id) })
                             ) {
                                 Column(
@@ -684,7 +715,8 @@ fun CardListScreen(
                                 modifier = Modifier.padding(top = 6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
+                                // The row above the list already selects all big videos.
+                                if (groupName != BIGGEST_VIDEOS) Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
@@ -696,7 +728,7 @@ fun CardListScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "${groupItems.size} items · ${Formatters.formatBytes(groupBytes)}",
+                                            text = "${Formatters.itemCount(groupItems.size)} · ${Formatters.formatBytes(groupBytes)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -713,9 +745,9 @@ fun CardListScreen(
                                 val waOriginals = groupItems.filter { "Original in Camera" in it.chips }
                                 if (waOriginals.isNotEmpty()) {
                                     val bytes = waOriginals.sumOf { it.item.sizeBytes }
-                                    OutlinedButton(
+                                    SoftButton(
                                         onClick = { onSelectAll(waOriginals.map { it.item.id }) },
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = CircleShape,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text("Select all with Original in Camera (${waOriginals.size} · ${Formatters.formatBytes(bytes)})")
@@ -729,7 +761,7 @@ fun CardListScreen(
                             items(rows, key = { row -> "grid_${groupName}_${row.first().item.id}" }) { rowItems ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     rowItems.forEach { suggested ->
                                         val item = suggested.item
@@ -774,7 +806,7 @@ fun CardListScreen(
                         }
                     }
 
-                    item { Spacer(Modifier.height(92.dp)) }
+                    item { Spacer(Modifier.height(24.dp + LocalGlassBarHeight.current).navigationBarsPadding()) }
                 }
             }
         }
@@ -787,6 +819,7 @@ fun CardListScreen(
             isSelected = item.id in state.selectedForRemoval,
             onDismiss = { fullScreenItem = null },
             onToggleSelect = { onToggleSelect(item.id) },
+            onMoveToTrash = { onMoveToTrash(item) },
             onProtect = { onSetDecision(item, DecisionState.PROTECTED) },
             onShrinkVideo = if (item.type == MediaType.VIDEO) { { shrinkDialogItem = item } } else null,
             onTrimVideo = if (item.type == MediaType.VIDEO) { { trimDialogItem = item } } else null
@@ -837,13 +870,13 @@ private fun PhotoGridTile(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .then(
                 if (isSelected) {
-                    Modifier.border(2.5.dp, ext.danger, RoundedCornerShape(14.dp))
+                    Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
                 } else {
-                    Modifier.border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
+                    Modifier.border(1.dp, Color.Transparent, RoundedCornerShape(6.dp))
                 }
             )
             .combinedClickable(
@@ -934,7 +967,7 @@ private fun PhotoGridTile(
                 .padding(6.dp)
                 .size(24.dp)
                 .clip(CircleShape)
-                .background(if (isSelected) ext.danger else Color.Black.copy(alpha = 0.35f))
+                .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.35f))
                 .border(1.5.dp, Color.White, CircleShape),
             contentAlignment = Alignment.Center
         ) {
@@ -969,14 +1002,14 @@ private fun SuggestedItemCard(
 
     CleanCard(
         containerColor = if (isSelected) {
-            ext.dangerContainer.copy(alpha = 0.42f)
+            MaterialTheme.colorScheme.primaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        borderColor = if (isSelected) ext.danger.copy(alpha = 0.6f) else ext.cardBorder,
+        borderColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
                 onClick = onToggleSelect,
                 onLongClick = onLongPress
@@ -1041,6 +1074,7 @@ private fun SuggestedItemCard(
                         }
                     }
                 }
+                if (item.type == MediaType.FILE) TextButton(onClick = onTapPreview) { Text("Open") }
                 Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect() })
             }
             if (showShrinkAction) {
@@ -1048,9 +1082,9 @@ private fun SuggestedItemCard(
                     VideoCompressionEstimator.estimate(item, VideoCompressionEstimator.recommendedTarget(item))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
+                    SoftButton(
                         onClick = onTapPreview,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.weight(0.9f)
                     ) {
@@ -1058,13 +1092,13 @@ private fun SuggestedItemCard(
                         Spacer(Modifier.width(3.dp))
                         Text("Watch", maxLines = 1)
                     }
-                    OutlinedButton(
+                    SoftButton(
                         onClick = onTrim,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.weight(0.85f)
                     ) {
-                        Icon(Icons.Outlined.ContentCut, contentDescription = null, tint = ext.teal, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Outlined.ContentCut, contentDescription = null, tint = ext.neutral, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(3.dp))
                         Text("Trim", maxLines = 1)
                     }
@@ -1077,25 +1111,14 @@ private fun SuggestedItemCard(
                     )
                 }
             } else if (item.type == MediaType.VIDEO) {
-                OutlinedButton(
+                SoftButton(
                     onClick = onTapPreview,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Watch video")
-                }
-            } else if (item.type == MediaType.FILE) {
-                val isPdf = item.displayName.lowercase().endsWith(".pdf") || item.mimeType == "application/pdf"
-                OutlinedButton(
-                    onClick = onTapPreview,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isPdf) "Preview PDF" else "Inspect / Open file")
                 }
             }
         }
@@ -1277,8 +1300,8 @@ private fun SwipeReviewPane(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF0E1412)),
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF121C40)),
                     contentAlignment = Alignment.Center
                 ) {
                     AsyncImage(

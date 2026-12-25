@@ -31,12 +31,12 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.cleanspace.core.model.MediaItem
+import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.ports.Compressor
 import com.cleanspace.core.ports.ShrinkResult
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.VideoCompressionEstimator
-import com.cleanspace.platform.media.AndroidMediaLibrary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -81,7 +81,8 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 (videoBitrate.toLong() + 256_000L) * expectedDurationMs / 8_000L,
                 10L * 1024L * 1024L
             )
-            val outputDir = context.externalCacheDir ?: context.cacheDir
+            val outputDir = PrivateCopies.folder(context)
+            // Room for the private copy and for the one that keeping it adds to the gallery.
             val requiredBytes = estimatedOutput * 2 + SAFETY_BUFFER_BYTES
             val availableBytes = StatFs(outputDir.absolutePath).availableBytes
             if (availableBytes < requiredBytes) {
@@ -92,7 +93,7 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 )
             }
 
-            val outputFile = File.createTempFile("shrink-", ".mp4", outputDir)
+            val outputFile = PrivateCopies.newUnfinishedFile(outputDir)
             unfinishedOutput = outputFile
 
             val transformError = runTransform(
@@ -168,17 +169,25 @@ class AndroidCompressor(private val context: Context) : Compressor {
                 else -> "${target.heightPx}p_hevc"
             }
             val shrunkBytes = outputFile.length()
-            val savedUri = AndroidMediaLibrary(context).saveCompressedVideo(
-                file = outputFile,
-                name = "${stem}_${suffix}.mp4",
-                dateTakenMillis = preFlight.captureMetadata?.recordedAtMillis ?: item.dateTakenMillis ?: item.dateModifiedMillis,
-                isFavorite = item.isFavorite,
-                modifiedMillis = item.dateModifiedMillis,
-                originalUri = Uri.parse(item.uri)
-            )
+            val name = "${stem}_${suffix}.mp4"
+            val (copyId, copy) = PrivateCopies.finish(outputFile, name, item.dateModifiedMillis)
             ShrinkResult(
                 success = true,
-                outputUri = savedUri.toString(),
+                output = MediaItem(
+                    id = copyId,
+                    uri = Uri.fromFile(copy).toString(),
+                    path = copy.absolutePath,
+                    displayName = name,
+                    mimeType = "video/mp4",
+                    type = MediaType.VIDEO,
+                    sizeBytes = shrunkBytes,
+                    dateTakenMillis = preFlight.captureMetadata?.recordedAtMillis ?: item.dateTakenMillis ?: item.dateModifiedMillis,
+                    dateModifiedMillis = copy.lastModified(),
+                    width = outputInfo.width,
+                    height = outputInfo.height,
+                    durationMillis = outputInfo.durationMs,
+                    isMediaStoreIndexed = false
+                ),
                 originalBytes = item.sizeBytes,
                 shrunkBytes = shrunkBytes,
                 isHdrToneMapped = preFlight.isHdr && !outputInfo.isHdr

@@ -1,7 +1,7 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.GlowButton
 import android.net.Uri
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -34,13 +32,12 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.cleanspace.app.ui.components.SoftButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -69,12 +66,17 @@ import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.BeforeAfterVideoDialog
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.ComparisonAction
 import com.cleanspace.app.ui.components.EmptyStateView
-import com.cleanspace.app.ui.components.GradientActionButton
-import com.cleanspace.app.ui.components.LuminousPanel
+import com.cleanspace.app.ui.components.PrimaryActionButton
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.DecisionState
+import com.cleanspace.core.model.TrashEntry
+import com.cleanspace.platform.compressor.OriginalState
+import com.cleanspace.platform.compressor.SmallerCopyAction
+import com.cleanspace.platform.compressor.daysLeft
+import com.cleanspace.platform.compressor.smallerCopyAction
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +93,8 @@ fun CompressionsScreen(
     onClearHistory: () -> Unit,
     onKeepCompressedCopy: (String) -> Unit,
     onKeepAllCompressedCopies: (List<String>) -> Unit,
+    onSaveCompressedCopy: (String) -> Unit,
+    onUndoKeep: (String) -> Unit,
     onRestoreTrashEntry: (String) -> Unit,
     onOpenLargeVideos: () -> Unit
 ) {
@@ -100,7 +104,7 @@ fun CompressionsScreen(
     val failed = state.failedCompressionJobs
     val history = state.compressedHistory
     // Copies whose original is still there and may be replaced: the same rule as the single "Keep" button.
-    val keepableIds = history.filter { canKeepSmallerCopy(state, it) }.map { it.id }
+    val keepableIds = history.filter { actionFor(state, it) == SmallerCopyAction.KEEP }.map { it.id }
 
     var compareRecord by remember { mutableStateOf<CompressedVideoRecord?>(null) }
     var confirmKeepAll by remember { mutableStateOf(false) }
@@ -160,7 +164,7 @@ fun CompressionsScreen(
                     title = "No compressions yet",
                     subtitle = "Open Large Videos or Browse Videos and tap Shrink on any video — you can queue multiple videos at once and watch progress here.",
                     action = {
-                        GradientActionButton(
+                        PrimaryActionButton(
                             text = "Browse large videos",
                             leadingIcon = Icons.Outlined.Movie,
                             onClick = onOpenLargeVideos,
@@ -182,13 +186,13 @@ fun CompressionsScreen(
         ) {
             // Summary panel
             item(key = "compression_summary") {
-                LuminousPanel(modifier = Modifier.fillMaxWidth()) {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            "TOTAL SIZE REDUCTION",
+                            "Smaller by",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.success,
                             fontWeight = FontWeight.Bold
@@ -198,27 +202,27 @@ fun CompressionsScreen(
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Row(
+                        if (active != null || queued.isNotEmpty()) Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             SummaryPill(
-                                label = "Active",
+                                label = "In progress",
                                 value = "${(if (active != null) 1 else 0) + queued.size}",
                                 accent = ext.blue,
                                 modifier = Modifier.weight(1f)
                             )
                             SummaryPill(
-                                label = "Compressed",
+                                label = "Done",
                                 value = "${history.size}",
                                 accent = ext.success,
                                 modifier = Modifier.weight(1f)
                             )
                             val estQueuedBytes = (listOfNotNull(active) + queued).sumOf { it.estimatedSavedBytes }
                             SummaryPill(
-                                label = "Est. queued",
+                                label = "Will save about",
                                 value = Formatters.formatBytes(estQueuedBytes),
-                                accent = ext.purple,
+                                accent = ext.neutral,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -298,9 +302,9 @@ fun CompressionsScreen(
                 }
                 if (keepableIds.size >= 2) {
                     item(key = "keep_all") {
-                        Button(
+                        GlowButton(
                             onClick = { confirmKeepAll = true },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CircleShape,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Text("Keep all ${keepableIds.size} smaller copies")
@@ -310,6 +314,7 @@ fun CompressionsScreen(
                 items(history, key = { "h_${it.id}" }) { record ->
                     CompressedHistoryCard(
                         record = record,
+                        status = statusFor(state, record),
                         onPlay = { compareRecord = record }
                     )
                 }
@@ -324,7 +329,7 @@ fun CompressionsScreen(
             text = {
                 Text(
                     "Each smaller copy takes its original's place in the gallery, and the originals move to the " +
-                        "30-day trash. Favorites and protected videos are left out. Android may ask you to confirm."
+                        "30-day trash, so you can undo this. Favorites and protected videos are left out. Android may ask you to confirm."
                 )
             },
             confirmButton = {
@@ -338,26 +343,57 @@ fun CompressionsScreen(
     }
 
     compareRecord?.let { record ->
-        val outputTrash = state.activeTrash.firstOrNull {
-            it.itemId == record.outputItem?.id || (record.outputUri.isNotBlank() && it.uri == record.outputUri)
-        }
+        val outputTrash = outputTrashEntry(state, record)
         val afterUri = if (outputTrash != null) "" else record.outputUri.ifBlank {
             if (record.outputPath.isNotBlank()) Uri.fromFile(File(record.outputPath)).toString() else ""
         }
-        val trashEntry = state.activeTrash.firstOrNull { it.itemId == record.originalItemId }
+        val trashEntry = state.activeTrash.firstOrNull(record::isOriginalIn)
         val beforeUri: String? = when {
             trashEntry?.holdingPath?.let { File(it).exists() } == true -> "file://${trashEntry.holdingPath}"
             trashEntry != null && trashEntry.uri.isNotBlank() -> trashEntry.uri
+            // That entry now holds the smaller copy, so there is no "before" left to show.
+            record.replacedInPlace -> null
             record.originalUri.isNotBlank() -> record.originalUri
             record.originalPath.isNotBlank() && File(record.originalPath).exists() -> "file://${record.originalPath}"
             else -> state.allItemsById[record.originalItemId]?.uri
         }
 
-        val original = state.allItemsById[record.originalItemId]
-        val canDiscardOutput = record.originalItem != null && outputTrash == null && trashEntry == null &&
-            original != null && !original.isTrashed && afterUri.isNotBlank()
-        val canKeepOutput = canDiscardOutput && !original.isFavorite &&
-            state.decisions[record.originalItemId]?.state != DecisionState.PROTECTED
+        val action = actionFor(state, record)
+        val canDiscardOutput = record.originalItem != null && outputTrash == null && afterUri.isNotBlank() &&
+            originalState(state, record) == OriginalState.AVAILABLE
+        val mainAction = when (action) {
+            SmallerCopyAction.KEEP -> ComparisonAction(
+                label = "Keep smaller copy",
+                onClick = { onKeepCompressedCopy(record.id) },
+                confirmTitle = "Keep the smaller copy?",
+                confirmText = "The original is backed up to the 30-day trash first. Then the smaller video takes its exact place in the gallery. You can undo this until the trash is emptied.",
+                confirmLabel = "Keep"
+            )
+            SmallerCopyAction.UNDO_KEEP -> ComparisonAction(
+                label = "Undo: restore original",
+                onClick = { onUndoKeep(record.id) },
+                confirmTitle = "Restore the original?",
+                confirmText = "The original returns to its place in the gallery. " +
+                    if (record.replacedInPlace) "The smaller copy stays in CleanSpace until you decide again."
+                    else "Once that is verified, the smaller copy goes to the 30-day trash.",
+                confirmLabel = "Restore"
+            )
+            SmallerCopyAction.SAVE_TO_GALLERY -> ComparisonAction("Save to gallery", { onSaveCompressedCopy(record.id) })
+            SmallerCopyAction.RESTORE_COPY -> outputTrash?.let {
+                ComparisonAction("Restore smaller copy", { onRestoreTrashEntry(it.id) })
+            }
+            SmallerCopyAction.RESTORE_ORIGINAL -> trashEntry?.let {
+                ComparisonAction("Restore original", { onRestoreTrashEntry(it.id) })
+            }
+            SmallerCopyAction.NONE -> null
+        }
+        val note = when {
+            action == SmallerCopyAction.UNDO_KEEP && trashEntry != null ->
+                "Undo is possible for ${daysText(trashEntry.expiresAtMillis)}. Until then, the original still takes up " +
+                    "${Formatters.formatBytes(record.originalBytes)}."
+            outputTrash == null && record.isPrivateCopy -> "This copy is only in CleanSpace. Your gallery does not show it yet."
+            else -> null
+        }
 
         BeforeAfterVideoDialog(
             displayName = record.displayName,
@@ -368,10 +404,9 @@ fun CompressionsScreen(
             afterUri = afterUri,
             beforeUri = beforeUri,
             isHdrToneMapped = record.isHdrToneMapped,
-            onKeepOutput = if (canKeepOutput) { { onKeepCompressedCopy(record.id) } } else null,
+            note = note,
+            mainAction = mainAction,
             onDiscardOutput = if (canDiscardOutput) { { onDiscardCompressedCopy(record.id) } } else null,
-            restoreLabel = if (outputTrash != null) "Restore smaller copy" else "Restore original",
-            onRestoreOriginal = (trashEntry ?: outputTrash)?.let { entry -> { onRestoreTrashEntry(entry.id) } },
             onDismiss = { compareRecord = null }
         )
     }
@@ -386,8 +421,7 @@ private fun SummaryPill(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF0D1B20).copy(alpha = 0.68f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        color = Color(0xFF22305C).copy(alpha = 0.68f),
         modifier = modifier
     ) {
         Column(
@@ -421,8 +455,7 @@ private fun ActiveCompressionCard(
     val pct = (job.progress * 100f).toInt().coerceIn(0, 100)
 
     CleanCard(
-        containerColor = ext.panelTop.copy(alpha = 0.92f),
-        borderColor = ext.success.copy(alpha = 0.50f),
+        containerColor = ext.panel.copy(alpha = 0.92f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -496,7 +529,7 @@ private fun ActiveCompressionCard(
                     .height(6.dp)
                     .clip(RoundedCornerShape(999.dp)),
                 color = ext.success,
-                trackColor = Color(0xFF213C37),
+                trackColor = Color(0xFF2B3A6B),
                 strokeCap = StrokeCap.Round
             )
 
@@ -511,7 +544,7 @@ private fun ActiveCompressionCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedButton(
+                SoftButton(
                     onClick = onCancel,
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -610,7 +643,6 @@ private fun FailedCompressionCard(
     val ext = CleanSpaceTheme.extended
     CleanCard(
         containerColor = ext.warningContainer.copy(alpha = 0.65f),
-        borderColor = ext.warning.copy(alpha = 0.40f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -644,6 +676,7 @@ private fun FailedCompressionCard(
 @Composable
 private fun CompressedHistoryCard(
     record: CompressedVideoRecord,
+    status: String?,
     onPlay: () -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
@@ -657,7 +690,7 @@ private fun CompressedHistoryCard(
     CleanCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onPlay)
     ) {
         Row(
@@ -730,9 +763,9 @@ private fun CompressedHistoryCard(
                         contentColor = ext.success
                     )
                     CompactTag(
-                        text = "Before / After",
-                        containerColor = ext.purpleContainer,
-                        contentColor = ext.purple
+                        text = status ?: "Before / After",
+                        containerColor = ext.neutralContainer,
+                        contentColor = ext.neutral
                     )
                 }
             }
@@ -740,14 +773,41 @@ private fun CompressedHistoryCard(
     }
 }
 
-/** Whether a compressed copy can replace its original: both exist, nothing is trashed, the original is not kept on purpose. */
-private fun canKeepSmallerCopy(state: CleanSpaceUiState, record: CompressedVideoRecord): Boolean {
-    val outputTrashed = state.activeTrash.any {
+private fun outputTrashEntry(state: CleanSpaceUiState, record: CompressedVideoRecord): TrashEntry? =
+    state.activeTrash.firstOrNull {
         it.itemId == record.outputItem?.id || (record.outputUri.isNotBlank() && it.uri == record.outputUri)
     }
-    val originalTrashed = state.activeTrash.any { it.itemId == record.originalItemId }
-    val original = state.allItemsById[record.originalItemId] ?: return false
-    val hasOutput = record.outputUri.isNotBlank() || record.outputPath.isNotBlank()
-    return record.originalItem != null && !outputTrashed && !originalTrashed && !original.isTrashed && hasOutput &&
-        !original.isFavorite && state.decisions[record.originalItemId]?.state != DecisionState.PROTECTED
+
+private fun originalState(state: CleanSpaceUiState, record: CompressedVideoRecord): OriginalState {
+    val original = state.allItemsById[record.originalItemId]
+    return when {
+        state.activeTrash.any(record::isOriginalIn) -> OriginalState.IN_TRASH
+        // Before the list has loaded, a missing original means nothing.
+        state.allItemsById.isEmpty() || record.originalItem == null -> OriginalState.UNKNOWN
+        // A different size means that entry already holds a smaller copy, this one or another.
+        original == null || original.isTrashed || original.sizeBytes != record.originalBytes -> OriginalState.MISSING
+        else -> OriginalState.AVAILABLE
+    }
+}
+
+private fun actionFor(state: CleanSpaceUiState, record: CompressedVideoRecord): SmallerCopyAction = smallerCopyAction(
+    hasCopy = record.outputUri.isNotBlank() || record.outputPath.isNotBlank(),
+    copyInTrash = outputTrashEntry(state, record) != null,
+    copyIsPrivate = record.isPrivateCopy,
+    original = originalState(state, record),
+    originalKeptOnPurpose = state.allItemsById[record.originalItemId]?.isFavorite == true ||
+        state.decisions[record.originalItemId]?.state == DecisionState.PROTECTED
+)
+
+/** What the list says about a copy that still needs a decision or can still be undone. */
+private fun statusFor(state: CleanSpaceUiState, record: CompressedVideoRecord): String? {
+    if (outputTrashEntry(state, record) != null) return "In trash"
+    if (record.isPrivateCopy) return "Not in gallery yet"
+    val original = state.activeTrash.firstOrNull(record::isOriginalIn) ?: return null
+    return "Undo: ${daysText(original.expiresAtMillis)}"
+}
+
+private fun daysText(expiresAtMillis: Long): String {
+    val days = daysLeft(expiresAtMillis, System.currentTimeMillis())
+    return if (days == 1) "1 day" else "$days days"
 }

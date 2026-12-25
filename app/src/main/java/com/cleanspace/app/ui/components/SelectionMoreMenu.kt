@@ -6,7 +6,6 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -65,7 +64,7 @@ fun SelectionMoreMenu(
             title = { Text("Protect forever?") },
             text = { Text("$what will never be suggested for cleanup again.") },
             confirmButton = {
-                Button(onClick = {
+                GlowButton(onClick = {
                     confirmProtect = false
                     onProtect(selected)
                 }) { Text("Protect forever") }

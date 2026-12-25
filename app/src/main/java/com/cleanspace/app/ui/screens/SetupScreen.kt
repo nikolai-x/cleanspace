@@ -1,8 +1,9 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.GlowButton
+import com.cleanspace.app.ui.components.DawnScenery
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,8 +20,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,12 +33,11 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import com.cleanspace.app.ui.components.PillChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.cleanspace.app.ui.components.SoftButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -61,8 +60,7 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
-import com.cleanspace.app.ui.components.GradientActionButton
-import com.cleanspace.app.ui.components.LuminousPanel
+import com.cleanspace.app.ui.components.PrimaryActionButton
 import com.cleanspace.app.ui.components.StatusPill
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.BackupAnswer
@@ -85,14 +83,14 @@ fun SetupScreen(
     val ext = CleanSpaceTheme.extended
     var showCloudSection by remember { mutableStateOf(state.cloudTestPhoto != null) }
 
+    DawnScenery()
     Scaffold(
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground,
         bottomBar = {
             Surface(
-                color = ext.panelMid.copy(alpha = 0.94f),
+                color = ext.panel.copy(alpha = 0.94f),
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                border = BorderStroke(1.dp, ext.glassBorder),
                 shadowElevation = 10.dp
             ) {
                 Column(
@@ -109,11 +107,10 @@ fun SetupScreen(
                             color = ext.warning
                         )
                     }
-                    GradientActionButton(
+                    PrimaryActionButton(
                         text = if (state.hasAnyScanPermission) "Scan & Start CleanSpace" else "Grant permission to continue",
                         onClick = onFinishSetup,
                         enabled = state.hasAnyScanPermission,
-                        showTrailingArrow = state.hasAnyScanPermission,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -131,24 +128,7 @@ fun SetupScreen(
         ) {
             // Welcome hero
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(ext.actionStart, ext.actionMid, ext.actionEnd)
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
+                Spacer(Modifier.height(124.dp))
                 Text(
                     "Free up space calmly",
                     style = MaterialTheme.typography.headlineLarge
@@ -174,14 +154,14 @@ fun SetupScreen(
                     )
                     CompactTag(
                         text = "No Auto-Delete",
-                        containerColor = ext.purpleContainer,
-                        contentColor = ext.purple
+                        containerColor = ext.neutralContainer,
+                        contentColor = ext.neutral
                     )
                 }
             }
 
             // Step 1: Permissions with live status pills
-            LuminousPanel(modifier = Modifier.fillMaxWidth()) {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -216,7 +196,7 @@ fun SetupScreen(
                     )
 
                     if (BuildConfig.IS_FULL_FLAVOR) {
-                        HorizontalDivider(color = ext.cardBorder)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         PermissionRow(
                             icon = Icons.Outlined.FolderOpen,
@@ -229,7 +209,7 @@ fun SetupScreen(
                             onClick = onRequestAllFilesAccess
                         )
 
-                        HorizontalDivider(color = ext.cardBorder)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         PermissionRow(
                             icon = Icons.Outlined.DeleteOutline,
@@ -291,7 +271,7 @@ fun SetupScreen(
 
                     AnimatedVisibility(visible = showCloudSection || state.cloudTestPhoto != null) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            HorizontalDivider(color = ext.cardBorder)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             Text("Are your photos backed up?", style = MaterialTheme.typography.labelLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -300,7 +280,7 @@ fun SetupScreen(
                                     BackupAnswer.NO to "No",
                                     BackupAnswer.NOT_SURE to "Not sure"
                                 ).forEach { (answer, label) ->
-                                    FilterChip(
+                                    PillChip(
                                         selected = state.settings.backupAnswer == answer,
                                         onClick = { onAnswerBackup(answer) },
                                         label = { Text(label) }
@@ -332,9 +312,9 @@ fun SetupScreen(
 
                             val testPhoto = state.cloudTestPhoto
                             if (testPhoto == null) {
-                                OutlinedButton(
+                                SoftButton(
                                     onClick = onStartCloudTest,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = CircleShape,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text("Run 1-photo cloud sync test")
@@ -368,14 +348,14 @@ fun SetupScreen(
                                 }
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    OutlinedButton(
+                                    SoftButton(
                                         onClick = { onOpenCloudApp("com.google.android.apps.photos") },
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text("Google Photos")
                                     }
-                                    OutlinedButton(
+                                    SoftButton(
                                         onClick = { onOpenCloudApp("com.microsoft.skydrive") },
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.weight(1f)
@@ -386,14 +366,14 @@ fun SetupScreen(
 
                                 Text("Did it disappear from your cloud app too?", style = MaterialTheme.typography.labelLarge)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Button(
+                                    GlowButton(
                                         onClick = { onFinishCloudTest(CloudTestOutcome.DELETES_CLOUD_TOO) },
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text("Yes, cloud too")
                                     }
-                                    OutlinedButton(
+                                    SoftButton(
                                         onClick = { onFinishCloudTest(CloudTestOutcome.PHONE_ONLY) },
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.weight(1f)
@@ -456,17 +436,17 @@ private fun PermissionRow(
         }
         if (!granted) {
             if (isPrimary) {
-                Button(
+                GlowButton(
                     onClick = onClick,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(buttonLabel)
                 }
             } else {
-                OutlinedButton(
+                SoftButton(
                     onClick = onClick,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(buttonLabel)

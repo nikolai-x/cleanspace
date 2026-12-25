@@ -3,6 +3,7 @@ package com.cleanspace.platform.compressor
 import android.content.Context
 import android.util.AtomicFile
 import com.cleanspace.core.model.MediaItem
+import com.cleanspace.core.model.TrashEntry
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.VideoCompressionEstimator
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +55,9 @@ data class CompressionJobRecord(
         ShrinkTarget.entries.firstOrNull { it.heightPx == targetHeightPx } ?: ShrinkTarget.P1080
 }
 
+/** Trash ID of an original whose gallery entry now holds the smaller copy, so the two are never mixed up. */
+fun replacedOriginalId(recordId: String): String = "replaced_$recordId"
+
 @Serializable
 data class CompressedVideoRecord(
     val id: String,
@@ -70,8 +74,24 @@ data class CompressedVideoRecord(
     val originalUri: String = "",
     val originalPath: String = "",
     val originalItem: MediaItem? = null,
-    val outputItem: MediaItem? = null
-)
+    val outputItem: MediaItem? = null,
+    /** Remembered when compressing, in case the original is gone by the time the copy is saved. */
+    val originalDateAddedSeconds: Long? = null
+) {
+    /** The copy is still in the app's private storage, so no gallery has seen it. */
+    val isPrivateCopy: Boolean
+        get() = PrivateCopies.isPrivate(outputItem)
+
+    fun privateCopyExists(): Boolean = isPrivateCopy && File(outputPath).isFile
+
+    /** The copy was written into the original's own gallery entry; the original is in the holding folder. */
+    val replacedInPlace: Boolean
+        get() = outputItem != null && outputItem.id == originalItemId
+
+    /** Whether [entry] is this record's original in the trash. */
+    fun isOriginalIn(entry: TrashEntry): Boolean =
+        entry.itemId == if (replacedInPlace) replacedOriginalId(id) else originalItemId
+}
 
 /**
  * Process-wide, disk-backed compression queue & history store shared between
@@ -227,7 +247,9 @@ class CompressionQueueStore private constructor(private val appContext: Context)
 
     fun markCompleted(jobId: String, record: CompressedVideoRecord) {
         synchronized(ioLock) {
-            val updated = (listOf(record) + _history.value.filterNot { it.id == record.id }).take(MAX_HISTORY)
+            val updated = limitHistory(
+                listOf(record) + _history.value.filterNot { it.id == record.id }, MAX_HISTORY
+            ) { it.privateCopyExists() }
             persistHistory(updated)
             _history.value = updated
         }
@@ -320,11 +342,12 @@ class CompressionQueueStore private constructor(private val appContext: Context)
         persistQueue()
     }
 
-    fun clearHistory() {
-        synchronized(ioLock) {
-            historyFile().delete()
-            _history.value = emptyList()
-        }
+    /** Clears the list except for private copies: removing their record would lose the only way to reach them. */
+    fun clearHistory(): Int = synchronized(ioLock) {
+        val undecided = _history.value.filter { it.privateCopyExists() }
+        if (undecided.isEmpty()) historyFile().delete() else persistHistory(undecided)
+        _history.value = undecided
+        undecided.size
     }
 
     private fun historyFile() = AtomicFile(File(appContext.filesDir, HISTORY_FILE))

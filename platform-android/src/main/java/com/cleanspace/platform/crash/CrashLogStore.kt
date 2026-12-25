@@ -1,5 +1,7 @@
 package com.cleanspace.platform.crash
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import java.io.File
@@ -38,6 +40,43 @@ object CrashLogStore {
                 file.writeText(kept)
             }
         }
+    }
+
+    /**
+     * Notes when Android itself ended the app since the last check: it hung, ran out of memory, or
+     * crashed in native code. The crash handler below never sees those, so they left no trace.
+     * Reads from disk, so call it off the main thread. Returns true when something was added.
+     */
+    fun recordSystemExits(context: Context): Boolean {
+        val app = context.applicationContext
+        return runCatching {
+            val prefs = app.getSharedPreferences("exit_reasons", Context.MODE_PRIVATE)
+            val lastSeen = prefs.getLong("last_seen", 0L)
+            val exits = app.getSystemService(ActivityManager::class.java)
+                .getHistoricalProcessExitReasons(app.packageName, 0, 10)
+                .filter { it.timestamp > lastSeen }
+                .sortedBy { it.timestamp }
+            if (exits.isEmpty()) return false
+            var added = false
+            for (exit in exits) {
+                val what = SystemExitRules.describe(exit.reason, exit.importance) ?: continue
+                val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(exit.timestamp))
+                val stack = if (exit.reason == ApplicationExitInfo.REASON_ANR) {
+                    runCatching {
+                        exit.traceInputStream?.bufferedReader()?.use { SystemExitRules.mainThreadStack(it.lineSequence()) }
+                    }.getOrNull()
+                } else null
+                recordProblem("App stopped at $time", message = buildString {
+                    append(what)
+                    exit.description?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+                    append(", memory ${exit.pss / 1024} MB")
+                    if (!stack.isNullOrBlank()) append("\n").append(stack)
+                })
+                added = true
+            }
+            prefs.edit().putLong("last_seen", exits.last().timestamp).apply()
+            added
+        }.getOrDefault(false)
     }
 
     fun install(context: Context, appVersion: String, flavor: String) {

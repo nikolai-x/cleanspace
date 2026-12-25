@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.StatFs
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import com.cleanspace.core.model.Batch
@@ -19,10 +20,17 @@ import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.TrashEntry
 import com.cleanspace.core.ports.Trash
 import com.cleanspace.core.ports.TrashOperationResult
+import com.cleanspace.platform.compressor.CompressedVideoRecord
+import com.cleanspace.platform.compressor.CompressionQueueStore
+import com.cleanspace.platform.compressor.PrivateCopies
+import com.cleanspace.platform.compressor.replacedOriginalId
+import com.cleanspace.platform.crash.CrashLogStore
 import com.cleanspace.platform.db.CleanSpaceDatabase
 import com.cleanspace.platform.db.toCore
 import com.cleanspace.platform.db.toEntity
+import com.cleanspace.platform.media.rescanVideo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,6 +54,7 @@ class AndroidTrash(
         const val TRASH_RETENTION_DAYS = 30L
         const val RETENTION_MS = TRASH_RETENTION_DAYS * 86_400_000L
         const val MEDIA_STORE_CHUNK_SIZE = 150
+        private const val SWAP_SPARE_BYTES = 100L * 1024L * 1024L
 
         /**
          * The app and the daily worker share the holding folder. Without this lock, a file that was just
@@ -156,8 +165,13 @@ class AndroidTrash(
             }
             val destName = HoldingFiles.heldFileName(now, UUID.randomUUID().toString().take(6), src.name)
             val dest = File(holdDir, destName)
+            val modified = src.lastModified()
             val moved = runCatching {
-                src.renameTo(dest) || (src.copyTo(dest, overwrite = true).exists() && src.delete())
+                src.renameTo(dest) || run {
+                    val copied = src.copyTo(dest, overwrite = true).exists()
+                    dest.setLastModified(modified)
+                    copied && src.delete()
+                }
             }.getOrDefault(false)
 
             if (moved) {
@@ -226,6 +240,178 @@ class AndroidTrash(
         )
     }
 
+    private fun swapJournal() = File(context.noBackupFilesDir, "in_place_swap.json")
+
+    /** Whether [replaceOriginal] can work for this video: it needs direct file access and room for a backup. */
+    fun canReplaceOriginal(original: MediaItem): Boolean {
+        val target = File(original.path)
+        return original.isMediaStoreIndexed && InPlaceSwap.canReplace(original.path) &&
+            Environment.isExternalStorageManager() && target.isFile && target.canWrite() &&
+            StatFs(holdingFolder().absolutePath).availableBytes > original.sizeBytes + SWAP_SPARE_BYTES
+    }
+
+    /**
+     * Writes the smaller copy into the original's own gallery entry, so every gallery leaves it where it is.
+     * A verified backup of the original goes to the 30-day trash first. If anything fails, the original is
+     * written back; if the app is stopped halfway, that happens the next time the trash is used.
+     */
+    suspend fun replaceOriginal(
+        record: CompressedVideoRecord,
+        original: MediaItem,
+        copy: MediaItem,
+        card: CleanupCard?,
+        label: String
+    ): Replacement = withContext(Dispatchers.IO + NonCancellable) {
+        trashLock.withLock {
+            finishInterruptedSwap()
+            val journalFile = swapJournal()
+            check(!journalFile.exists()) { "An earlier replacement could not be finished." }
+            val target = File(original.path)
+            val source = File(copy.path)
+            check(target.length() == original.sizeBytes && source.length() == copy.sizeBytes) { "One of the videos changed." }
+
+            val now = System.currentTimeMillis()
+            val modified = target.lastModified()
+            val token = UUID.randomUUID().toString()
+            val backup = File(holdingFolder(), HoldingFiles.heldFileName(now, token.take(6), target.name))
+            InPlaceSwap.copyVerified(target, backup, modified)
+
+            val entry = TrashEntry(
+                id = "tr_${token.takeLast(10)}",
+                itemId = replacedOriginalId(record.id),
+                displayName = original.displayName,
+                originalPath = original.path,
+                uri = Uri.fromFile(backup).toString(),
+                holdingPath = backup.absolutePath,
+                isMediaStoreTrash = false,
+                batchId = "batch_${token.take(8)}",
+                sizeBytes = original.sizeBytes,
+                trashedAtMillis = now,
+                expiresAtMillis = now + RETENTION_MS
+            )
+            try {
+                InPlaceSwap.writeJournal(journalFile, InPlaceSwap.Journal(target.path, backup.path, modified))
+                InPlaceSwap.overwrite(target, source, modified)
+                val kept = original.copy(
+                    sizeBytes = target.length(),
+                    dateModifiedMillis = target.lastModified() / 1000L * 1000L,
+                    width = copy.width,
+                    height = copy.height,
+                    durationMillis = copy.durationMillis,
+                    // These describe the original's contents, so the copy has to be analysed on its own.
+                    partialHash = null,
+                    fullSha256 = null,
+                    dHash = null,
+                    videoMidDHash = null,
+                    videoEndDHash = null,
+                    sharpness = null,
+                    meanBrightness = null,
+                    brightPixelRatio = null,
+                    edgeDensity = null,
+                    videoDarkOrBlurryFrames = null,
+                    videoFrameDiffMean = null,
+                    videoIsShaky = false,
+                    analysisFailed = false
+                )
+                recordTrashedEntries(entry.batchId, card, label, listOf(entry), now)
+                check(CompressionQueueStore.getInstance(context).recordOutputPlacement(record.id, kept)) {
+                    "Could not save the comparison update."
+                }
+                journalFile.delete()
+                rescanVideo(context, target.path)
+                Replacement(kept, entry.batchId)
+            } catch (error: Exception) {
+                // Leaves the journal in place if even this fails, so it is tried again later.
+                runCatching {
+                    InPlaceSwap.writeJournal(journalFile, InPlaceSwap.Journal(target.path, backup.path, modified, entry.id))
+                    InPlaceSwap.overwrite(target, backup, modified)
+                    db.trashEntryDao().markRestored(listOf(entry.id))
+                    refreshBatchStatuses(setOf(entry.batchId))
+                    backup.delete()
+                    journalFile.delete()
+                    rescanVideo(context, target.path)
+                }.onFailure { CrashLogStore.recordProblem("Write original back", it) }
+                throw error
+            }
+        }
+    }
+
+    data class Replacement(val item: MediaItem, val batchId: String)
+
+    /** Settles a swap that was cut off. Afterwards the journal only still exists if that was not possible. */
+    private suspend fun finishInterruptedSwap() {
+        val file = swapJournal()
+        val journal = InPlaceSwap.readJournal(file)
+        if (journal == null) {
+            file.delete()
+            return
+        }
+        val target = File(journal.targetPath)
+        val backup = File(journal.backupPath)
+        val entry = db.trashEntryDao().getWithHoldingFile().firstOrNull { it.holdingPath == journal.backupPath }
+        val alreadySettled = !backup.isFile || !target.isFile || (journal.restoringEntryId == null && entry != null)
+        if (!alreadySettled) {
+            val written = runCatching { InPlaceSwap.overwrite(target, backup, journal.modifiedMillis) }
+                .onFailure { CrashLogStore.recordProblem("Write original back", it) }.isSuccess
+            if (!written) return
+            backup.delete()
+            rescanVideo(context, target.path)
+        }
+        if (journal.restoringEntryId != null && !backup.isFile) {
+            db.trashEntryDao().markRestored(listOf(journal.restoringEntryId))
+            entry?.let { refreshBatchStatuses(setOf(it.batchId)) }
+        }
+        file.delete()
+    }
+
+    /**
+     * Brings an original back into the gallery entry that now holds its smaller copy. The copy returns to the
+     * app's private storage, as before it was kept. Any other file at that place is left alone.
+     */
+    private suspend fun restoreReplaced(entry: TrashEntry): Boolean {
+        val backup = File(entry.holdingPath ?: return false)
+        val target = File(entry.originalPath)
+        val store = CompressionQueueStore.getInstance(context)
+        val record = store.history.value.firstOrNull {
+            it.replacedInPlace && it.isOriginalIn(entry) && it.outputPath == entry.originalPath
+        }
+        if (record == null || !backup.isFile || !target.isFile || target.length() != record.shrunkBytes) {
+            return restoreHoldingFile(entry)
+        }
+        return withContext(NonCancellable) {
+            runCatching {
+                val journalFile = swapJournal()
+                check(!journalFile.exists()) { "An earlier replacement could not be finished." }
+                val modified = backup.lastModified()
+                val folder = PrivateCopies.folder(context)
+                val unfinished = File(folder, "unfinished-${UUID.randomUUID()}.mp4")
+                InPlaceSwap.copyVerified(target, unfinished, modified)
+                val name = "${entry.displayName.substringBeforeLast('.').take(100)}_smaller.mp4"
+                val (id, file) = PrivateCopies.finish(unfinished, name, modified)
+                val kept = checkNotNull(record.outputItem)
+                val copy = kept.copy(
+                    id = id,
+                    uri = Uri.fromFile(file).toString(),
+                    path = file.absolutePath,
+                    displayName = name,
+                    dateModifiedMillis = file.lastModified(),
+                    isFavorite = false,
+                    isMediaStoreIndexed = false
+                )
+                check(store.recordOutputPlacement(record.id, copy) && file.isFile) { "Could not keep the smaller copy." }
+                InPlaceSwap.writeJournal(
+                    journalFile, InPlaceSwap.Journal(target.path, backup.path, modified, restoringEntryId = entry.id)
+                )
+                InPlaceSwap.overwrite(target, backup, modified)
+                db.trashEntryDao().markRestored(listOf(entry.id))
+                backup.delete()
+                journalFile.delete()
+                record.originalItem?.let { db.mediaItemDao().upsertAll(listOf(it.toEntity())) }
+                rescanVideo(context, target.path)
+            }.onFailure { CrashLogStore.recordProblem("Restore original", it) }.isSuccess
+        }
+    }
+
     private suspend fun recordTrashedEntries(
         batchId: String,
         card: CleanupCard?,
@@ -255,6 +441,7 @@ class AndroidTrash(
     }
 
     private suspend fun restoreEntriesLocked(entryIds: List<String>): Int {
+        finishInterruptedSwap()
         val entries = entryIds.chunked(400).flatMap { chunk ->
             db.trashEntryDao().getByIds(chunk)
         }.map { it.toCore() }
@@ -270,7 +457,7 @@ class AndroidTrash(
                     context.contentResolver.update(Uri.parse(entry.uri), values, null, null) > 0
                 }.getOrDefault(false)
             } else {
-                restoreHoldingFile(entry)
+                restoreReplaced(entry)
             }
             if (ok) {
                 restoredIds += entry.id
@@ -300,7 +487,11 @@ class AndroidTrash(
     }
 
     override suspend fun emptyEntries(entryIds: List<String>): Long = withContext(Dispatchers.IO) {
-        trashLock.withLock { emptyEntriesLocked(entryIds) }
+        trashLock.withLock {
+            // An interrupted swap may still need its backup.
+            finishInterruptedSwap()
+            if (swapJournal().exists()) 0L else emptyEntriesLocked(entryIds)
+        }
     }
 
     private suspend fun emptyEntriesLocked(entryIds: List<String>): Long {
@@ -345,6 +536,8 @@ class AndroidTrash(
     /** Adopts leftover files, drops entries the phone already cleared, and deletes expired held files. */
     suspend fun runMaintenance(nowMillis: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
         trashLock.withLock {
+            finishInterruptedSwap()
+            runCatching { InPlaceSwap.removePartialCopies(holdingFolder()) }
             runCatching { if (recoverHeldFiles(nowMillis)) syncHoldingManifest() }
             syncWithMediaTrash()
             expireHeldFiles(nowMillis)
@@ -436,6 +629,7 @@ class AndroidTrash(
     }
 
     private suspend fun expireHeldFiles(nowMillis: Long): Int {
+        if (swapJournal().exists()) return 0
         // Entries whose file could not be deleted stay listed and are tried again the next day.
         val deleted = db.trashEntryDao().getActive().map { it.toCore() }
             .filter { !it.isMediaStoreTrash && it.expiresAtMillis <= nowMillis }
@@ -449,11 +643,13 @@ class AndroidTrash(
     private suspend fun recoverHeldFiles(nowMillis: Long): Boolean {
         if (!Environment.isExternalStorageManager()) return false
         val rows = db.trashEntryDao().getWithHoldingFile()
+        val swapBackup = InPlaceSwap.readJournal(swapJournal())?.backupPath
         val found = HoldingFiles.findRecoverable(
             folder = holdingFolder(),
             knownIds = rows.mapTo(HashSet()) { it.id },
             // A file that is still there although its entry says "deleted" is a leftover too.
-            knownPaths = rows.filter { !it.permanentlyDeleted }.mapNotNullTo(HashSet()) { it.holdingPath },
+            knownPaths = rows.filter { !it.permanentlyDeleted }.mapNotNullTo(HashSet()) { it.holdingPath } +
+                listOfNotNull(swapBackup),
             nowMillis = nowMillis,
             retentionMillis = RETENTION_MS
         )
@@ -474,12 +670,25 @@ class AndroidTrash(
         return true
     }
 
+    suspend fun batchLabel(batchId: String): String? = withContext(Dispatchers.IO) {
+        db.batchDao().labelOf(batchId)
+    }
+
     override suspend fun listActiveTrash(): List<TrashEntry> = withContext(Dispatchers.IO) {
         db.trashEntryDao().getActive().map { it.toCore() }
     }
 
     private fun restoreHoldingFile(entry: TrashEntry): Boolean =
-        entry.holdingPath?.let { HoldingFiles.restore(File(it), entry.originalPath) } ?: false
+        entry.holdingPath?.let { HoldingFiles.restore(File(it), restoreTarget(entry)) } ?: false
+
+    /** A private smaller copy that is no longer listed would be unreachable, so it goes to the gallery instead. */
+    private fun restoreTarget(entry: TrashEntry): String {
+        if (!PrivateCopies.contains(PrivateCopies.folder(context), entry.originalPath)) return entry.originalPath
+        val isListed = CompressionQueueStore.getInstance(context).history.value.any { it.outputPath == entry.originalPath }
+        if (isListed) return entry.originalPath
+        val movies = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+        return File(File(movies, "CleanSpace"), entry.displayName).absolutePath
+    }
 
     private suspend fun refreshBatchStatuses(batchIds: Set<String>) {
         for (batchId in batchIds) {

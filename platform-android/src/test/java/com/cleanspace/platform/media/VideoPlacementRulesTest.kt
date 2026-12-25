@@ -50,4 +50,13 @@ class VideoPlacementRulesTest {
         assertFalse(publishKeepingDateAdded(1_700L) { 0 })
         assertFalse(publishKeepingDateAdded(null) { 0 })
     }
+
+    @Test
+    fun reportsDatesAndroidDidNotTakeOver() {
+        assertNull(positionProblem(100L, 100L, 50L, 50L))
+        assertNull("nothing to compare with", positionProblem(null, 999L, null, 999L))
+        assertNotNull(positionProblem(100L, 999L, 50L, 50L))
+        assertNotNull(positionProblem(100L, 100L, 50L, 999L))
+        assertNotNull(positionProblem(100L, null, 50L, 50L))
+    }
 }

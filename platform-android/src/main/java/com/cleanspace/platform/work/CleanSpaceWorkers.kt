@@ -4,7 +4,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.util.Log
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.net.Uri
@@ -25,11 +24,11 @@ import com.cleanspace.platform.compressor.AndroidCompressor
 import com.cleanspace.platform.compressor.CompressedVideoRecord
 import com.cleanspace.platform.compressor.CompressionJobStatus
 import com.cleanspace.platform.compressor.CompressionQueueStore
+import com.cleanspace.platform.compressor.PrivateCopies
 import com.cleanspace.platform.db.CleanSpaceDatabase
 import com.cleanspace.platform.db.HashUpdate
 import com.cleanspace.platform.db.VisualUpdate
 import com.cleanspace.platform.db.toCore
-import com.cleanspace.platform.db.toEntity
 import com.cleanspace.platform.media.AndroidMediaLibrary
 import com.cleanspace.platform.trash.AndroidTrash
 import kotlinx.coroutines.CancellationException
@@ -39,6 +38,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 object CleanSpaceWorkScheduler {
@@ -384,12 +384,15 @@ class VideoCompressionWorker(
         val store = CompressionQueueStore.getInstance(applicationContext)
         val compressor = AndroidCompressor(applicationContext)
         val library = AndroidMediaLibrary(applicationContext)
-        val dao = CleanSpaceDatabase.getInstance(applicationContext).mediaItemDao()
         val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        // This worker is the only one that writes private copies, so nothing is in progress yet.
+        PrivateCopies.removeLeftovers(
+            PrivateCopies.folder(applicationContext),
+            store.history.value.mapTo(HashSet()) { it.outputPath }
+        )
 
         var completedCount = 0
         var latestRecordId: String? = null
-        var indexedNewVideo = false
 
         while (!isStopped) {
             val next = store.nextQueuedJob() ?: break
@@ -461,9 +464,7 @@ class VideoCompressionWorker(
             }
 
             if (store.isCancelled(next.id)) {
-                result.outputUri?.let { uri ->
-                    runCatching { applicationContext.contentResolver.delete(Uri.parse(uri), null, null) }
-                }
+                result.output?.let { File(it.path).delete() }
                 store.removeJob(next.id)
                 continue
             }
@@ -471,7 +472,6 @@ class VideoCompressionWorker(
             if (result.success) {
                 completedCount++
                 val saved = (result.originalBytes - result.shrunkBytes).coerceAtLeast(0L)
-                val output = result.outputUri?.let { library.readPublishedVideo(Uri.parse(it)) }
                 val record = CompressedVideoRecord(
                     id = next.id,
                     originalItemId = next.item.id,
@@ -480,36 +480,23 @@ class VideoCompressionWorker(
                     originalBytes = result.originalBytes,
                     shrunkBytes = result.shrunkBytes,
                     savedBytes = saved,
-                    outputUri = result.outputUri.orEmpty(),
-                    outputPath = result.outputPath.orEmpty(),
+                    outputUri = result.output?.uri.orEmpty(),
+                    outputPath = result.output?.path.orEmpty(),
                     completedAtMillis = System.currentTimeMillis(),
                     isHdrToneMapped = result.isHdrToneMapped,
                     originalUri = next.item.uri,
                     originalPath = next.item.path,
                     originalItem = next.item,
-                    outputItem = output
+                    outputItem = result.output,
+                    originalDateAddedSeconds = library.dateAddedSeconds(Uri.parse(next.item.uri))
                 )
                 store.markCompleted(next.id, record)
                 latestRecordId = record.id
-                if (output != null) {
-                    try {
-                        dao.upsertAll(listOf(output.toEntity()))
-                        indexedNewVideo = true
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        Log.w("CleanSpace", "Could not index the exported copy", error)
-                        com.cleanspace.platform.crash.CrashLogStore.recordProblem("Index exported copy", error)
-                    }
-                }
             } else {
                 store.markFailed(next.id, result.errorMessage ?: "Video compression failed")
             }
         }
 
-        if (indexedNewVideo) {
-            CleanSpaceWorkScheduler.scheduleChargingAnalysis(applicationContext, requireCharging = false)
-        }
         if (completedCount > 0) {
             val reviewIntent = applicationContext.packageManager
                 .getLaunchIntentForPackage(applicationContext.packageName)

@@ -1,81 +1,16 @@
 package com.cleanspace.app.ui
 
-import android.Manifest
-import android.app.Application
 import android.content.IntentSender
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.collectLatest
-import com.cleanspace.platform.settings.AnalysisCache
-import com.cleanspace.platform.settings.CachedAnalysis
-import com.cleanspace.app.BuildConfig
-import com.cleanspace.core.model.BackupAnswer
 import com.cleanspace.core.model.Batch
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.CloudTestOutcome
+import com.cleanspace.core.rules.MediaSort
 import com.cleanspace.core.model.Decision
-import com.cleanspace.core.model.DecisionState
-import com.cleanspace.core.model.ItemGroup
 import com.cleanspace.core.model.MediaItem
-import com.cleanspace.core.model.MediaType
-import com.cleanspace.core.model.MonthSummary
-import com.cleanspace.core.model.Sensitivity
 import com.cleanspace.core.model.TrashEntry
-import com.cleanspace.core.model.reviewViewType
-import com.cleanspace.core.model.ReviewViewType
-import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.AnalysisSnapshot
-import com.cleanspace.core.rules.DateAndSourceRules
-import com.cleanspace.core.rules.DetectionEngine
-import com.cleanspace.core.rules.VideoCompressionEstimator
-import com.cleanspace.core.safety.SafetyEngine
-import com.cleanspace.platform.analyzer.AndroidAnalyzer
-import com.cleanspace.platform.apps.AndroidAppStats
-import com.cleanspace.platform.compressor.AndroidCompressor
-import com.cleanspace.platform.compressor.CompressionQueueStore
-import com.cleanspace.platform.crash.CrashLogStore
-import com.cleanspace.platform.db.CleanSpaceDatabase
-import com.cleanspace.platform.db.MonthStatusEntity
-import com.cleanspace.platform.db.toCore
-import com.cleanspace.platform.db.toEntity
-import com.cleanspace.platform.media.AndroidMediaLibrary
 import com.cleanspace.platform.settings.CleanSpaceSettings
-import com.cleanspace.platform.settings.DecisionBackupManager
-import com.cleanspace.platform.settings.SettingsStore
-import com.cleanspace.platform.trash.AndroidTrash
-import com.cleanspace.platform.work.CleanSpaceWorkScheduler
-import androidx.room.withTransaction
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 
 sealed interface UiEvent {
     data class Snackbar(
@@ -95,7 +30,9 @@ sealed interface UiEvent {
         val card: CleanupCard?,
         val label: String,
         val isPermanentDelete: Boolean = false,
-        val entryIdsForDelete: List<String> = emptyList()
+        val entryIdsForDelete: List<String> = emptyList(),
+        /** Set when Android is asked to restore an original, so the rest of the undo can follow. */
+        val undoKeepRecordId: String? = null
     ) : UiEvent
 }
 
@@ -149,7 +86,7 @@ data class CleanSpaceUiState(
     val cloudTestPhoto: MediaItem? = null,
     val cloudTestTrashedBatchId: String? = null,
     val lastCrashLog: String? = null,
-    val monthSortNewestFirst: Boolean = false,
+    val monthSort: MediaSort = MediaSort.NEWEST,
     val hasUsagePermission: Boolean = false,
     val hasMediaPermission: Boolean = false,
     val hasPartialMediaOnly: Boolean = false,
@@ -166,6 +103,14 @@ data class CleanSpaceUiState(
     val hasAnyScanPermission: Boolean
         get() = hasMediaPermission || hasPartialMediaOnly || hasAllFilesPermission
 
+    /** Shown once, before the first delete after the cloud test. */
+    val cloudTrashNotice: String?
+        get() = if (settings.cloudTestWarningShown) null else when (settings.cloudTestOutcome) {
+            CloudTestOutcome.DELETES_CLOUD_TOO -> "Cloud reminder: deleting on this phone also removes cloud copies."
+            CloudTestOutcome.PHONE_ONLY -> "Cloud reminder: deleting on this phone keeps cloud copies."
+            else -> null
+        }
+
     val isAnalyzing: Boolean
         get() = totalMediaCount > 0 && pendingAnalysisCount > 0
 
@@ -180,6 +125,12 @@ data class CleanSpaceUiState(
 
     val totalCompressionReductionBytes: Long
         get() = compressedHistory.sumOf { it.savedBytes }
+
+    /** Compressed copies the user has not yet chosen to keep or drop. */
+    val compressionsToCheck: Int
+        get() = compressedHistory.count { record ->
+            record.isPrivateCopy && activeTrash.none { it.itemId == record.outputItem?.id }
+        }
 
     val isCompressingOrQueued: Boolean
         get() = activeCompressionJob != null || queuedCompressionJobs.isNotEmpty()

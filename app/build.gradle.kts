@@ -76,6 +76,12 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // Draw the way a phone does, blur included.
+        unitTests.all { it.systemProperty("robolectric.pixelCopyRenderMode", "hardware") }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -114,6 +120,7 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)
 
     androidTestImplementation(libs.androidx.test.ext.junit)
