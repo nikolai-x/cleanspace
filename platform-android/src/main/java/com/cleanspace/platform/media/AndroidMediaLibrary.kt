@@ -30,6 +30,17 @@ import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 import java.io.File
 
+/** Lets Android read a changed file again and waits a moment for it. */
+internal suspend fun rescanVideo(context: Context, path: String) {
+    withTimeoutOrNull(10_000L) {
+        suspendCancellableCoroutine<Unit> { cont ->
+            MediaScannerConnection.scanFile(context, arrayOf(path), arrayOf("video/mp4")) { _, _ ->
+                if (cont.isActive) cont.resume(Unit)
+            }
+        }
+    }
+}
+
 class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
     @Volatile
@@ -365,13 +376,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
     private suspend fun keepModifiedDate(uri: Uri, modifiedMillis: Long) {
         runCatching {
             val path = setFileDate(uri, modifiedMillis) ?: return
-            withTimeoutOrNull(5_000L) {
-                suspendCancellableCoroutine<Unit> { cont ->
-                    MediaScannerConnection.scanFile(context, arrayOf(path), arrayOf("video/mp4")) { _, _ ->
-                        if (cont.isActive) cont.resume(Unit)
-                    }
-                }
-            }
+            rescanVideo(context, path)
         }
     }
 

@@ -992,8 +992,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(safeCoroutineHandler) {
             // Undoing "Keep smaller copy" also has to take the copy out of the gallery again.
             if (trash.batchLabel(batchId) == KEPT_COPY_LABEL) {
-                val originals = trash.listActiveTrash().filter { it.batchId == batchId }.map { it.itemId }
-                val record = compressionStore.history.value.firstOrNull { it.originalItemId in originals && !it.isPrivateCopy }
+                val originals = trash.listActiveTrash().filter { it.batchId == batchId }
+                val record = compressionStore.history.value.firstOrNull { !it.isPrivateCopy && originals.any(it::isOriginalIn) }
                 if (record != null) {
                     undoKeepCompressedCopy(record.id)
                     return@launch
@@ -1176,7 +1176,17 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val original = record.originalItem ?: return
         // Picks up anything the user or Android restored or deleted outside the app.
         trash.reconcileMediaTrash()
-        val entry = trash.listActiveTrash().firstOrNull { it.itemId == original.id }
+        val entry = trash.listActiveTrash().firstOrNull(record::isOriginalIn)
+        if (record.replacedInPlace) {
+            val restored = entry != null && trash.restoreEntries(listOf(entry.id)) == 1
+            _events.tryEmit(
+                UiEvent.Snackbar(
+                    if (restored) "Original restored to its place in the gallery"
+                    else "Could not restore the original right now. It is still in the trash."
+                )
+            )
+            return
+        }
         if (entry != null && trash.restoreEntries(listOf(entry.id)) == 0) {
             val senders = if (entry.isMediaStoreTrash) {
                 trash.createMediaTrashIntentSenders(listOf(Uri.parse(entry.uri)), toTrash = false)
@@ -1287,6 +1297,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                         _events.tryEmit(UiEvent.Snackbar("Could not verify the smaller copy. Original kept."))
                         return@launch
                     }
+                    if (trash.canReplaceOriginal(original) && File(output.path).isFile) {
+                        replaceInPlace(record, candidate, output)
+                        return@launch
+                    }
                     if (!placeReviewedCopy(record, original, output)) return@launch
                     val fresh = if (original.isMediaStoreIndexed) {
                         mediaLibrary.readPublishedVideo(Uri.parse(original.uri))
@@ -1311,7 +1325,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                 if (result.trashedCount > 0) {
                     deselectAll(listOf(candidate.id))
                     val message = if (discardOutput) "Smaller copy moved to 30-day trash"
-                        else "Smaller copy kept in the original folder. Original moved to 30-day trash."
+                        else "Smaller copy kept as a new file, so your gallery may show it first. Original moved to 30-day trash."
                     _events.tryEmit(UiEvent.Snackbar(message, result.batchId))
                 } else if (result.requiresUserConfirmationUris.isNotEmpty()) {
                     val senders = trash.createMediaTrashIntentSenders(result.requiresUserConfirmationUris.map(Uri::parse), toTrash = true)
@@ -1325,6 +1339,35 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
         }
+    }
+
+    /** Keeps the smaller copy inside the original's own gallery entry, so it cannot move in any gallery. */
+    private suspend fun replaceInPlace(record: CompressedVideoRecord, original: MediaItem, copy: MediaItem) {
+        val originalUri = Uri.parse(original.uri)
+        val addedBefore = mediaLibrary.dateAddedSeconds(originalUri)
+        val replacement = try {
+            trash.replaceOriginal(record, original, copy, CleanupCard.LARGE_VIDEOS, KEPT_COPY_LABEL)
+        } catch (error: Exception) {
+            CrashLogStore.recordProblem("Replace original", error)
+            _events.tryEmit(UiEvent.Snackbar("Could not replace the original. It was kept."))
+            return
+        }
+        db.mediaItemDao().upsertAll(listOf(replacement.item.toEntity()))
+        deselectAll(listOf(original.id, copy.id))
+        val addedAfter = mediaLibrary.dateAddedSeconds(originalUri)
+        if (addedAfter != addedBefore) {
+            CrashLogStore.recordProblem("Gallery position", message = "date added is $addedAfter instead of $addedBefore after replacing")
+        }
+        // The same bytes are now in the original's entry, so the separate copy is no longer needed.
+        if (record.isPrivateCopy) {
+            File(copy.path).delete()
+        } else if (!copy.isFavorite && uiState.value.decisions[copy.id]?.state != DecisionState.PROTECTED &&
+            runCatching { getApplication<Application>().contentResolver.delete(Uri.parse(copy.uri), null, null) == 1 }.getOrDefault(false)
+        ) {
+            db.mediaItemDao().deleteByIds(listOf(copy.id))
+        }
+        CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
+        _events.tryEmit(UiEvent.Snackbar("Smaller copy kept in the same place. Original moved to 30-day trash.", replacement.batchId))
     }
 
     private suspend fun placeReviewedCopy(

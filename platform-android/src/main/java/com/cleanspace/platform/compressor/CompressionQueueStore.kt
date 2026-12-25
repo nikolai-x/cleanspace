@@ -3,6 +3,7 @@ package com.cleanspace.platform.compressor
 import android.content.Context
 import android.util.AtomicFile
 import com.cleanspace.core.model.MediaItem
+import com.cleanspace.core.model.TrashEntry
 import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.VideoCompressionEstimator
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +55,9 @@ data class CompressionJobRecord(
         ShrinkTarget.entries.firstOrNull { it.heightPx == targetHeightPx } ?: ShrinkTarget.P1080
 }
 
+/** Trash ID of an original whose gallery entry now holds the smaller copy, so the two are never mixed up. */
+fun replacedOriginalId(recordId: String): String = "replaced_$recordId"
+
 @Serializable
 data class CompressedVideoRecord(
     val id: String,
@@ -79,6 +83,14 @@ data class CompressedVideoRecord(
         get() = PrivateCopies.isPrivate(outputItem)
 
     fun privateCopyExists(): Boolean = isPrivateCopy && File(outputPath).isFile
+
+    /** The copy was written into the original's own gallery entry; the original is in the holding folder. */
+    val replacedInPlace: Boolean
+        get() = outputItem != null && outputItem.id == originalItemId
+
+    /** Whether [entry] is this record's original in the trash. */
+    fun isOriginalIn(entry: TrashEntry): Boolean =
+        entry.itemId == if (replacedInPlace) replacedOriginalId(id) else originalItemId
 }
 
 /**

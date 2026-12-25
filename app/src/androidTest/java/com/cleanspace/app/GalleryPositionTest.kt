@@ -21,7 +21,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -60,7 +59,6 @@ class GalleryPositionTest {
         val originalUri = insertOldVideo()
         assertEquals("date added can be set while pending", addedSeconds, column(originalUri, MediaStore.MediaColumns.DATE_ADDED))
 
-        lateinit var viewModel: CleanSpaceViewModel
         instrumentation.runOnMainSync { viewModel = CleanSpaceViewModel(app) }
         scope.launch { viewModel.uiState.collect {} }
         val original = runBlocking { viewModel.mediaLibrary.readPublishedVideo(originalUri)!! }
@@ -72,20 +70,29 @@ class GalleryPositionTest {
         assertEquals("an undecided copy is not in the gallery", before, videoCount())
 
         viewModel.keepCompressedCopy("test")
-        waitFor("the original to be in trash") { column(originalUri, MediaStore.MediaColumns.IS_TRASHED) == 1L }
-        val kept = Uri.parse(viewModel.compressionStore.history.value.first { it.id == "test" }.outputUri)
-        created += kept
-        assertNotEquals(originalUri, kept)
-        assertDates(kept)
-        assertEquals("DCIM/Camera/", text(kept, MediaStore.MediaColumns.RELATIVE_PATH))
-        assertEquals(0L, column(kept, MediaStore.MediaColumns.IS_PENDING))
-        assertTrue("the private file is gone", !File(copy.path).exists())
+        waitFor("the smaller copy to be kept") { stored("test").replacedInPlace && column(originalUri, MediaStore.MediaColumns.SIZE) == copy.sizeBytes }
+        // The same gallery entry with the same dates: nothing a gallery could sort differently.
+        assertEquals(originalUri.toString(), stored("test").outputUri)
+        assertEquals("no entry was added or removed", before, videoCount())
+        assertDates(originalUri)
+        assertEquals(original.displayName, text(originalUri, MediaStore.MediaColumns.DISPLAY_NAME))
+        assertTrue(File(original.path).readBytes().all { it == 2.toByte() })
+        waitFor("the private file to be gone") { !File(copy.path).exists() }
+        val held = runBlocking { viewModel.trash.listActiveTrash() }.single(stored("test")::isOriginalIn)
+        assertTrue(File(held.holdingPath!!).readBytes().let { bytes -> bytes.size == 4_000 && bytes.all { it == 1.toByte() } })
 
         viewModel.undoKeepCompressedCopy("test")
-        waitFor("the copy to be in trash") { column(kept, MediaStore.MediaColumns.IS_TRASHED) == 1L }
-        assertEquals(0L, column(originalUri, MediaStore.MediaColumns.IS_TRASHED))
+        waitFor("the original to be back") { column(originalUri, MediaStore.MediaColumns.SIZE) == original.sizeBytes }
+        waitFor("the backup to be gone") { !File(held.holdingPath!!).exists() }
+        assertTrue(File(original.path).readBytes().all { it == 1.toByte() })
+        assertEquals(before, videoCount())
         assertDates(originalUri)
+        assertTrue("the smaller copy waits for a new decision", stored("test").privateCopyExists())
     }
+
+    private lateinit var viewModel: CleanSpaceViewModel
+
+    private fun stored(id: String) = viewModel.compressionStore.history.value.first { it.id == id }
 
     private fun assertDates(uri: Uri) {
         assertEquals("date added", addedSeconds, column(uri, MediaStore.MediaColumns.DATE_ADDED))

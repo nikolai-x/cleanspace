@@ -351,10 +351,12 @@ fun CompressionsScreen(
         val afterUri = if (outputTrash != null) "" else record.outputUri.ifBlank {
             if (record.outputPath.isNotBlank()) Uri.fromFile(File(record.outputPath)).toString() else ""
         }
-        val trashEntry = state.activeTrash.firstOrNull { it.itemId == record.originalItemId }
+        val trashEntry = state.activeTrash.firstOrNull(record::isOriginalIn)
         val beforeUri: String? = when {
             trashEntry?.holdingPath?.let { File(it).exists() } == true -> "file://${trashEntry.holdingPath}"
             trashEntry != null && trashEntry.uri.isNotBlank() -> trashEntry.uri
+            // That entry now holds the smaller copy, so there is no "before" left to show.
+            record.replacedInPlace -> null
             record.originalUri.isNotBlank() -> record.originalUri
             record.originalPath.isNotBlank() && File(record.originalPath).exists() -> "file://${record.originalPath}"
             else -> state.allItemsById[record.originalItemId]?.uri
@@ -368,15 +370,16 @@ fun CompressionsScreen(
                 label = "Keep smaller copy",
                 onClick = { onKeepCompressedCopy(record.id) },
                 confirmTitle = "Keep the smaller copy?",
-                confirmText = "The smaller video takes the original's place in its folder, with the original's dates. " +
-                    "Once that is verified, the original goes to the 30-day trash. You can undo this until the trash is emptied.",
+                confirmText = "The original is backed up to the 30-day trash first. Then the smaller video takes its exact place in the gallery. You can undo this until the trash is emptied.",
                 confirmLabel = "Keep"
             )
             SmallerCopyAction.UNDO_KEEP -> ComparisonAction(
                 label = "Undo: restore original",
                 onClick = { onUndoKeep(record.id) },
                 confirmTitle = "Restore the original?",
-                confirmText = "The original returns to its place in the gallery. Once that is verified, the smaller copy goes to the 30-day trash.",
+                confirmText = "The original returns to its place in the gallery. " +
+                    if (record.replacedInPlace) "The smaller copy stays in CleanSpace until you decide again."
+                    else "Once that is verified, the smaller copy goes to the 30-day trash.",
                 confirmLabel = "Restore"
             )
             SmallerCopyAction.SAVE_TO_GALLERY -> ComparisonAction("Save to gallery", { onSaveCompressedCopy(record.id) })
@@ -785,10 +788,11 @@ private fun outputTrashEntry(state: CleanSpaceUiState, record: CompressedVideoRe
 private fun originalState(state: CleanSpaceUiState, record: CompressedVideoRecord): OriginalState {
     val original = state.allItemsById[record.originalItemId]
     return when {
-        state.activeTrash.any { it.itemId == record.originalItemId } -> OriginalState.IN_TRASH
+        state.activeTrash.any(record::isOriginalIn) -> OriginalState.IN_TRASH
         // Before the list has loaded, a missing original means nothing.
         state.allItemsById.isEmpty() || record.originalItem == null -> OriginalState.UNKNOWN
-        original == null || original.isTrashed -> OriginalState.MISSING
+        // A different size means that entry already holds a smaller copy, this one or another.
+        original == null || original.isTrashed || original.sizeBytes != record.originalBytes -> OriginalState.MISSING
         else -> OriginalState.AVAILABLE
     }
 }
@@ -806,7 +810,7 @@ private fun actionFor(state: CleanSpaceUiState, record: CompressedVideoRecord): 
 private fun statusFor(state: CleanSpaceUiState, record: CompressedVideoRecord): String? {
     if (outputTrashEntry(state, record) != null) return "In trash"
     if (record.isPrivateCopy) return "Not in gallery yet"
-    val original = state.activeTrash.firstOrNull { it.itemId == record.originalItemId } ?: return null
+    val original = state.activeTrash.firstOrNull(record::isOriginalIn) ?: return null
     return "Undo: ${daysText(original.expiresAtMillis)}"
 }
 
