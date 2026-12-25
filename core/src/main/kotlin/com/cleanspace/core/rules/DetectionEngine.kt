@@ -18,7 +18,9 @@ import com.cleanspace.core.model.Sensitivity
 import com.cleanspace.core.model.SuggestedItem
 import com.cleanspace.core.safety.SafetyEngine
 import kotlin.math.abs
+import kotlinx.serialization.Serializable
 
+@Serializable
 data class AnalysisSnapshot(
     val exactDuplicateGroups: List<ItemGroup>,
     val largeVideos: List<SuggestedItem>,

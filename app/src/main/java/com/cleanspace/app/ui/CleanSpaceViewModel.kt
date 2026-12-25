@@ -14,6 +14,11 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.collectLatest
+import com.cleanspace.platform.settings.AnalysisCache
+import com.cleanspace.platform.settings.CachedAnalysis
 import com.cleanspace.app.BuildConfig
 import com.cleanspace.core.model.BackupAnswer
 import com.cleanspace.core.model.Batch
@@ -278,6 +283,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     val compressionStore = CompressionQueueStore.getInstance(application)
     val appStats = AndroidAppStats(application)
     val backupManager = DecisionBackupManager(db, settingsStore)
+    private val analysisCache = AnalysisCache(java.io.File(application.filesDir, "analysis-cache.json"))
+    private val analysisToCache = MutableStateFlow<AnalysisState?>(null)
 
     private val _navScreen = MutableStateFlow<AppScreen>(AppScreen.Home)
     private val _homeTab = MutableStateFlow(0)
@@ -367,7 +374,9 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val loaded: Boolean = false,
         val bundle: LibraryBundle = LibraryBundle(emptyList(), emptyMap(), emptySet()),
         val itemsById: Map<String, MediaItem> = emptyMap(),
-        val snapshot: AnalysisSnapshot? = null
+        val snapshot: AnalysisSnapshot? = null,
+        /** True while the start screen shows the saved result from the last session. */
+        val fromCache: Boolean = false
     )
 
     @Volatile
@@ -379,7 +388,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     // for Room queries or DetectionEngine.analyzeLibrary(), even after returning from background.
     // Includes cooldown throttling during background analysis bursts + never overwrites a valid
     // snapshot with null (eliminates "everything drops to 0" flicker and reduces heap churn).
-    private val analysisState: StateFlow<AnalysisState> = combine(
+    private val freshAnalysis = combine(
         libraryFlow,
         settingsStore.settings.map {
             AnalysisKey(
@@ -433,7 +442,26 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             bundle = bundle,
             itemsById = bundle.items.associateBy { it.id },
             snapshot = safeSnap
-        )
+        ).also { if (computed != null) analysisToCache.value = it }
+    }
+
+    private val analysisState: StateFlow<AnalysisState> = flow {
+        // Show the last result at once; the fresh analysis below replaces it when it is ready.
+        analysisCache.read()?.let { cached ->
+            lastGoodSnapshot = cached.snapshot
+            // Keep the app list too, so the first fresh analysis does not briefly show no apps.
+            if (_appUsage.value.isEmpty()) _appUsage.value = cached.snapshot.appUsageItems
+            emit(
+                AnalysisState(
+                    loaded = true,
+                    bundle = LibraryBundle(cached.items, cached.decisions.associateBy { it.itemId }, cached.doneMonths),
+                    itemsById = cached.items.associateBy { it.id },
+                    snapshot = cached.snapshot,
+                    fromCache = true
+                )
+            )
+        }
+        emitAll(freshAnalysis)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, AnalysisState())
@@ -568,6 +596,22 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     )
 
     init {
+        // Save the latest analysis a moment after it settles, for an instant start next time.
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+            analysisToCache.collectLatest { state ->
+                val snapshot = state?.snapshot ?: return@collectLatest
+                delay(3_000L)
+                analysisCache.write(
+                    CachedAnalysis(
+                        savedAtMillis = System.currentTimeMillis(),
+                        snapshot = snapshot,
+                        items = AnalysisCache.referencedItems(snapshot, state.itemsById),
+                        decisions = state.bundle.decisions.values.toList(),
+                        doneMonths = state.bundle.doneMonths
+                    )
+                )
+            }
+        }
         val perms = readPermissionSnapshot()
         _permissions.value = perms
         if (perms.hasAnyScanPermission) {

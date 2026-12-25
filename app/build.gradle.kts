@@ -13,8 +13,10 @@ android {
         applicationId = "com.cleanspace.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // Each GitHub build gets a higher number, so Android sees it as an update and you can tell builds apart.
+        val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        versionCode = 1 + buildNumber
+        versionName = "1.0.$buildNumber"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -49,7 +51,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Drops unused library code and resources (mainly the large icon set), for a much smaller APK.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
