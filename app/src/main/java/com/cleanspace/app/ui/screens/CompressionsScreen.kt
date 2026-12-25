@@ -69,12 +69,18 @@ import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.BeforeAfterVideoDialog
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
+import com.cleanspace.app.ui.components.ComparisonAction
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.GradientActionButton
 import com.cleanspace.app.ui.components.LuminousPanel
 import com.cleanspace.app.ui.components.calmTopAppBarColors
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.DecisionState
+import com.cleanspace.core.model.TrashEntry
+import com.cleanspace.platform.compressor.OriginalState
+import com.cleanspace.platform.compressor.SmallerCopyAction
+import com.cleanspace.platform.compressor.daysLeft
+import com.cleanspace.platform.compressor.smallerCopyAction
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +97,8 @@ fun CompressionsScreen(
     onClearHistory: () -> Unit,
     onKeepCompressedCopy: (String) -> Unit,
     onKeepAllCompressedCopies: (List<String>) -> Unit,
+    onSaveCompressedCopy: (String) -> Unit,
+    onUndoKeep: (String) -> Unit,
     onRestoreTrashEntry: (String) -> Unit,
     onOpenLargeVideos: () -> Unit
 ) {
@@ -100,7 +108,7 @@ fun CompressionsScreen(
     val failed = state.failedCompressionJobs
     val history = state.compressedHistory
     // Copies whose original is still there and may be replaced: the same rule as the single "Keep" button.
-    val keepableIds = history.filter { canKeepSmallerCopy(state, it) }.map { it.id }
+    val keepableIds = history.filter { actionFor(state, it) == SmallerCopyAction.KEEP }.map { it.id }
 
     var compareRecord by remember { mutableStateOf<CompressedVideoRecord?>(null) }
     var confirmKeepAll by remember { mutableStateOf(false) }
@@ -310,6 +318,7 @@ fun CompressionsScreen(
                 items(history, key = { "h_${it.id}" }) { record ->
                     CompressedHistoryCard(
                         record = record,
+                        status = statusFor(state, record),
                         onPlay = { compareRecord = record }
                     )
                 }
@@ -324,7 +333,7 @@ fun CompressionsScreen(
             text = {
                 Text(
                     "Each smaller copy takes its original's place in the gallery, and the originals move to the " +
-                        "30-day trash. Favorites and protected videos are left out. Android may ask you to confirm."
+                        "30-day trash, so you can undo this. Favorites and protected videos are left out. Android may ask you to confirm."
                 )
             },
             confirmButton = {
@@ -338,9 +347,7 @@ fun CompressionsScreen(
     }
 
     compareRecord?.let { record ->
-        val outputTrash = state.activeTrash.firstOrNull {
-            it.itemId == record.outputItem?.id || (record.outputUri.isNotBlank() && it.uri == record.outputUri)
-        }
+        val outputTrash = outputTrashEntry(state, record)
         val afterUri = if (outputTrash != null) "" else record.outputUri.ifBlank {
             if (record.outputPath.isNotBlank()) Uri.fromFile(File(record.outputPath)).toString() else ""
         }
@@ -353,11 +360,41 @@ fun CompressionsScreen(
             else -> state.allItemsById[record.originalItemId]?.uri
         }
 
-        val original = state.allItemsById[record.originalItemId]
-        val canDiscardOutput = record.originalItem != null && outputTrash == null && trashEntry == null &&
-            original != null && !original.isTrashed && afterUri.isNotBlank()
-        val canKeepOutput = canDiscardOutput && !original.isFavorite &&
-            state.decisions[record.originalItemId]?.state != DecisionState.PROTECTED
+        val action = actionFor(state, record)
+        val canDiscardOutput = record.originalItem != null && outputTrash == null && afterUri.isNotBlank() &&
+            originalState(state, record) == OriginalState.AVAILABLE
+        val mainAction = when (action) {
+            SmallerCopyAction.KEEP -> ComparisonAction(
+                label = "Keep smaller copy",
+                onClick = { onKeepCompressedCopy(record.id) },
+                confirmTitle = "Keep the smaller copy?",
+                confirmText = "The smaller video takes the original's place in its folder, with the original's dates. " +
+                    "Once that is verified, the original goes to the 30-day trash. You can undo this until the trash is emptied.",
+                confirmLabel = "Keep"
+            )
+            SmallerCopyAction.UNDO_KEEP -> ComparisonAction(
+                label = "Undo: restore original",
+                onClick = { onUndoKeep(record.id) },
+                confirmTitle = "Restore the original?",
+                confirmText = "The original returns to its place in the gallery. Once that is verified, the smaller copy goes to the 30-day trash.",
+                confirmLabel = "Restore"
+            )
+            SmallerCopyAction.SAVE_TO_GALLERY -> ComparisonAction("Save to gallery", { onSaveCompressedCopy(record.id) })
+            SmallerCopyAction.RESTORE_COPY -> outputTrash?.let {
+                ComparisonAction("Restore smaller copy", { onRestoreTrashEntry(it.id) })
+            }
+            SmallerCopyAction.RESTORE_ORIGINAL -> trashEntry?.let {
+                ComparisonAction("Restore original", { onRestoreTrashEntry(it.id) })
+            }
+            SmallerCopyAction.NONE -> null
+        }
+        val note = when {
+            action == SmallerCopyAction.UNDO_KEEP && trashEntry != null ->
+                "Undo is possible for ${daysText(trashEntry.expiresAtMillis)}. Until then, the original still takes up " +
+                    "${Formatters.formatBytes(record.originalBytes)}."
+            outputTrash == null && record.isPrivateCopy -> "This copy is only in CleanSpace. Your gallery does not show it yet."
+            else -> null
+        }
 
         BeforeAfterVideoDialog(
             displayName = record.displayName,
@@ -368,10 +405,9 @@ fun CompressionsScreen(
             afterUri = afterUri,
             beforeUri = beforeUri,
             isHdrToneMapped = record.isHdrToneMapped,
-            onKeepOutput = if (canKeepOutput) { { onKeepCompressedCopy(record.id) } } else null,
+            note = note,
+            mainAction = mainAction,
             onDiscardOutput = if (canDiscardOutput) { { onDiscardCompressedCopy(record.id) } } else null,
-            restoreLabel = if (outputTrash != null) "Restore smaller copy" else "Restore original",
-            onRestoreOriginal = (trashEntry ?: outputTrash)?.let { entry -> { onRestoreTrashEntry(entry.id) } },
             onDismiss = { compareRecord = null }
         )
     }
@@ -644,6 +680,7 @@ private fun FailedCompressionCard(
 @Composable
 private fun CompressedHistoryCard(
     record: CompressedVideoRecord,
+    status: String?,
     onPlay: () -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
@@ -730,7 +767,7 @@ private fun CompressedHistoryCard(
                         contentColor = ext.success
                     )
                     CompactTag(
-                        text = "Before / After",
+                        text = status ?: "Before / After",
                         containerColor = ext.purpleContainer,
                         contentColor = ext.purple
                     )
@@ -740,14 +777,40 @@ private fun CompressedHistoryCard(
     }
 }
 
-/** Whether a compressed copy can replace its original: both exist, nothing is trashed, the original is not kept on purpose. */
-private fun canKeepSmallerCopy(state: CleanSpaceUiState, record: CompressedVideoRecord): Boolean {
-    val outputTrashed = state.activeTrash.any {
+private fun outputTrashEntry(state: CleanSpaceUiState, record: CompressedVideoRecord): TrashEntry? =
+    state.activeTrash.firstOrNull {
         it.itemId == record.outputItem?.id || (record.outputUri.isNotBlank() && it.uri == record.outputUri)
     }
-    val originalTrashed = state.activeTrash.any { it.itemId == record.originalItemId }
-    val original = state.allItemsById[record.originalItemId] ?: return false
-    val hasOutput = record.outputUri.isNotBlank() || record.outputPath.isNotBlank()
-    return record.originalItem != null && !outputTrashed && !originalTrashed && !original.isTrashed && hasOutput &&
-        !original.isFavorite && state.decisions[record.originalItemId]?.state != DecisionState.PROTECTED
+
+private fun originalState(state: CleanSpaceUiState, record: CompressedVideoRecord): OriginalState {
+    val original = state.allItemsById[record.originalItemId]
+    return when {
+        state.activeTrash.any { it.itemId == record.originalItemId } -> OriginalState.IN_TRASH
+        // Before the list has loaded, a missing original means nothing.
+        state.allItemsById.isEmpty() || record.originalItem == null -> OriginalState.UNKNOWN
+        original == null || original.isTrashed -> OriginalState.MISSING
+        else -> OriginalState.AVAILABLE
+    }
+}
+
+private fun actionFor(state: CleanSpaceUiState, record: CompressedVideoRecord): SmallerCopyAction = smallerCopyAction(
+    hasCopy = record.outputUri.isNotBlank() || record.outputPath.isNotBlank(),
+    copyInTrash = outputTrashEntry(state, record) != null,
+    copyIsPrivate = record.isPrivateCopy,
+    original = originalState(state, record),
+    originalKeptOnPurpose = state.allItemsById[record.originalItemId]?.isFavorite == true ||
+        state.decisions[record.originalItemId]?.state == DecisionState.PROTECTED
+)
+
+/** What the list says about a copy that still needs a decision or can still be undone. */
+private fun statusFor(state: CleanSpaceUiState, record: CompressedVideoRecord): String? {
+    if (outputTrashEntry(state, record) != null) return "In trash"
+    if (record.isPrivateCopy) return "Not in gallery yet"
+    val original = state.activeTrash.firstOrNull { it.itemId == record.originalItemId } ?: return null
+    return "Undo: ${daysText(original.expiresAtMillis)}"
+}
+
+private fun daysText(expiresAtMillis: Long): String {
+    val days = daysLeft(expiresAtMillis, System.currentTimeMillis())
+    return if (days == 1) "1 day" else "$days days"
 }

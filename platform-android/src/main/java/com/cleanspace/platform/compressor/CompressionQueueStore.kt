@@ -70,8 +70,16 @@ data class CompressedVideoRecord(
     val originalUri: String = "",
     val originalPath: String = "",
     val originalItem: MediaItem? = null,
-    val outputItem: MediaItem? = null
-)
+    val outputItem: MediaItem? = null,
+    /** Remembered when compressing, in case the original is gone by the time the copy is saved. */
+    val originalDateAddedSeconds: Long? = null
+) {
+    /** The copy is still in the app's private storage, so no gallery has seen it. */
+    val isPrivateCopy: Boolean
+        get() = PrivateCopies.isPrivate(outputItem)
+
+    fun privateCopyExists(): Boolean = isPrivateCopy && File(outputPath).isFile
+}
 
 /**
  * Process-wide, disk-backed compression queue & history store shared between
@@ -227,7 +235,9 @@ class CompressionQueueStore private constructor(private val appContext: Context)
 
     fun markCompleted(jobId: String, record: CompressedVideoRecord) {
         synchronized(ioLock) {
-            val updated = (listOf(record) + _history.value.filterNot { it.id == record.id }).take(MAX_HISTORY)
+            val updated = limitHistory(
+                listOf(record) + _history.value.filterNot { it.id == record.id }, MAX_HISTORY
+            ) { it.privateCopyExists() }
             persistHistory(updated)
             _history.value = updated
         }
@@ -320,11 +330,12 @@ class CompressionQueueStore private constructor(private val appContext: Context)
         persistQueue()
     }
 
-    fun clearHistory() {
-        synchronized(ioLock) {
-            historyFile().delete()
-            _history.value = emptyList()
-        }
+    /** Clears the list except for private copies: removing their record would lose the only way to reach them. */
+    fun clearHistory(): Int = synchronized(ioLock) {
+        val undecided = _history.value.filter { it.privateCopyExists() }
+        if (undecided.isEmpty()) historyFile().delete() else persistHistory(undecided)
+        _history.value = undecided
+        undecided.size
     }
 
     private fun historyFile() = AtomicFile(File(appContext.filesDir, HISTORY_FILE))

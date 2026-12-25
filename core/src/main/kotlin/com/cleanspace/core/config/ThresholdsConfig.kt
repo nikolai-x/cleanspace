@@ -21,8 +21,7 @@ data class DetectionThresholds(
     val largeFileChipBytes: Long,
     // Biggest apps
     val unusedAppDays: Long,
-    // Probably not keepers — Photo
-    val veryBlurryPercentile: Double,
+    // Blurry or dark shots — Photo
     val veryBlurryRelativeToBestRatio: Double,
     val pocketMaxBrightness: Double,
     val pocketMaxEdgeDensity: Double,
@@ -34,7 +33,7 @@ data class DetectionThresholds(
     val bigSeriesMinSize: Int,
     val bigSeriesKeepTop: Int,
     val minBaselinePhotosForPercentile: Int,
-    // Probably not keepers — Video
+    // Blurry or dark shots — Video
     val veryShortVideoMaxMillis: Long,
     val darkOrBlurryVideoMinFrames: Int,
     val nothingChangesMinDurationMillis: Long,
@@ -64,7 +63,6 @@ object ThresholdsConfig {
         oldApkMinAgeDays = 7L,
         largeFileChipBytes = 50L * MB,
         unusedAppDays = 90L,
-        veryBlurryPercentile = 0.10,
         veryBlurryRelativeToBestRatio = 0.40,
         pocketMaxBrightness = 30.0,
         pocketMaxEdgeDensity = 0.015,
@@ -91,7 +89,6 @@ object ThresholdsConfig {
         nearIdenticalMaxDHashDistance = 6,
         similarMaxDHashDistance = 11,
         largeVideoMinBytes = 75L * MB,
-        veryBlurryPercentile = 0.07,
         veryBlurryRelativeToBestRatio = 0.35,
         somewhatBlurryPercentile = 0.18,
         darkMaxBrightness = 42.0,
@@ -104,7 +101,6 @@ object ThresholdsConfig {
         nearIdenticalMaxDHashDistance = 4,
         similarMaxDHashDistance = 8,
         largeVideoMinBytes = 100L * MB,
-        veryBlurryPercentile = 0.04,
         veryBlurryRelativeToBestRatio = 0.28,
         somewhatBlurryPercentile = 0.10,
         darkMaxBrightness = 35.0,

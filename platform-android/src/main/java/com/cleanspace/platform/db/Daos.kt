@@ -168,6 +168,9 @@ interface BatchDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(batch: BatchEntity)
 
+    @Query("SELECT label FROM batch WHERE id = :batchId")
+    suspend fun labelOf(batchId: String): String?
+
     @Query("UPDATE batch SET status = :status WHERE id = :batchId")
     suspend fun updateStatus(batchId: String, status: String)
 }

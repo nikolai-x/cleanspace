@@ -39,8 +39,8 @@ data class TrashOperationResult(
 
 data class ShrinkResult(
     val success: Boolean,
-    val outputPath: String? = null,
-    val outputUri: String? = null,
+    /** The finished copy. On Android it is private to the app until the user keeps it. */
+    val output: MediaItem? = null,
     val originalBytes: Long = 0L,
     val shrunkBytes: Long = 0L,
     val isHdrToneMapped: Boolean = false,

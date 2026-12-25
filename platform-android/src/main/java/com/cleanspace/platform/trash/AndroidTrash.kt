@@ -19,6 +19,8 @@ import com.cleanspace.core.model.MediaItem
 import com.cleanspace.core.model.TrashEntry
 import com.cleanspace.core.ports.Trash
 import com.cleanspace.core.ports.TrashOperationResult
+import com.cleanspace.platform.compressor.CompressionQueueStore
+import com.cleanspace.platform.compressor.PrivateCopies
 import com.cleanspace.platform.db.CleanSpaceDatabase
 import com.cleanspace.platform.db.toCore
 import com.cleanspace.platform.db.toEntity
@@ -156,8 +158,13 @@ class AndroidTrash(
             }
             val destName = HoldingFiles.heldFileName(now, UUID.randomUUID().toString().take(6), src.name)
             val dest = File(holdDir, destName)
+            val modified = src.lastModified()
             val moved = runCatching {
-                src.renameTo(dest) || (src.copyTo(dest, overwrite = true).exists() && src.delete())
+                src.renameTo(dest) || run {
+                    val copied = src.copyTo(dest, overwrite = true).exists()
+                    dest.setLastModified(modified)
+                    copied && src.delete()
+                }
             }.getOrDefault(false)
 
             if (moved) {
@@ -474,12 +481,25 @@ class AndroidTrash(
         return true
     }
 
+    suspend fun batchLabel(batchId: String): String? = withContext(Dispatchers.IO) {
+        db.batchDao().labelOf(batchId)
+    }
+
     override suspend fun listActiveTrash(): List<TrashEntry> = withContext(Dispatchers.IO) {
         db.trashEntryDao().getActive().map { it.toCore() }
     }
 
     private fun restoreHoldingFile(entry: TrashEntry): Boolean =
-        entry.holdingPath?.let { HoldingFiles.restore(File(it), entry.originalPath) } ?: false
+        entry.holdingPath?.let { HoldingFiles.restore(File(it), restoreTarget(entry)) } ?: false
+
+    /** A private smaller copy that is no longer listed would be unreachable, so it goes to the gallery instead. */
+    private fun restoreTarget(entry: TrashEntry): String {
+        if (!PrivateCopies.contains(PrivateCopies.folder(context), entry.originalPath)) return entry.originalPath
+        val isListed = CompressionQueueStore.getInstance(context).history.value.any { it.outputPath == entry.originalPath }
+        if (isListed) return entry.originalPath
+        val movies = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+        return File(File(movies, "CleanSpace"), entry.displayName).absolutePath
+    }
 
     private suspend fun refreshBatchStatuses(batchIds: Set<String>) {
         for (batchId in batchIds) {

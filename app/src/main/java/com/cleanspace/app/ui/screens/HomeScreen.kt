@@ -1,5 +1,11 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.core.rules.MediaSources
+import com.cleanspace.core.rules.MediaSort
+import com.cleanspace.app.ui.components.rememberInBackground
+import com.cleanspace.app.ui.components.SortChip
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Apps
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -113,7 +119,7 @@ fun HomeScreen(
     onContinueGuided: () -> Unit,
     onOpenCard: (CleanupCard) -> Unit,
     onOpenMonth: (String) -> Unit,
-    onToggleMonthSort: () -> Unit,
+    onSetMonthSort: (MediaSort) -> Unit,
     onToggleNewOnly: (Boolean) -> Unit,
     onRequestMediaPermissions: () -> Unit,
     onRequestAllFilesAccess: () -> Unit,
@@ -198,7 +204,7 @@ fun HomeScreen(
                     ByMonthTab(
                         state = state,
                         onOpenMonth = onOpenMonth,
-                        onToggleSort = onToggleMonthSort,
+                        onSetSort = onSetMonthSort,
                         onRequestMediaPermissions = onRequestMediaPermissions,
                         onFullRescan = onFullRescan
                     )
@@ -239,20 +245,16 @@ private fun ByTypeTab(
     val cards = state.snapshot?.cardSummaries.orEmpty()
     val skippedCount = state.snapshot?.skippedItemIds?.size ?: 0
     val ext = CleanSpaceTheme.extended
-    var sortCardsByImpact by remember { mutableStateOf(true) }
     var showAllCards by remember { mutableStateOf(false) }
 
-    val orderedCards = remember(cards, sortCardsByImpact) {
-        if (!sortCardsByImpact) {
-            cards
-        } else {
-            cards.sortedWith(
-                compareByDescending<CardSummary> { !it.card.isReadOnly && it.reclaimableBytes >= 1024L * 1024L }
-                    .thenByDescending { !it.card.isReadOnly && it.unreviewedItems > 0 }
-                    .thenByDescending { if (it.card.isReadOnly) -1L else it.reclaimableBytes }
-                    .thenBy { it.card.orderIndex }
-            )
-        }
+    val orderedCards = remember(cards) {
+        // "App files" is a place to browse, not a suggestion; it has its own tile above.
+        cards.filter { !it.card.isReadOnly }.sortedWith(
+            compareByDescending<CardSummary> { it.reclaimableBytes >= 1024L * 1024L }
+                .thenByDescending { it.unreviewedItems > 0 }
+                .thenByDescending { it.reclaimableBytes }
+                .thenBy { it.card.orderIndex }
+        )
     }
     val visibleCards = remember(orderedCards, showAllCards) {
         if (showAllCards || orderedCards.size <= 6) orderedCards else orderedCards.take(5)
@@ -411,12 +413,12 @@ private fun ByTypeTab(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Crash report captured",
+                                "Something went wrong earlier",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "Tap to view & copy the exact error details",
+                                "Tap to see and copy the details",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -494,91 +496,9 @@ private fun ByTypeTab(
             }
         }
 
-        // 4b. Quick browse & filter tiles (All Videos, All Photos, All Files)
+        // 4b. Everything on the phone, one tap away
         if (state.allItemsById.isNotEmpty()) {
-            item(key = "quick_browse_row") {
-                val mediaStats = remember(state.allItemsById) {
-                    var vidCount = 0; var vidBytes = 0L
-                    var picCount = 0; var picBytes = 0L
-                    var fileCount = 0; var fileBytes = 0L
-                    state.allItemsById.values.forEach { item ->
-                        if (item.isTrashed) return@forEach
-                        when (item.type) {
-                            MediaType.VIDEO -> { vidCount++; vidBytes += item.sizeBytes }
-                            MediaType.PHOTO -> { picCount++; picBytes += item.sizeBytes }
-                            MediaType.FILE -> { fileCount++; fileBytes += item.sizeBytes }
-                        }
-                    }
-                    Triple(vidCount to vidBytes, picCount to picBytes, fileCount to fileBytes)
-                }
-                val (vids, pics, files) = mediaStats
-
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Browse & filter",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        QuickBrowseCard(
-                            icon = Icons.Outlined.Movie,
-                            accent = ext.purple,
-                            container = ext.purpleContainer,
-                            title = "Videos",
-                            subtitle = "${vids.first} · ${Formatters.formatBytes(vids.second)}",
-                            onClick = { onNavigate(AppScreen.BrowseMedia(MediaType.VIDEO)) }
-                        )
-                        QuickBrowseCard(
-                            icon = Icons.Default.Compress,
-                            accent = ext.success,
-                            container = ext.successContainer,
-                            title = "Compressions",
-                            subtitle = when {
-                                state.isCompressingOrQueued -> "${(if (state.activeCompressionJob != null) 1 else 0) + state.queuedCompressionJobs.size} in queue"
-                                state.compressedHistory.isNotEmpty() -> "${state.compressedHistory.size} · ${Formatters.formatBytes(state.totalCompressionReductionBytes)} smaller"
-                                else -> "Queue & history"
-                            },
-                            onClick = { onNavigate(AppScreen.Compressions) }
-                        )
-                        QuickBrowseCard(
-                            icon = Icons.Outlined.PhotoLibrary,
-                            accent = ext.cyan,
-                            container = ext.cyanContainer,
-                            title = "Photos",
-                            subtitle = "${pics.first} · ${Formatters.formatBytes(pics.second)}",
-                            onClick = { onNavigate(AppScreen.BrowseMedia(MediaType.PHOTO)) }
-                        )
-                        if (files.first > 0) {
-                            QuickBrowseCard(
-                                icon = Icons.Outlined.InsertDriveFile,
-                                accent = ext.slate,
-                                container = ext.slateContainer,
-                                title = "Files",
-                                subtitle = "${files.first} · ${Formatters.formatBytes(files.second)}",
-                                onClick = { onNavigate(AppScreen.BrowseMedia(MediaType.FILE)) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4c. Visual breakdown card: inspect storage By Category or By Size
-        if (state.allItemsById.isNotEmpty()) {
-            item(key = "storage_breakdown_card") {
-                StorageBreakdownCard(
-                    state = state,
-                    onOpenCard = onOpenCard,
-                    onOpenSizeTier = { tier ->
-                        onNavigate(AppScreen.BrowseMedia(initialType = null, initialSizeTier = tier))
-                    }
-                )
-            }
+            item(key = "browse_tiles") { BrowseTiles(state, onNavigate) }
         }
 
         // 5. Section header
@@ -594,13 +514,6 @@ private fun ByTypeTab(
                     "Cleanup suggestions",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
-                )
-                FilterChip(
-                    selected = sortCardsByImpact,
-                    onClick = { sortCardsByImpact = !sortCardsByImpact },
-                    colors = calmFilterChipColors(),
-                    border = calmFilterChipBorder(sortCardsByImpact),
-                    label = { Text(if (sortCardsByImpact) "Biggest savings" else "Default order") }
                 )
             }
         }
@@ -666,191 +579,54 @@ private fun ByTypeTab(
     }
 }
 
-private data class BreakdownSlice(
-    val id: String,
-    val label: String,
-    val count: Int,
-    val bytes: Long,
-    val accent: Color,
-    val card: CleanupCard? = null,
-    val sizeTier: String? = null
+private class BrowseStats(
+    val videos: Pair<Int, Long>,
+    val photos: Pair<Int, Long>,
+    val files: Pair<Int, Long>,
+    val appBytes: Long
 )
 
 @Composable
-private fun StorageBreakdownCard(
-    state: CleanSpaceUiState,
-    onOpenCard: (CleanupCard) -> Unit,
-    onOpenSizeTier: (String) -> Unit
-) {
+private fun BrowseTiles(state: CleanSpaceUiState, onNavigate: (AppScreen) -> Unit) {
     val ext = CleanSpaceTheme.extended
-    var mode by remember { mutableIntStateOf(0) } // 0 = By category, 1 = By size
-
-    val categorySlices = remember(state.snapshot, ext) {
-        state.snapshot?.cardSummaries.orEmpty()
-            .filter { !it.card.isReadOnly && it.reclaimableBytes > 0L }
-            .sortedByDescending { it.reclaimableBytes }
-            .take(5)
-            .map { s ->
-                val accent = when (s.card) {
-                    CleanupCard.LARGE_VIDEOS -> ext.purple
-                    CleanupCard.EXACT_DUPLICATES -> ext.warning
-                    CleanupCard.NOT_FROM_CAMERA -> ext.teal
-                    CleanupCard.SCREENSHOTS -> ext.cyan
-                    CleanupCard.PROBABLY_NOT_KEEPERS -> ext.danger
-                    CleanupCard.SIMILAR_SETS -> ext.success
-                    else -> ext.slate
-                }
-                BreakdownSlice(
-                    id = s.card.name,
-                    label = s.card.title,
-                    count = s.unreviewedItems,
-                    bytes = s.reclaimableBytes,
-                    accent = accent,
-                    card = s.card
-                )
-            }
+    val stats by rememberInBackground(state.allItemsById) {
+        val visible = state.allItemsById.values.filter { !it.isTrashed }
+        fun of(type: MediaType) = visible.filter { it.type == type }.let { list -> list.size to list.sumOf { it.sizeBytes } }
+        val sourceOf = MediaSources.lookup()
+        BrowseStats(
+            of(MediaType.VIDEO), of(MediaType.PHOTO), of(MediaType.FILE),
+            visible.sumOf { if (MediaSources.isApp(sourceOf(it))) it.sizeBytes else 0L }
+        )
     }
+    fun text(pair: Pair<Int, Long>?) = pair?.let { "${it.first} · ${Formatters.formatBytes(it.second)}" } ?: "…"
 
-    val sizeSlices = remember(state.allItemsById, ext) {
-        val mb = 1024L * 1024L
-        var hugeCount = 0; var hugeBytes = 0L
-        var largeCount = 0; var largeBytes = 0L
-        var medCount = 0; var medBytes = 0L
-        var smallCount = 0; var smallBytes = 0L
-        state.allItemsById.values.forEach { item ->
-            if (item.isTrashed) return@forEach
-            val b = item.sizeBytes
-            when {
-                b >= 100L * mb -> { hugeCount++; hugeBytes += b }
-                b >= 10L * mb -> { largeCount++; largeBytes += b }
-                b >= mb -> { medCount++; medBytes += b }
-                else -> { smallCount++; smallBytes += b }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("On this phone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickBrowseCard(Icons.Outlined.Movie, ext.purple, ext.purpleContainer, "Videos", text(stats?.videos), Modifier.weight(1f)) {
+                onNavigate(AppScreen.BrowseMedia(MediaType.VIDEO))
+            }
+            QuickBrowseCard(Icons.Outlined.PhotoLibrary, ext.cyan, ext.cyanContainer, "Photos", text(stats?.photos), Modifier.weight(1f)) {
+                onNavigate(AppScreen.BrowseMedia(MediaType.PHOTO))
             }
         }
-        listOf(
-            BreakdownSlice("HUGE", "Huge (> 100 MB)", hugeCount, hugeBytes, ext.danger, sizeTier = "HUGE"),
-            BreakdownSlice("LARGE", "Large (10–100 MB)", largeCount, largeBytes, ext.warning, sizeTier = "LARGE"),
-            BreakdownSlice("MEDIUM", "Medium (1–10 MB)", medCount, medBytes, ext.blue, sizeTier = "MEDIUM"),
-            BreakdownSlice("SMALL", "Small (< 1 MB)", smallCount, smallBytes, ext.slate, sizeTier = "SMALL")
-        ).filter { it.count > 0 }
-    }
-
-    val activeSlices = if (mode == 0 && categorySlices.isNotEmpty()) categorySlices else sizeSlices
-    if (activeSlices.isEmpty()) return
-    val totalBytes = activeSlices.sumOf { it.bytes }.coerceAtLeast(1L)
-
-    CleanCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "Storage breakdown",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        if (mode == 0 && categorySlices.isNotEmpty()) "Tap a category to review"
-                        else "Tap a size tier to inspect files",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (categorySlices.isNotEmpty()) {
-                        FilterChip(
-                            selected = mode == 0,
-                            onClick = { mode = 0 },
-                            colors = calmFilterChipColors(),
-                            border = calmFilterChipBorder(mode == 0),
-                            label = { Text("Category", style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                    FilterChip(
-                        selected = mode == 1 || categorySlices.isEmpty(),
-                        onClick = { mode = 1 },
-                        colors = calmFilterChipColors(),
-                        border = calmFilterChipBorder(mode == 1 || categorySlices.isEmpty()),
-                        label = { Text("Size", style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickBrowseCard(Icons.Outlined.InsertDriveFile, ext.slate, ext.slateContainer, "Files", text(stats?.files), Modifier.weight(1f)) {
+                onNavigate(AppScreen.BrowseMedia(MediaType.FILE))
             }
-
-            // Stacked horizontal bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xFF0C181C)),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                activeSlices.forEach { slice ->
-                    val frac = (slice.bytes.toFloat() / totalBytes.toFloat()).coerceAtLeast(0.03f)
-                    Box(
-                        modifier = Modifier
-                            .weight(frac)
-                            .fillMaxHeight()
-                            .background(slice.accent)
-                    )
-                }
+            QuickBrowseCard(Icons.Outlined.FolderOpen, ext.warning, ext.warningContainer, "Folders", "Biggest first", Modifier.weight(1f)) {
+                onNavigate(AppScreen.Folders())
             }
-
-            // Interactive rows
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                activeSlices.forEach { slice ->
-                    val pct = ((slice.bytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                slice.card?.let(onOpenCard)
-                                slice.sizeTier?.let(onOpenSizeTier)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(slice.accent)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                slice.label,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "${slice.count} item${if (slice.count == 1) "" else "s"} · $pct%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            Formatters.formatBytes(slice.bytes),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (BuildConfig.IS_FULL_FLAVOR) {
+                QuickBrowseCard(
+                    Icons.Outlined.Apps, ext.teal, ext.tealContainer, "App files",
+                    stats?.let { Formatters.formatBytes(it.appBytes) } ?: "…", Modifier.weight(1f)
+                ) { onNavigate(AppScreen.BiggestApps) }
+            }
+            QuickBrowseCard(Icons.Outlined.Storage, ext.danger, ext.dangerContainer, "Everything", "Biggest first", Modifier.weight(1f)) {
+                onNavigate(AppScreen.BrowseMedia())
             }
         }
     }
@@ -863,11 +639,11 @@ private fun QuickBrowseCard(
     container: Color,
     title: String,
     subtitle: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     CleanCard(
-        modifier = Modifier
-            .width(156.dp)
+        modifier = modifier
             .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
     ) {
@@ -1055,24 +831,6 @@ private fun StorageHeroPanel(
                                 horizontalArrangement = Arrangement.Center
                             ) {
                                 Text("Skipped ($skippedCount)", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                            }
-                        }
-                    } else {
-                        Surface(
-                            onClick = { onNavigate(AppScreen.Trash) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFF0E1D22).copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, ext.glassBorder),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Trash (${state.activeTrash.size})", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                         }
                     }
@@ -1288,15 +1046,16 @@ private fun CleanupCategoryCard(
 private fun ByMonthTab(
     state: CleanSpaceUiState,
     onOpenMonth: (String) -> Unit,
-    onToggleSort: () -> Unit,
+    onSetSort: (MediaSort) -> Unit,
     onRequestMediaPermissions: () -> Unit,
     onFullRescan: () -> Unit
 ) {
     val months = state.snapshot?.monthSummaries.orEmpty()
-    val sortedMonths = if (state.monthSortNewestFirst) {
-        months.sortedWith(compareByDescending<MonthSummary> { it.year }.thenByDescending { it.monthStart })
-    } else {
-        months.sortedByDescending { it.unreviewedBytes }
+    val byDate = months.sortedWith(compareByDescending<MonthSummary> { it.year }.thenByDescending { it.monthStart })
+    val sortedMonths = when (state.monthSort) {
+        MediaSort.NEWEST -> byDate
+        MediaSort.OLDEST -> byDate.reversed()
+        MediaSort.LARGEST -> months.sortedByDescending { it.unreviewedBytes }
     }
     val byYear = months.groupBy { it.year }.toSortedMap(compareByDescending { it })
     val ext = CleanSpaceTheme.extended
@@ -1361,13 +1120,7 @@ private fun ByMonthTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        FilterChip(
-                            selected = state.monthSortNewestFirst,
-                            onClick = onToggleSort,
-                            colors = calmFilterChipColors(),
-                            border = calmFilterChipBorder(state.monthSortNewestFirst),
-                            label = { Text(if (state.monthSortNewestFirst) "Newest" else "Biggest") }
-                        )
+                        SortChip(state.monthSort, onSetSort)
                     }
 
                     byYear.forEach { (year, yearSummaries) ->

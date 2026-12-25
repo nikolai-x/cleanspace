@@ -20,6 +20,9 @@ import com.cleanspace.core.model.MediaType
 import com.cleanspace.core.ports.FileVerification
 import com.cleanspace.core.ports.MediaLibrary
 import com.cleanspace.core.rules.DateAndSourceRules
+import com.cleanspace.platform.compressor.PrivateCopies
+import com.cleanspace.platform.crash.CrashLogStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
@@ -86,29 +89,68 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
 
     private data class VideoFolder(val volume: String, val relativePath: String)
 
-    suspend fun saveCompressedVideo(
-        file: File,
-        name: String,
-        dateTakenMillis: Long,
-        isFavorite: Boolean = false,
-        modifiedMillis: Long = 0L,
-        originalUri: Uri? = null
-    ): Uri =
-        publishVideo(
-            folder = VideoFolder(MediaStore.VOLUME_EXTERNAL_PRIMARY, "${Environment.DIRECTORY_MOVIES}/CleanSpace/"),
-            name = name,
-            dateTakenMillis = dateTakenMillis,
-            expectedBytes = file.length(),
-            openSource = file::inputStream,
-            isFavorite = isFavorite,
-            modifiedMillis = modifiedMillis,
-            dateAddedSeconds = originalUri?.let(::readDateAdded)
-        )
+    /**
+     * Adds a private smaller copy to the gallery in one step: next to its original, carrying the original's
+     * dates from the first moment other apps can see it. If the original is gone and its folder cannot be
+     * used, the copy goes to Movies/CleanSpace.
+     */
+    private suspend fun publishPrivateCopy(
+        original: MediaItem,
+        copy: MediaItem,
+        rememberedDateAdded: Long?
+    ): MediaItem {
+        val source = File(copy.path)
+        check(source.isFile && source.length() == copy.sizeBytes) { "Could not read the smaller copy." }
+        val originalUri = Uri.parse(original.uri)
+        val originalFolder = videoFolder(originalUri)
+        val dateAdded = dateAddedSeconds(originalUri) ?: rememberedDateAdded
+            ?: (original.dateModifiedMillis / 1000L).takeIf { it > 0L }
+
+        suspend fun publishTo(folder: VideoFolder): MediaItem {
+            val uri = publishVideo(
+                folder = folder,
+                name = copy.displayName,
+                dateTakenMillis = copy.dateTakenMillis ?: original.dateTakenMillis ?: original.dateModifiedMillis,
+                expectedBytes = copy.sizeBytes,
+                openSource = source::inputStream,
+                relatedUri = originalUri.takeIf { originalFolder != null },
+                isFavorite = original.isFavorite,
+                modifiedMillis = original.dateModifiedMillis,
+                dateAddedSeconds = dateAdded
+            )
+            return try {
+                verifyPlacement(uri, folder, copy.sizeBytes)
+            } catch (error: Exception) {
+                runCatching { context.contentResolver.delete(uri, null, null) }
+                throw error
+            }
+        }
+
+        val folder = originalFolder ?: folderForFile(original.path)
+        val fallback = VideoFolder(MediaStore.VOLUME_EXTERNAL_PRIMARY, "${Environment.DIRECTORY_MOVIES}/CleanSpace/")
+        if (folder == null) return publishTo(fallback)
+        return try {
+            publishTo(folder)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // While the original exists, the copy must replace it in its own folder or not at all.
+            if (originalFolder != null || File(original.path).exists()) throw error
+            publishTo(fallback)
+        }
+    }
 
     /** Places the verified output alongside its original, retaining a recovery copy if a transfer is needed. */
-    suspend fun placeVideoBesideOriginal(original: MediaItem, output: MediaItem): VideoPlacement =
+    suspend fun placeVideoBesideOriginal(
+        original: MediaItem,
+        output: MediaItem,
+        rememberedDateAdded: Long? = null
+    ): VideoPlacement =
         withContext(Dispatchers.IO) {
             require(original.id != output.id && original.uri != output.uri)
+            if (PrivateCopies.isPrivate(output)) {
+                return@withContext VideoPlacement(publishPrivateCopy(original, output, rememberedDateAdded), true)
+            }
             val originalUri = Uri.parse(original.uri)
             val outputUri = Uri.parse(output.uri)
             val folder = videoFolder(originalUri) ?: folderForFile(original.path)
@@ -116,7 +158,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
             val sourceFolder = videoFolder(outputUri) ?: folderForFile(output.path)
             if (sourceFolder == folder) {
                 val placed = if (output.isMediaStoreIndexed) {
-                    keepAddedDate(outputUri, readDateAdded(originalUri))
+                    keepAddedDate(outputUri, dateAddedSeconds(originalUri))
                     verifyPlacement(outputUri, folder, output.sizeBytes)
                 } else {
                     val verification = verifySingle(output)
@@ -137,7 +179,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                 }
                 val moved = runCatching { resolver.update(outputUri, values, null, null) == 1 }.getOrDefault(false)
                 if (moved || videoFolder(outputUri) == folder) {
-                    keepAddedDate(outputUri, readDateAdded(originalUri))
+                    keepAddedDate(outputUri, dateAddedSeconds(originalUri))
                     return@withContext VideoPlacement(verifyPlacement(outputUri, folder, output.sizeBytes), false)
                 }
                 check(videoFolder(outputUri) == sourceFolder) { "Android could not verify the current location of the smaller copy." }
@@ -154,7 +196,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                 relatedUri = originalUri.takeIf { it.scheme == "content" && it.authority == MediaStore.AUTHORITY },
                 isFavorite = original.isFavorite,
                 modifiedMillis = original.dateModifiedMillis,
-                dateAddedSeconds = readDateAdded(originalUri)
+                dateAddedSeconds = dateAddedSeconds(originalUri)
             )
             try {
                 VideoPlacement(verifyPlacement(placedUri, folder, output.sizeBytes), true)
@@ -243,6 +285,8 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
             }
             coroutineContext.ensureActive()
             check(expectedBytes > 0 && written == expectedBytes) { "The smaller copy changed during the transfer." }
+            // Publishing makes Android read the file's own date, so it has to be right before that.
+            if (modifiedMillis > 0L) setFileDate(uri, modifiedMillis)
             check(publishPending(uri, dateAddedSeconds)) { "Could not finish saving the smaller copy." }
             if (isFavorite) {
                 runCatching {
@@ -250,7 +294,16 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
                     resolver.update(uri, favValues, null, null)
                 }
             }
-            if (modifiedMillis > 0L) keepModifiedDate(uri, modifiedMillis)
+            val modifiedSeconds = (modifiedMillis / 1000L).takeIf { it > 0L }
+            if (modifiedSeconds != null && readSeconds(uri, MediaStore.MediaColumns.DATE_MODIFIED) != modifiedSeconds) {
+                keepModifiedDate(uri, modifiedMillis)
+            }
+            positionProblem(
+                expectedAdded = dateAddedSeconds,
+                actualAdded = dateAddedSeconds(uri),
+                expectedModified = modifiedSeconds,
+                actualModified = readSeconds(uri, MediaStore.MediaColumns.DATE_MODIFIED)
+            )?.let { CrashLogStore.recordProblem("Gallery position", message = it) }
             published = true
             return uri
         } finally {
@@ -258,10 +311,19 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
         }
     }
 
-    private fun readDateAdded(uri: Uri): Long? {
+    /** When the gallery first got this video, or null if Android does not know it. */
+    fun dateAddedSeconds(uri: Uri): Long? {
         if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY) return null
-        return readColumn(uri, MediaStore.MediaColumns.DATE_ADDED)?.toLongOrNull()?.takeIf { it > 0L }
+        return readSeconds(uri, MediaStore.MediaColumns.DATE_ADDED)
     }
+
+    private fun readSeconds(uri: Uri, column: String): Long? =
+        readColumn(uri, column)?.toLongOrNull()?.takeIf { it > 0L }
+
+    /** Best effort: sets the file's own "last modified" time. Returns its path, or null if that failed. */
+    private fun setFileDate(uri: Uri, modifiedMillis: Long): String? = runCatching {
+        readColumn(uri, MediaStore.MediaColumns.DATA)?.takeIf { File(it).setLastModified(modifiedMillis) }
+    }.getOrNull()
 
     private fun readColumn(uri: Uri, column: String): String? = runCatching {
         context.contentResolver.query(uri, arrayOf(column), null, null, null)
@@ -287,7 +349,7 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
      * afterwards and before touching the original.
      */
     private fun keepAddedDate(uri: Uri, dateAddedSeconds: Long?) {
-        if (dateAddedSeconds == null || readDateAdded(uri) == dateAddedSeconds) return
+        if (dateAddedSeconds == null || dateAddedSeconds(uri) == dateAddedSeconds) return
         // Only the owner of a pending row can publish it again, so leave copies from an earlier install alone.
         if (readColumn(uri, MediaStore.MediaColumns.OWNER_PACKAGE_NAME) != context.packageName) return
         val pending = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }
@@ -297,15 +359,12 @@ class AndroidMediaLibrary(private val context: Context) : MediaLibrary {
     }
 
     /**
-     * Best effort: gives the new copy the original's "last modified" time so galleries don't list it
-     * as brand new. Needs direct file access; silently does nothing without it.
+     * Second attempt at the original's "last modified" time, for a video that is already published.
+     * Needs direct file access; does nothing without it.
      */
     private suspend fun keepModifiedDate(uri: Uri, modifiedMillis: Long) {
         runCatching {
-            val path = context.contentResolver
-                .query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
-                ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return
-            if (!File(path).setLastModified(modifiedMillis)) return
+            val path = setFileDate(uri, modifiedMillis) ?: return
             withTimeoutOrNull(5_000L) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     MediaScannerConnection.scanFile(context, arrayOf(path), arrayOf("video/mp4")) { _, _ ->

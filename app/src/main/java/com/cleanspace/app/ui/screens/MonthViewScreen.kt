@@ -1,5 +1,9 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.core.rules.sortMedia
+import com.cleanspace.core.rules.MediaSort
+import com.cleanspace.app.ui.components.SortChip
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -101,7 +105,7 @@ fun MonthViewScreen(
     onKeepAllMoment: (List<String>) -> Unit,
     onOpenMomentAsSet: (ItemGroup) -> Unit,
     onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
-    onShrinkVideosBatch: (List<MediaItem>, ShrinkTarget?) -> Unit,
+    onMoveToTrash: (MediaItem) -> Unit,
     onOpenCompressions: () -> Unit,
     onMarkMonthDone: (String) -> Unit
 ) {
@@ -110,6 +114,7 @@ fun MonthViewScreen(
     var showAll by remember { mutableStateOf(false) }
     var mediaFilter by remember { mutableStateOf<MediaType?>(null) }
     var largeOnly by remember { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableStateOf(MediaSort.LARGEST) }
     var previewItem by remember { mutableStateOf<MediaItem?>(null) }
     var shrinkDialogItem by remember { mutableStateOf<MediaItem?>(null) }
     val ext = CleanSpaceTheme.extended
@@ -137,14 +142,14 @@ fun MonthViewScreen(
         chipMap
     }
 
-    val monthSuggestions = remember(suggestedById, state.allItemsById, mediaFilter, largeOnly) {
+    val monthSuggestions = remember(suggestedById, state.allItemsById, mediaFilter, largeOnly, sort) {
         val mb20 = 20L * 1024L * 1024L
         suggestedById.mapNotNull { (id, chips) ->
             val item = state.allItemsById[id] ?: return@mapNotNull null
             if (mediaFilter != null && item.type != mediaFilter) return@mapNotNull null
             if (largeOnly && item.sizeBytes < mb20) return@mapNotNull null
             MonthSuggestion(item = item, chips = chips.toList())
-        }.sortedByDescending { it.item.sizeBytes }
+        }.let { found -> sortMedia(found, sort) { it.item } }
     }
 
     // 0 = Suggested items, 1 = Moments & sets
@@ -252,6 +257,7 @@ fun MonthViewScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (activeTab == 0) SortChip(sort) { sort = it }
                 FilterChip(
                     selected = mediaFilter == null && !largeOnly,
                     onClick = { mediaFilter = null; largeOnly = false },
@@ -294,38 +300,6 @@ fun MonthViewScreen(
                     onOpenQueue = onOpenCompressions,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
-            }
-
-            // Compress-instead-of-trash bar whenever 1+ videos in this month are selected
-            val selectedMonthVideos = remember(monthItemIds, state.selectedForRemoval, state.allItemsById) {
-                state.selectedForRemoval
-                    .filter { it in monthItemIds }
-                    .mapNotNull { state.allItemsById[it] }
-                    .filter { it.type == MediaType.VIDEO }
-            }
-            if (selectedMonthVideos.isNotEmpty()) {
-                val estSummary = remember(selectedMonthVideos) {
-                    VideoCompressionEstimator.estimateLibrarySavings(selectedMonthVideos)
-                }
-                val label = if (estSummary.totalEstimatedSavedBytes > 0L) {
-                    "Compress ${selectedMonthVideos.size} selected video${if (selectedMonthVideos.size == 1) "" else "s"} instead · Save ~${Formatters.formatBytes(estSummary.totalEstimatedSavedBytes)}"
-                } else {
-                    "Compress ${selectedMonthVideos.size} selected video${if (selectedMonthVideos.size == 1) "" else "s"} instead"
-                }
-                OutlinedButton(
-                    onClick = {
-                        onShrinkVideosBatch(selectedMonthVideos, null)
-                        onDeselectAll(selectedMonthVideos.map { it.id })
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.Compress, contentDescription = null, tint = ext.success, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(label, textAlign = TextAlign.Center)
-                }
             }
 
             if (activeTab == 0) {
@@ -376,7 +350,7 @@ fun MonthViewScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            "Duplicates, large videos, WhatsApp, screenshots & blur — largest first",
+                                            "Duplicates, large videos, WhatsApp, screenshots and failed shots",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -656,6 +630,7 @@ fun MonthViewScreen(
             isSelected = item.id in state.selectedForRemoval,
             onDismiss = { previewItem = null },
             onToggleSelect = { onToggleSelect(item.id) },
+            onMoveToTrash = { onMoveToTrash(item) },
             onShrinkVideo = if (item.type == MediaType.VIDEO) { { shrinkDialogItem = item } } else null
         )
     }

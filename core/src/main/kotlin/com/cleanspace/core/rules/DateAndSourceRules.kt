@@ -120,7 +120,7 @@ object DateAndSourceRules {
     }
 
     /**
-     * Detects source label for "Not from your camera" card.
+     * Detects source label for "Received & saved" card.
      * Prioritizes folder path first (WhatsApp, Telegram, Instagram, Downloads, Reddit),
      * and puts missing-EXIF items in a separate "Edited or saved images" subgroup.
      */

@@ -24,6 +24,7 @@ import com.cleanspace.core.model.BackupAnswer
 import com.cleanspace.core.model.Batch
 import com.cleanspace.core.model.CleanupCard
 import com.cleanspace.core.model.CloudTestOutcome
+import com.cleanspace.core.rules.MediaSort
 import com.cleanspace.core.model.Decision
 import com.cleanspace.core.model.DecisionState
 import com.cleanspace.core.model.ItemGroup
@@ -95,7 +96,9 @@ sealed interface UiEvent {
         val card: CleanupCard?,
         val label: String,
         val isPermanentDelete: Boolean = false,
-        val entryIdsForDelete: List<String> = emptyList()
+        val entryIdsForDelete: List<String> = emptyList(),
+        /** Set when Android is asked to restore an original, so the rest of the undo can follow. */
+        val undoKeepRecordId: String? = null
     ) : UiEvent
 }
 
@@ -149,7 +152,7 @@ data class CleanSpaceUiState(
     val cloudTestPhoto: MediaItem? = null,
     val cloudTestTrashedBatchId: String? = null,
     val lastCrashLog: String? = null,
-    val monthSortNewestFirst: Boolean = false,
+    val monthSort: MediaSort = MediaSort.NEWEST,
     val hasUsagePermission: Boolean = false,
     val hasMediaPermission: Boolean = false,
     val hasPartialMediaOnly: Boolean = false,
@@ -165,6 +168,14 @@ data class CleanSpaceUiState(
 ) {
     val hasAnyScanPermission: Boolean
         get() = hasMediaPermission || hasPartialMediaOnly || hasAllFilesPermission
+
+    /** Shown once, before the first delete after the cloud test. */
+    val cloudTrashNotice: String?
+        get() = if (settings.cloudTestWarningShown) null else when (settings.cloudTestOutcome) {
+            CloudTestOutcome.DELETES_CLOUD_TOO -> "Cloud reminder: deleting on this phone also removes cloud copies."
+            CloudTestOutcome.PHONE_ONLY -> "Cloud reminder: deleting on this phone keeps cloud copies."
+            else -> null
+        }
 
     val isAnalyzing: Boolean
         get() = totalMediaCount > 0 && pendingAnalysisCount > 0

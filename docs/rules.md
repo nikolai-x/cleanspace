@@ -25,7 +25,7 @@ This document explains every detection rule, threshold, and safety invariant in 
 - **Moments:** New moment starts after a ≥ 2-hour gap between items.
 - **Recent items:** Items from the last 3 days are excluded from suggestions, **except Exact Duplicates**.
 - **Hidden folders:** `.nomedia` folders are skipped except known messenger folders (`/whatsapp/`, `/telegram/`, `/viber/`, `/signal/`, `/messenger/`), unless the user enables hidden folders in Settings.
-- **`Only photo from this moment`:** Shown on a camera photo in *Probably not keepers* when no other camera photo was taken within ±30 minutes.
+- **`Only photo from this moment`:** Shown on a camera photo in *Blurry or dark shots* when no other camera photo was taken within ±30 minutes.
 
 ## 4. Sensitivity Thresholds (`ThresholdsConfig`)
 
@@ -35,14 +35,13 @@ This document explains every detection rule, threshold, and safety invariant in 
 | Broad similar set | ≤ 10 min, dHash ≤ 8 | ≤ 10 min, dHash ≤ 11 | ≤ 10 min, dHash ≤ 14 |
 | Large video threshold | ≥ 100 MB | ≥ 75 MB | ≥ 50 MB |
 | Video takes | ≤ 10 min, first-frame dHash ≤ 14 | ≤ 10 min, dHash ≤ 14 | ≤ 10 min, dHash ≤ 14 |
-| Very blurry (library percentile, ≥ 200 camera photos baseline) | Bottom 4% | Bottom 7% | Bottom 10% |
 | Very blurry (relative to sharpest in set) | < 28% | < 35% | < 40% |
-| Somewhat blurry (weak) | Bottom 10% | Bottom 18% | Bottom 25% |
+| Somewhat blurry (weak: share of the library, ≥ 200 camera photos baseline) | Bottom 10% | Bottom 18% | Bottom 25% |
 | Pocket shot (strong) | Brightness < 30 & edge < 1.5% | Brightness < 30 & edge < 1.5% | Brightness < 30 & edge < 1.5% |
 | Too dark (weak) | Brightness < 35 | Brightness < 42 | Brightness < 50 |
 | Blown out (weak) | > 70% pixels > 245 | > 60% pixels > 245 | > 50% pixels > 245 |
 | Almost empty (weak) | Edge density < 1.0% | Edge density < 1.5% | Edge density < 2.0% |
-| Tiny image (strong, non-screenshot) | < 0.5 MP | < 0.5 MP | < 0.5 MP |
+| Tiny image (weak, non-screenshot) | < 0.5 MP | < 0.5 MP | < 0.5 MP |
 | Very short video (strong) | < 2 s | < 2 s | < 2 s |
 | Mostly dark/blurry video (strong) | ≥ 4 of 6 frames | ≥ 4 of 6 frames | ≥ 4 of 6 frames |
 | Nothing changes video (weak) | > 30 s, frame diff ≤ 2.0 | > 30 s, frame diff ≤ 2.0 | > 30 s, frame diff ≤ 2.0 |

@@ -1,5 +1,6 @@
 package com.cleanspace.app
 
+import com.cleanspace.app.ui.screens.FoldersScreen
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -112,6 +113,7 @@ class MainActivity : ComponentActivity() {
     private var pendingTrashLabel: String = ""
     private var pendingIsPermanentDelete: Boolean = false
     private var pendingDeleteEntryIds: List<String> = emptyList()
+    private var pendingUndoRecordId: String? = null
 
     private val mediaPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -127,7 +129,10 @@ class MainActivity : ComponentActivity() {
                 val next = pendingTrashQueue.removeAt(0)
                 launchNextIntentSender(next)
             } else {
-                if (pendingIsPermanentDelete) {
+                val undoRecordId = pendingUndoRecordId
+                if (undoRecordId != null) {
+                    viewModel.undoKeepCompressedCopy(undoRecordId)
+                } else if (pendingIsPermanentDelete) {
                     viewModel.onPermanentDeleteConfirmedByUser(pendingDeleteEntryIds)
                 } else {
                     viewModel.onMediaTrashConfirmedByUser(pendingTrashItems, pendingTrashCard, pendingTrashLabel)
@@ -259,6 +264,7 @@ class MainActivity : ComponentActivity() {
                                     pendingTrashLabel = event.label
                                     pendingIsPermanentDelete = event.isPermanentDelete
                                     pendingDeleteEntryIds = event.entryIdsForDelete
+                                    pendingUndoRecordId = event.undoKeepRecordId
                                     pendingTrashQueue = event.senders.drop(1).toMutableList()
                                     launchNextIntentSender(event.senders.first())
                                 }
@@ -286,6 +292,16 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Trashing a single file from its preview; the one-time cloud reminder is shown in the list.
+                val trashFromPreview: (MediaItem) -> Unit = { item ->
+                    if (state.cloudTrashNotice != null) {
+                        viewModel.selectAll(listOf(item.id))
+                        viewModel.openApplySheet()
+                    } else {
+                        viewModel.applySelectedToTrash(only = setOf(item.id))
+                    }
+                }
+
                 Box(modifier = Modifier.fillMaxSize()) {
                     CalmBackdrop()
                     if (state.settingsLoaded) {
@@ -305,90 +321,25 @@ class MainActivity : ComponentActivity() {
                         },
                         bottomBar = {
                             if (showSelectionBar) {
-                                Surface(
-                                    color = CleanSpaceTheme.extended.panelMid.copy(alpha = 0.96f),
-                                    border = BorderStroke(1.dp, CleanSpaceTheme.extended.glassBorderBright),
-                                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                                    shadowElevation = 12.dp
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .navigationBarsPadding()
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        val selectedItems = state.selectedForRemoval.mapNotNull { state.allItemsById[it] }
-                                        val selectedVideoItems = selectedItems.filter { it.type == MediaType.VIDEO }
-                                        var batchPick by remember { mutableStateOf<List<MediaItem>?>(null) }
-                                        batchPick?.let { picked ->
-                                            com.cleanspace.app.ui.components.BatchCompressDialog(
-                                                videos = picked,
-                                                onDismiss = { batchPick = null },
-                                                onConfirm = { plan ->
-                                                    plan.forEach { (items, target) -> viewModel.shrinkVideosBatch(items, target) }
-                                                    viewModel.deselectAll(picked.map { it.id })
-                                                    batchPick = null
-                                                }
-                                            )
+                                com.cleanspace.app.ui.components.SelectionBar(
+                                    selected = remember(state.selectedForRemoval, state.allItemsById) {
+                                        state.selectedForRemoval.mapNotNull { state.allItemsById[it] }
+                                    },
+                                    trashNotice = state.cloudTrashNotice,
+                                    onMoveToTrash = { viewModel.applySelectedToTrash() },
+                                    onCompress = { plan ->
+                                        plan.forEach { (items, target) ->
+                                            viewModel.shrinkVideosBatch(items, target)
+                                            viewModel.deselectAll(items.map { it.id })
                                         }
-                                        if (selectedVideoItems.isNotEmpty()) {
-                                            Button(
-                                                onClick = {
-                                                    batchPick = selectedVideoItems
-                                                },
-                                                shape = RoundedCornerShape(16.dp),
-                                                modifier = Modifier.weight(1f).height(50.dp)
-                                            ) {
-                                                Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Compress (${selectedVideoItems.size})")
-                                            }
-                                            androidx.compose.material3.OutlinedButton(
-                                                onClick = { viewModel.openApplySheet() },
-                                                shape = RoundedCornerShape(16.dp),
-                                                modifier = Modifier.weight(1f).height(50.dp)
-                                            ) {
-                                                Icon(Icons.Outlined.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Review")
-                                            }
-                                        } else {
-                                            Button(
-                                                onClick = { viewModel.openApplySheet() },
-                                                shape = RoundedCornerShape(16.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = MaterialTheme.colorScheme.primary,
-                                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                                ),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(50.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Outlined.Checklist,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    "Review ${state.selectedForRemoval.size} selected (${Formatters.formatBytes(state.selectedBytes)})"
-                                                )
-                                            }
-                                        }
-                                        com.cleanspace.app.ui.components.SelectionMoreMenu(
-                                            selected = selectedItems,
-                                            onProtect = { items ->
-                                                items.forEach { viewModel.setDecision(it, com.cleanspace.core.model.DecisionState.PROTECTED) }
-                                                viewModel.deselectAll(items.map { it.id })
-                                            }
-                                        )
-                                        IconButton(onClick = viewModel::clearSelection) {
-                                            Icon(Icons.Default.Close, contentDescription = "Clear selection", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
+                                    },
+                                    onShowList = viewModel::openApplySheet,
+                                    onProtect = { items ->
+                                        items.forEach { viewModel.setDecision(it, com.cleanspace.core.model.DecisionState.PROTECTED) }
+                                        viewModel.deselectAll(items.map { it.id })
+                                    },
+                                    onClear = viewModel::clearSelection
+                                )
                             }
                         }
                     ) { outerPadding ->
@@ -439,7 +390,7 @@ class MainActivity : ComponentActivity() {
                                             onContinueGuided = viewModel::continueGuidedPath,
                                             onOpenCard = viewModel::openCard,
                                             onOpenMonth = { key -> viewModel.navigateTo(AppScreen.MonthDetail(key)) },
-                                            onToggleMonthSort = viewModel::toggleMonthSort,
+                                            onSetMonthSort = viewModel::setMonthSort,
                                             onToggleNewOnly = viewModel::toggleNewSinceLastCleanup,
                                             onRequestMediaPermissions = ::requestMediaPermissions,
                                             onRequestAllFilesAccess = ::openAllFilesSettings,
@@ -488,7 +439,7 @@ class MainActivity : ComponentActivity() {
                                             onSetDecision = viewModel::setDecision,
                                             onClearDecision = viewModel::clearDecision,
                                             onShrinkVideo = viewModel::shrinkVideo,
-                                            onShrinkVideosBatch = viewModel::shrinkVideosBatch,
+                                            onMoveToTrash = trashFromPreview,
                                             onTrimVideo = viewModel::trimVideo,
                                             onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) },
                                             onOpenSetGroup = { c, gid -> viewModel.navigateTo(AppScreen.SetReview(c, gid)) }
@@ -605,18 +556,19 @@ class MainActivity : ComponentActivity() {
                                                 viewModel.navigateTo(AppScreen.SetReview(CleanupCard.SIMILAR_SETS, momentGroup.id))
                                             },
                                             onShrinkVideo = viewModel::shrinkVideo,
-                                            onShrinkVideosBatch = viewModel::shrinkVideosBatch,
+                                            onMoveToTrash = trashFromPreview,
                                             onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) },
                                             onMarkMonthDone = viewModel::markMonthDone
                                         )
                                     }
 
                                     composable(
-                                        route = "browse/{initialType}/{sizeTier}/{folderPath}",
+                                        route = "browse/{initialType}/{sizeTier}/{folderPath}/{source}",
                                         arguments = listOf(
                                             navArgument("initialType") { type = NavType.StringType },
                                             navArgument("sizeTier") { type = NavType.StringType },
-                                            navArgument("folderPath") { type = NavType.StringType }
+                                            navArgument("folderPath") { type = NavType.StringType },
+                                            navArgument("source") { type = NavType.StringType }
                                         )
                                     ) { entry ->
                                         val raw = entry.arguments?.getString("initialType").orEmpty()
@@ -629,6 +581,8 @@ class MainActivity : ComponentActivity() {
                                             initialType = initialType,
                                             initialSizeTier = initialSizeTier,
                                             initialFolderPath = initialFolderPath,
+                                            initialSource = Uri.decode(entry.arguments?.getString("source").orEmpty())
+                                                .takeIf { it.isNotBlank() && it != "NONE" },
                                             state = state,
                                             onBack = { navController.popBackStack() },
                                             onToggleSelect = viewModel::toggleSelection,
@@ -636,8 +590,22 @@ class MainActivity : ComponentActivity() {
                                             onDeselectAll = viewModel::deselectAll,
                                             onSetDecision = viewModel::setDecision,
                                             onShrinkVideo = viewModel::shrinkVideo,
-                                            onShrinkVideosBatch = viewModel::shrinkVideosBatch,
+                                            onMoveToTrash = trashFromPreview,
                                             onOpenCompressions = { viewModel.navigateTo(AppScreen.Compressions) }
+                                        )
+                                    }
+
+                                    composable(
+                                        route = "folders/{path}",
+                                        arguments = listOf(navArgument("path") { type = NavType.StringType })
+                                    ) { entry ->
+                                        FoldersScreen(
+                                            path = Uri.decode(entry.arguments?.getString("path").orEmpty()).takeIf { it.isNotBlank() && it != "ROOT" },
+                                            state = state,
+                                            onBack = { navController.popBackStack() },
+                                            onOpenFolder = { viewModel.navigateTo(AppScreen.Folders(it)) },
+                                            onShowFiles = { viewModel.navigateTo(AppScreen.BrowseMedia(initialFolderPath = it)) },
+                                            onShowSource = { viewModel.navigateTo(AppScreen.BrowseMedia(initialSource = it)) }
                                         )
                                     }
 
@@ -654,6 +622,8 @@ class MainActivity : ComponentActivity() {
                                             onClearHistory = viewModel::clearCompressionHistory,
                                             onKeepCompressedCopy = viewModel::keepCompressedCopy,
                                             onKeepAllCompressedCopies = viewModel::keepAllCompressedCopies,
+                                            onSaveCompressedCopy = viewModel::saveCompressedCopyToGallery,
+                                            onUndoKeep = viewModel::undoKeepCompressedCopy,
                                             onRestoreTrashEntry = { entryId -> viewModel.restoreTrashEntries(listOf(entryId)) },
                                             onOpenLargeVideos = { viewModel.openCard(CleanupCard.LARGE_VIDEOS) }
                                         )
@@ -687,11 +657,8 @@ class MainActivity : ComponentActivity() {
                                             onOpenApp = ::openAppByPackage,
                                             onUninstallApp = ::uninstallApp,
                                             onToggleKeepApp = viewModel::toggleKeepApp,
-                                            onBrowseAppFolder = { folderPath ->
-                                                viewModel.navigateTo(
-                                                    AppScreen.BrowseMedia(initialType = null, initialFolderPath = folderPath)
-                                                )
-                                            }
+                                            onShowSource = { viewModel.navigateTo(AppScreen.BrowseMedia(initialSource = it)) },
+                                            onOpenFolders = { viewModel.navigateTo(AppScreen.Folders()) }
                                         )
                                     }
 
@@ -738,14 +705,7 @@ class MainActivity : ComponentActivity() {
                                         viewModel.clearSelection()
                                         viewModel.closeApplySheet()
                                     },
-                                    onCompressVideosInstead = { videos ->
-                                        viewModel.shrinkVideosBatch(videos, null)
-                                        viewModel.deselectAll(videos.map { it.id })
-                                        if (videos.size >= state.selectedForRemoval.size) {
-                                            viewModel.closeApplySheet()
-                                        }
-                                    },
-                                    onConfirmMoveToTrash = viewModel::applySelectedToTrash
+                                    onConfirmMoveToTrash = { viewModel.applySelectedToTrash() }
                                 )
                             }
                         }
@@ -763,7 +723,8 @@ class MainActivity : ComponentActivity() {
         is AppScreen.SetReview -> "set/${card.name}/${Uri.encode(groupId)}"
         is AppScreen.Compare -> "compare/${card.name}/${Uri.encode(groupId)}"
         is AppScreen.MonthDetail -> "month/${Uri.encode(monthKey)}"
-        is AppScreen.BrowseMedia -> "browse/${initialType?.name ?: "ALL"}/${initialSizeTier ?: "NONE"}/${Uri.encode(initialFolderPath ?: "NONE")}"
+        is AppScreen.BrowseMedia -> "browse/${initialType?.name ?: "ALL"}/${initialSizeTier ?: "NONE"}/${Uri.encode(initialFolderPath ?: "NONE")}/${Uri.encode(initialSource ?: "NONE")}"
+        is AppScreen.Folders -> "folders/${Uri.encode(path ?: "ROOT")}"
         AppScreen.Compressions -> "compressions"
         AppScreen.Trash -> "trash"
         AppScreen.History -> "history"
@@ -787,6 +748,7 @@ class MainActivity : ComponentActivity() {
         route.startsWith("set/") -> AppScreen.SetReview(CleanupCard.EXACT_DUPLICATES, "")
         route.startsWith("compare/") -> AppScreen.Compare(CleanupCard.SIMILAR_SETS, "")
         route.startsWith("month/") -> AppScreen.MonthDetail("")
+        route.startsWith("folders/") -> AppScreen.Folders()
         route.startsWith("browse/") -> AppScreen.BrowseMedia(null)
         else -> AppScreen.Home
     }

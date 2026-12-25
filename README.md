@@ -14,7 +14,18 @@ On-device, privacy-first Android storage cleaner designed for fast, confident hu
 
 Use the shrink control on a video in a set. The default caps the short edge at 1080p without upscaling. High-resolution footage also offers 1440p and **Original resolution**. The settings dialog reads the actual frame rate when the video reports one. HEVC variable bitrate adjusts to output pixel count and source frame rate. HDR is retained on supported devices and may be tone-mapped to SDR on other devices. New exports write the available recording date and GPS location into the MP4, along with supported descriptive tags such as title, author, and artist. The export recalculates properties such as resolution and bitrate. Camera-specific metadata and extra tracks can vary by format.
 
-Completed copies are saved to **Movies/CleanSpace**. Use **Review result** on the completion message or tap the completion notification to compare the original and the smaller copy at the same playback position. Both views support full screen. To keep the compressed video, choose **Keep smaller copy** and confirm. CleanSpace verifies the smaller copy in the original folder before sending the old video to 30-day trash. If Android requests system confirmation, cancelling it leaves the original in place. You can also send the smaller copy to trash from the comparison.
+Completed copies stay in the app's private storage, so no gallery shows them until you decide. Uninstalling the app or clearing its data removes undecided copies; the originals are not affected. Use **Review result** on the completion message or tap the completion notification to compare the original and the smaller copy at the same playback position. Both views support full screen. To keep the compressed video, choose **Keep smaller copy** and confirm. CleanSpace adds the copy to the original folder with the original's dates, verifies it, and only then sends the old video to 30-day trash. **Undo: restore original** reverses this until the trash is emptied: the original comes back first, then the smaller copy goes to trash. If the original is a favorite, protected or no longer there, **Save to gallery** adds the copy without replacing anything. If Android requests system confirmation, cancelling it leaves the original in place. You can also send the smaller copy to trash from the comparison.
+
+### Position in the gallery
+
+Android sets "date added" to the current time for every new file and only accepts another value while the file is still pending (hidden from other apps). It reads "date modified" from the file when it is published. So both dates are set before publishing, in one step, and read back afterwards; a mismatch is written to Settings > Problem log under "Gallery position". This is undocumented Android behavior, checked in the MediaProvider source for Android 14 to 16. A gallery that sorts by its own record of when it first saw a file can still show the copy as new.
+
+## Finding and removing files
+
+- **Folders** shows every folder with its total size, biggest first, plus where files came from (WhatsApp, Camera, Downloads and so on).
+- Every list has a sort menu (largest, newest, oldest) and a source menu. Sorting by date adds month headings. Lists are filtered and sorted off the main thread.
+- Selecting files offers **Compress** and **Move to trash** directly. More than 20 files, or a pending cloud reminder, ask once first. Undo is in the message afterwards.
+- **Settings → Problem log** also records when Android itself ended the app: a hang (with what the screen was doing), low memory during use, or a native crash.
 
 ## On-device checks
 

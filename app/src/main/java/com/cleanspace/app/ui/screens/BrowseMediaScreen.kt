@@ -1,5 +1,14 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.core.rules.sortMedia
+import com.cleanspace.core.rules.MediaSources
+import com.cleanspace.core.rules.MediaSort
+import com.cleanspace.app.ui.components.rememberInBackground
+import com.cleanspace.app.ui.components.SortChip
+import com.cleanspace.app.ui.components.ChoiceChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.LazyListState
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -93,12 +102,6 @@ import com.cleanspace.core.ports.ShrinkTarget
 import com.cleanspace.core.rules.DateAndSourceRules
 import com.cleanspace.core.rules.VideoCompressionEstimator
 
-private enum class BrowseSort(val label: String) {
-    LARGEST("Largest"),
-    NEWEST("Newest"),
-    OLDEST("Oldest")
-}
-
 private enum class BrowseSubFilter(val label: String) {
     ALL("All"),
     OVER_100MB("> 100 MB"),
@@ -108,10 +111,6 @@ private enum class BrowseSubFilter(val label: String) {
     OVER_50MB("> 50 MB"),
     FOUR_K("4K"),
     SHORT_VIDEO("Short <15s"),
-    CAMERA("Camera"),
-    SCREENSHOTS("Screenshots"),
-    WHATSAPP("WhatsApp"),
-    DOWNLOADS("Downloads"),
     OVER_5MB("> 5 MB"),
     APKS("APKs"),
     PDFS("PDFs"),
@@ -120,12 +119,42 @@ private enum class BrowseSubFilter(val label: String) {
     AUDIO("Audio")
 }
 
+private class SourceChoice(val name: String, val count: Int, val bytes: Long)
+
+private class BrowseResult(
+    val items: List<MediaItem>,
+    val sources: List<SourceChoice>,
+    val sort: MediaSort,
+    val viewKey: String
+)
+
+/** Other apps' folders carry the package name; show the app's own name when it is installed. */
+internal fun sourceLabel(source: String, appNames: Map<String, String>): String {
+    if (!source.startsWith(MediaSources.APP_PREFIX)) return source
+    val pkg = source.removePrefix(MediaSources.APP_PREFIX)
+    return appNames[pkg] ?: pkg
+}
+
+internal fun monthLabel(item: MediaItem): String =
+    DateAndSourceRules.epochMillisToYearMonth(DateAndSourceRules.effectiveDateMillis(item)).label
+
+@Composable
+internal fun MonthHeader(label: String) {
+    Text(
+        label,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 6.dp)
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun BrowseMediaScreen(
     initialType: MediaType?,
     initialSizeTier: String? = null,
     initialFolderPath: String? = null,
+    initialSource: String? = null,
     state: CleanSpaceUiState,
     onBack: () -> Unit,
     onToggleSelect: (String) -> Unit,
@@ -133,7 +162,7 @@ fun BrowseMediaScreen(
     onDeselectAll: (Collection<String>) -> Unit,
     onSetDecision: (MediaItem, DecisionState) -> Unit,
     onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
-    onShrinkVideosBatch: (List<MediaItem>, ShrinkTarget?) -> Unit,
+    onMoveToTrash: (MediaItem) -> Unit,
     onOpenCompressions: () -> Unit
 ) {
     val startSubFilter = remember(initialSizeTier) {
@@ -145,10 +174,11 @@ fun BrowseMediaScreen(
             else -> BrowseSubFilter.ALL
         }
     }
-    var selectedType by remember(initialType) { mutableStateOf(initialType) }
-    var subFilter by remember(initialType, initialSizeTier) { mutableStateOf(startSubFilter) }
-    var activeFolderFilter by remember(initialFolderPath) { mutableStateOf(initialFolderPath) }
-    var sortMode by remember { mutableStateOf(BrowseSort.LARGEST) }
+    var selectedType by rememberSaveable(initialType) { mutableStateOf(initialType) }
+    var subFilter by rememberSaveable(initialType, initialSizeTier) { mutableStateOf(startSubFilter) }
+    var activeFolderFilter by rememberSaveable(initialFolderPath) { mutableStateOf(initialFolderPath) }
+    var sourceFilter by rememberSaveable(initialSource) { mutableStateOf(initialSource) }
+    var sortMode by rememberSaveable { mutableStateOf(MediaSort.LARGEST) }
     var gridMode by remember(initialType) { mutableStateOf(initialType != MediaType.FILE) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -188,16 +218,10 @@ fun BrowseMediaScreen(
                 BrowseSubFilter.OVER_50MB,
                 BrowseSubFilter.OVER_100MB,
                 BrowseSubFilter.FOUR_K,
-                BrowseSubFilter.CAMERA,
-                BrowseSubFilter.WHATSAPP,
                 BrowseSubFilter.SHORT_VIDEO
             )
             MediaType.PHOTO -> listOf(
                 BrowseSubFilter.ALL,
-                BrowseSubFilter.CAMERA,
-                BrowseSubFilter.SCREENSHOTS,
-                BrowseSubFilter.WHATSAPP,
-                BrowseSubFilter.DOWNLOADS,
                 BrowseSubFilter.OVER_5MB
             )
             MediaType.FILE -> listOf(
@@ -214,20 +238,18 @@ fun BrowseMediaScreen(
                 BrowseSubFilter.OVER_100MB,
                 BrowseSubFilter.LARGE_10_100MB,
                 BrowseSubFilter.MEDIUM_1_10MB,
-                BrowseSubFilter.SMALL_UNDER_1MB,
-                BrowseSubFilter.CAMERA,
-                BrowseSubFilter.SCREENSHOTS,
-                BrowseSubFilter.WHATSAPP,
-                BrowseSubFilter.DOWNLOADS
+                BrowseSubFilter.SMALL_UNDER_1MB
             )
         }
     }
 
-    val filteredItems = remember(allVisible, selectedType, subFilter, sortMode, searchQuery, activeFolderFilter) {
+    // Filtering and sorting a large library takes a while, so it runs in the background.
+    val result by rememberInBackground(allVisible, selectedType, subFilter, sortMode, searchQuery, activeFolderFilter, sourceFilter) {
         val q = searchQuery.trim().lowercase()
         val folderNorm = activeFolderFilter?.replace('\\', '/')?.trimEnd('/')?.lowercase()
         val mb = 1024L * 1024L
-        val list = allVisible.filter { item ->
+        val sourceOf = MediaSources.lookup()
+        val beforeSource = allVisible.filter { item ->
             if (selectedType != null && item.type != selectedType) return@filter false
             if (folderNorm != null) {
                 val itemFolder = item.folderPath.replace('\\', '/').trimEnd('/').lowercase()
@@ -236,7 +258,6 @@ fun BrowseMediaScreen(
             if (q.isNotEmpty() && !item.displayName.lowercase().contains(q) && !item.path.lowercase().contains(q)) {
                 return@filter false
             }
-            val lowerPath = item.path.replace('\\', '/').lowercase()
             val lowerName = item.displayName.lowercase()
             when (subFilter) {
                 BrowseSubFilter.ALL -> true
@@ -248,10 +269,6 @@ fun BrowseMediaScreen(
                 BrowseSubFilter.OVER_5MB -> item.sizeBytes >= 5L * mb
                 BrowseSubFilter.FOUR_K -> item.width >= 3840 || item.height >= 3840
                 BrowseSubFilter.SHORT_VIDEO -> item.type == MediaType.VIDEO && item.durationMillis in 1L..15_000L
-                BrowseSubFilter.CAMERA -> DateAndSourceRules.isInCameraFolder(item.path)
-                BrowseSubFilter.SCREENSHOTS -> DateAndSourceRules.isScreenshot(item)
-                BrowseSubFilter.WHATSAPP -> lowerPath.contains("whatsapp")
-                BrowseSubFilter.DOWNLOADS -> lowerPath.contains("/download/") || lowerPath.contains("/downloads/")
                 BrowseSubFilter.APKS -> lowerName.endsWith(".apk")
                 BrowseSubFilter.PDFS -> lowerName.endsWith(".pdf")
                 BrowseSubFilter.DOCS -> lowerName.substringAfterLast('.', "") in setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub")
@@ -259,12 +276,19 @@ fun BrowseMediaScreen(
                 BrowseSubFilter.AUDIO -> lowerName.substringAfterLast('.', "") in setOf("mp3", "m4a", "wav", "ogg", "flac", "aac")
             }
         }
-        when (sortMode) {
-            BrowseSort.LARGEST -> list.sortedByDescending { it.sizeBytes }
-            BrowseSort.NEWEST -> list.sortedByDescending { DateAndSourceRules.effectiveDateMillis(it) }
-            BrowseSort.OLDEST -> list.sortedBy { DateAndSourceRules.effectiveDateMillis(it) }
-        }
+        val sources = beforeSource.groupBy(sourceOf)
+            .map { (name, items) -> SourceChoice(name, items.size, items.sumOf { it.sizeBytes }) }
+            .sortedByDescending { it.bytes }
+        val list = if (sourceFilter == null) beforeSource else beforeSource.filter { sourceOf(it) == sourceFilter }
+        BrowseResult(
+            items = sortMedia(list, sortMode) { it },
+            sources = sources,
+            sort = sortMode,
+            viewKey = listOf(selectedType, subFilter, sortMode, activeFolderFilter, sourceFilter).joinToString("|")
+        )
     }
+    val filteredItems = result?.items.orEmpty()
+    val appNames = remember(state.snapshot) { state.snapshot?.appUsageItems.orEmpty().associate { it.packageName to it.appName } }
 
     val totalFilteredBytes = remember(filteredItems) { filteredItems.sumOf { it.sizeBytes } }
     val displayed = remember(filteredItems, visibleLimit) { filteredItems.take(visibleLimit) }
@@ -273,7 +297,7 @@ fun BrowseMediaScreen(
         MediaType.VIDEO -> "All videos"
         MediaType.PHOTO -> "All photos"
         MediaType.FILE -> "All files"
-        null -> "Browse storage"
+        null -> "All media & files"
     }
 
     Scaffold(
@@ -298,14 +322,6 @@ fun BrowseMediaScreen(
                     }
                 },
                 actions = {
-                    FilterChip(
-                        selected = sortMode != BrowseSort.LARGEST,
-                        onClick = {
-                            val entries = BrowseSort.entries
-                            sortMode = entries[(sortMode.ordinal + 1) % entries.size]
-                        },
-                        label = { Text(sortMode.label) }
-                    )
                     IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
                         Icon(
                             if (showSearch) Icons.Default.Close else Icons.Outlined.Search,
@@ -398,6 +414,22 @@ fun BrowseMediaScreen(
                     .padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                SortChip(sortMode) { sortMode = it; visibleLimit = 150 }
+                val sources = result?.sources.orEmpty()
+                if (sources.size > 1 || sourceFilter != null) {
+                    ChoiceChip(
+                        selected = sourceFilter,
+                        options = listOf<String?>(null) + sources.map { it.name },
+                        label = { name ->
+                            val source = sources.firstOrNull { it.name == name }
+                            if (name == null) "From anywhere"
+                            else sourceLabel(name, appNames) + (source?.let { " · ${it.count} · ${Formatters.formatBytes(it.bytes)}" } ?: "")
+                        },
+                        chipLabel = sourceFilter?.let { "From ${sourceLabel(it, appNames)}" } ?: "From anywhere",
+                        onSelect = { sourceFilter = it; visibleLimit = 150 },
+                        highlighted = sourceFilter != null
+                    )
+                }
                 availableSubFilters.forEach { sf ->
                     FilterChip(
                         selected = subFilter == sf,
@@ -424,25 +456,9 @@ fun BrowseMediaScreen(
                 )
             }
 
-            // Batch queue button when videos are selected
-            val selectedVideos = remember(filteredItems, state.selectedForRemoval) {
-                filteredItems.filter { it.type == MediaType.VIDEO && it.id in state.selectedForRemoval }
-            }
-            if (selectedVideos.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = { onShrinkVideosBatch(selectedVideos, null) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.Compress, contentDescription = null, tint = ext.success, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Queue ${selectedVideos.size} selected video${if (selectedVideos.size == 1) "" else "s"} for compression")
-                }
-            }
-
-            if (filteredItems.isEmpty()) {
+            if (result == null) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else if (filteredItems.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     EmptyStateView(
                         icon = Icons.Outlined.FilterList,
@@ -458,7 +474,14 @@ fun BrowseMediaScreen(
                     else null
                 }
 
+                // A new sorting or filter starts at the top of the list.
+                val viewKey = result?.viewKey
+                val listState = rememberSaveable(viewKey, saver = LazyListState.Saver) { LazyListState() }
+                val sections = remember(displayed, result?.sort) {
+                    if (result?.sort?.isByDate == true) displayed.groupBy { monthLabel(it) } else mapOf("" to displayed)
+                }
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
@@ -493,8 +516,10 @@ fun BrowseMediaScreen(
                         }
                     }
 
+                    sections.forEach { (month, sectionItems) ->
+                    if (month.isNotEmpty()) item(key = "month_$month") { MonthHeader(month) }
                     if (gridMode && selectedType != MediaType.FILE) {
-                        val rows = displayed.chunked(3)
+                        val rows = sectionItems.chunked(3)
                         items(rows, key = { r -> "brow_${r.first().id}" }) { rowItems ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -517,7 +542,7 @@ fun BrowseMediaScreen(
                             }
                         }
                     } else {
-                        items(displayed, key = { it.id }) { item ->
+                        items(sectionItems, key = { it.id }) { item ->
                             val isSelected = item.id in state.selectedForRemoval
                             CleanCard(
                                 containerColor = if (isSelected) ext.dangerContainer.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -642,6 +667,8 @@ fun BrowseMediaScreen(
                         }
                     }
 
+                    }
+
                     if (filteredItems.size > displayed.size) {
                         item(key = "load_more") {
                             OutlinedButton(
@@ -666,6 +693,7 @@ fun BrowseMediaScreen(
             isSelected = item.id in state.selectedForRemoval,
             onDismiss = { previewItem = null },
             onToggleSelect = { onToggleSelect(item.id) },
+            onMoveToTrash = { onMoveToTrash(item) },
             onProtect = { onSetDecision(item, DecisionState.PROTECTED) },
             onShrinkVideo = if (item.type == MediaType.VIDEO) { { shrinkDialogItem = item } } else null
         )
@@ -708,7 +736,15 @@ private fun BrowseGridTile(
             )
             .combinedClickable(onClick = onToggleSelect, onLongClick = onLongPress)
     ) {
-        AsyncImage(
+        // Documents have no picture: show their type and name instead of an empty tile.
+        if (item.type == MediaType.FILE) Column(
+            modifier = Modifier.align(Alignment.Center).padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            FileTypeIconTile(fileName = item.displayName, sizeDp = 38)
+            Text(item.displayName, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else AsyncImage(
             model = Uri.parse(item.uri),
             contentDescription = item.displayName,
             contentScale = ContentScale.Crop,

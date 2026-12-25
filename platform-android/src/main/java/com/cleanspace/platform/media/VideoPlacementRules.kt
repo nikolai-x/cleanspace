@@ -25,3 +25,18 @@ internal fun placementProblem(
         "The smaller copy did not pass verification in the original folder."
     else -> null
 }
+
+/**
+ * Describes which dates (in seconds) Android did not take over from the original, or null when the copy
+ * should keep its place in galleries that sort by date.
+ */
+internal fun positionProblem(
+    expectedAdded: Long?,
+    actualAdded: Long?,
+    expectedModified: Long?,
+    actualModified: Long?
+): String? = listOfNotNull(
+    "date added is $actualAdded instead of $expectedAdded".takeIf { expectedAdded != null && actualAdded != expectedAdded },
+    "date modified is $actualModified instead of $expectedModified"
+        .takeIf { expectedModified != null && actualModified != expectedModified }
+).takeIf { it.isNotEmpty() }?.joinToString("; ")

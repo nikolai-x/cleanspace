@@ -1,5 +1,7 @@
 package com.cleanspace.app.ui.components
 
+import com.cleanspace.core.rules.FileKinds
+import androidx.compose.runtime.produceState
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -142,33 +144,48 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
-// Real MIME type from the stored value or the file extension, so the chooser does not fall back to a catch-all type.
-private fun resolveOpenMimeType(item: MediaItem): String {
-    val stored = item.mimeType.trim()
-    if (stored.isNotEmpty() && stored != "*/*" && stored != "application/octet-stream") return stored
-    val name = item.path.ifBlank { item.displayName }
-    val ext = name.substringAfterLast('.', "").lowercase()
-    return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-        ?: when (ext) { "apk" -> "application/vnd.android.package-archive"; else -> stored.ifBlank { "*/*" } }
+/** The file's real type; reads the first bytes, because received files often have no or a wrong label. */
+private fun openMimeType(context: Context, item: MediaItem): String? {
+    val head = if (item.type != MediaType.FILE) null else runCatching {
+        val file = File(item.path)
+        val stream = if (item.path.isNotBlank() && file.canRead()) file.inputStream()
+        else context.contentResolver.openInputStream(Uri.parse(item.uri))
+        stream?.use { input ->
+            val buffer = ByteArray(1024)
+            val read = input.read(buffer)
+            if (read > 0) buffer.copyOf(read) else null
+        }
+    }.getOrNull()
+    return FileKinds.mimeType(item.displayName, item.mimeType, head)
+        ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(item.displayName.substringAfterLast('.', "").lowercase())
 }
 
+/** Opens the file in the app the person normally uses for this type. */
 fun openItemExternally(context: Context, item: MediaItem) {
-    runCatching {
-        val parsed = runCatching { Uri.parse(item.uri) }.getOrNull()
-        val contentUri = when {
-            parsed != null && parsed.scheme == "content" -> parsed
-            item.path.isNotBlank() && File(item.path).exists() ->
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(item.path))
-            else -> return
-        }
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(contentUri, resolveOpenMimeType(item))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val canOpen = intent.resolveActivity(context.packageManager) != null
-        if (canOpen) context.startActivity(Intent.createChooser(intent, "Open with"))
-        else android.widget.Toast.makeText(context, "No app installed can open this file type", android.widget.Toast.LENGTH_LONG).show()
+    val mimeType = openMimeType(context, item)
+    val stored = runCatching { Uri.parse(item.uri) }.getOrNull()?.takeIf { it.scheme == "content" }
+    val shared = runCatching {
+        File(item.path).takeIf { item.path.isNotBlank() && it.exists() }
+            ?.let { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }
+    }.getOrNull()
+    // Android repeats its own label for its links. When that label is useless, viewers refuse the file.
+    val uri = if (FileKinds.isGeneric(item.mimeType)) shared ?: stored else stored ?: shared
+    if (uri == null) {
+        android.widget.Toast.makeText(context, "This file can no longer be found", android.widget.Toast.LENGTH_LONG).show()
+        return
+    }
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, mimeType ?: "*/*")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        // A known type opens directly, so Android uses or remembers the default app.
+        // Only for an unknown type is every app offered.
+        context.startActivity(if (mimeType != null) intent else Intent.createChooser(intent, "Unknown file type, open with"))
+    } catch (_: android.content.ActivityNotFoundException) {
+        android.widget.Toast.makeText(context, "No installed app can open this type of file", android.widget.Toast.LENGTH_LONG).show()
+    } catch (error: Exception) {
+        com.cleanspace.platform.crash.CrashLogStore.recordProblem("Open file", error)
+        android.widget.Toast.makeText(context, "This file could not be opened", android.widget.Toast.LENGTH_LONG).show()
     }
 }
 
@@ -178,6 +195,8 @@ fun MediaPreviewDialog(
     isSelected: Boolean,
     onDismiss: () -> Unit,
     onToggleSelect: (() -> Unit)? = null,
+    /** Trashes the file at once and closes the preview; without it the button only selects. */
+    onMoveToTrash: (() -> Unit)? = null,
     onProtect: (() -> Unit)? = null,
     onShrinkVideo: (() -> Unit)? = null,
     onTrimVideo: (() -> Unit)? = null,
@@ -185,7 +204,12 @@ fun MediaPreviewDialog(
 ) {
     val context = LocalContext.current
     val ext = CleanSpaceTheme.extended
-    val isPdf = item.displayName.lowercase().endsWith(".pdf") || item.mimeType == "application/pdf"
+    val fileType by produceState<String?>(item.mimeType, item.id) {
+        if (item.type == MediaType.FILE) value = withContext(Dispatchers.IO) { openMimeType(context, item) }
+    }
+    val isPdf = item.type == MediaType.FILE && fileType == "application/pdf"
+    // A video gets all the room there is: its date moves to the title and its buttons share one row.
+    val isVideo = item.type == MediaType.VIDEO
     var metadata by remember(item.id) { mutableStateOf(MediaMetadataReader.initialFor(item)) }
     LaunchedEffect(item.id) {
         metadata = MediaMetadataReader.read(context, item)
@@ -229,6 +253,7 @@ fun MediaPreviewDialog(
                                 append(Formatters.formatBytes(item.sizeBytes))
                                 metadata.resolutionLabel?.let { append(" · $it") }
                                 if (item.durationMillis > 0L) append(" · ${Formatters.formatDuration(item.durationMillis)}")
+                                if (isVideo) append(" · ${Formatters.formatShortDate(DateAndSourceRules.effectiveDateMillis(item))}")
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -254,7 +279,7 @@ fun MediaPreviewDialog(
                 }
 
                 // Always-visible Date, Folder Location & GPS metadata strip
-                if (!fullscreen) {
+                if (!fullscreen && !isVideo) {
                     AlwaysVisibleMetadataStrip(
                         metadata = metadata,
                         modifier = Modifier
@@ -324,8 +349,8 @@ fun MediaPreviewDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(horizontal = 16.dp, vertical = if (isVideo) 8.dp else 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isVideo) 6.dp else 10.dp)
                     ) {
                         if (item.folderPath.isNotBlank()) {
                             val loc = remember(item.folderPath) { Formatters.friendlyLocation(item.folderPath) }
@@ -338,50 +363,50 @@ fun MediaPreviewDialog(
                             )
                         }
 
-                        if (item.type == MediaType.VIDEO && onShrinkVideo != null) {
-                            val quickEst = remember(item.id) {
-                                VideoCompressionEstimator.estimate(
-                                    item,
-                                    VideoCompressionEstimator.recommendedTarget(item)
-                                )
-                            }
-                            Button(
-                                onClick = {
-                                    onDismiss()
-                                    onShrinkVideo()
-                                },
-                                shape = RoundedCornerShape(15.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (isSetReview) {
-                                        "Shrink"
-                                    } else if (quickEst.likelyWorthwhile) {
-                                        "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
-                                    } else {
-                                        "Shrink"
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (item.type == MediaType.VIDEO && onShrinkVideo != null) {
+                                val quickEst = remember(item.id) {
+                                    VideoCompressionEstimator.estimate(
+                                        item,
+                                        VideoCompressionEstimator.recommendedTarget(item)
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onShrinkVideo()
+                                    },
+                                    shape = RoundedCornerShape(15.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1.2f)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isSetReview) {
+                                            "Shrink"
+                                        } else if (quickEst.likelyWorthwhile) {
+                                            "Save ~${Formatters.formatBytes(quickEst.estimatedSavedBytes)}"
+                                        } else {
+                                            "Shrink"
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
                             if (item.type == MediaType.FILE) {
                                 OutlinedButton(
                                     onClick = { openItemExternally(context, item) },
@@ -411,23 +436,24 @@ fun MediaPreviewDialog(
                                     colors = ButtonDefaults.outlinedButtonColors(
                                         contentColor = MaterialTheme.colorScheme.onSurface
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .weight(0.85f)
-                                        .heightIn(min = 48.dp)
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(Icons.Outlined.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Trim", maxLines = 1, softWrap = false)
+                                    Icon(Icons.Outlined.ContentCut, contentDescription = "Trim", modifier = Modifier.size(18.dp))
                                 }
                             }
 
                             if (onToggleSelect != null) {
                                 Button(
-                                    onClick = onToggleSelect,
+                                    onClick = {
+                                        if (onMoveToTrash != null) {
+                                            onDismiss()
+                                            onMoveToTrash()
+                                        } else onToggleSelect()
+                                    },
                                     shape = RoundedCornerShape(15.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isSelected) Color(0xFF2B7A72) else Color(0xFFA94D58),
+                                        containerColor = if (isSelected && onMoveToTrash == null) Color(0xFF2B7A72) else Color(0xFFA94D58),
                                         contentColor = Color(0xFFF6FFFD)
                                     ),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -436,7 +462,7 @@ fun MediaPreviewDialog(
                                         .heightIn(min = 48.dp)
                                 ) {
                                     Icon(
-                                        if (isSelected) Icons.Default.Check else Icons.Outlined.DeleteOutline,
+                                        if (isSelected && onMoveToTrash == null) Icons.Default.Check else Icons.Outlined.DeleteOutline,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -445,7 +471,8 @@ fun MediaPreviewDialog(
                                         text = when {
                                             isSetReview && isSelected -> "Keep"
                                             isSetReview -> "Remove"
-                                            isSelected -> "In trash"
+                                            onMoveToTrash != null -> "Trash"
+                                            isSelected -> "Selected"
                                             else -> "Trash"
                                         },
                                         maxLines = 1,
@@ -662,7 +689,7 @@ private fun FileInfoStage(
         ) {
             Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Open with system viewer")
+            Text("Open in another app")
         }
     }
 }
@@ -699,7 +726,8 @@ fun InlineVideoPlayer(
     var positionMs by remember(exoPlayer) { mutableLongStateOf(0L) }
     var isScrubbing by remember(exoPlayer) { mutableStateOf(false) }
     var scrubFraction by remember(exoPlayer) { mutableFloatStateOf(0f) }
-    var showCenterControls by remember(exoPlayer) { mutableStateOf(false) }
+    var showCenterControls by remember(exoPlayer) { mutableStateOf(true) }
+    var isWide by remember(exoPlayer) { mutableStateOf(false) }
     // Not keyed on uri: zoom and pan stay put when switching Before/After, to compare the same spot.
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var zoomOffset by remember { mutableStateOf(Offset.Zero) }
@@ -718,6 +746,10 @@ fun InlineVideoPlayer(
                 if (isEnded) showCenterControls = true
                 val d = exoPlayer.duration
                 if (d > 0L) durationMs = d
+            }
+
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width > 0) isWide = videoSize.width * videoSize.pixelWidthHeightRatio > videoSize.height
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -761,8 +793,8 @@ fun InlineVideoPlayer(
     }
 
     // Auto-hide center overlay controls 2.8s after tapping while playing
-    LaunchedEffect(showCenterControls, isPlaying, isEnded) {
-        if (showCenterControls && isPlaying && !isEnded) {
+    LaunchedEffect(showCenterControls, isPlaying, isEnded, isScrubbing) {
+        if (showCenterControls && isPlaying && !isEnded && !isScrubbing) {
             delay(2800L)
             showCenterControls = false
         }
@@ -786,12 +818,20 @@ fun InlineVideoPlayer(
         positionMs = target
     }
 
-    Column(modifier = modifier) {
-        // Pure video canvas + floating center play/pause/skip overlay
+    // Full screen turns the phone sideways for wide videos, so they really fill the screen.
+    DisposableEffect(fullscreen, isWide) {
+        val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<android.app.Activity>().firstOrNull()
+        val previous = activity?.requestedOrientation
+        if (fullscreen && isWide) activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { if (previous != null) activity.requestedOrientation = previous }
+    }
+
+    Box(modifier = modifier) {
+        // The video uses the whole area; the controls float on top and hide while it plays.
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
+                .fillMaxSize()
                 .clipToBounds()
                 .onSizeChanged { stageSize = it }
                 .pointerInput(Unit) {
@@ -968,132 +1008,139 @@ fun InlineVideoPlayer(
             }
         }
 
-        // Sleek frosted sea-glass scrub & playback bar sitting cleanly above the bottom dock
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = ext.panelMid.copy(alpha = 0.88f),
-            border = BorderStroke(1.dp, ext.glassBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+        // Scrub and playback bar
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showCenterControls || !isPlaying || isEnded || isScrubbing,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            Column(
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = ext.panelMid.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, ext.glassBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                val displayPosMs = if (isScrubbing) (scrubFraction * durationMs).toLong() else positionMs
-                val sliderValue = if (isScrubbing) {
-                    scrubFraction
-                } else if (durationMs > 0L) {
-                    (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                } else 0f
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = formatPlayerClock(displayPosMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Slider(
-                        value = sliderValue,
-                        onValueChange = { frac ->
-                            isScrubbing = true
-                            scrubFraction = frac
-                        },
-                        onValueChangeFinished = {
-                            val target = (scrubFraction * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
-                            exoPlayer.seekTo(target)
-                            positionMs = target
-                            isScrubbing = false
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = ext.success,
-                            activeTrackColor = ext.success,
-                            inactiveTrackColor = Color(0xFF28424A)
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = formatPlayerClock(durationMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                    val displayPosMs = if (isScrubbing) (scrubFraction * durationMs).toLong() else positionMs
+                    val sliderValue = if (isScrubbing) {
+                        scrubFraction
+                    } else if (durationMs > 0L) {
+                        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        IconButton(
-                            onClick = { togglePlayPause() },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = when {
-                                    isEnded -> Icons.Default.Replay
-                                    isPlaying -> Icons.Default.Pause
-                                    else -> Icons.Default.PlayArrow
-                                },
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = ext.success,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                isMuted = !isMuted
-                                exoPlayer.volume = if (isMuted) 0f else 1f
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = if (isMuted) "Unmute" else "Mute",
-                                tint = if (isMuted) ext.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-
-                    IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(44.dp)) {
-                        Icon(
-                            imageVector = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = if (fullscreen) "Exit full screen" else "Full screen",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    Surface(
-                        onClick = {
-                            speedIndex = (speedIndex + 1) % speeds.size
-                            exoPlayer.setPlaybackSpeed(speeds[speedIndex])
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (speedIndex == 1) Color(0xFF0E1D22).copy(alpha = 0.7f) else ext.successContainer,
-                        border = BorderStroke(
-                            1.dp,
-                            if (speedIndex == 1) ext.glassBorder else ext.success.copy(alpha = 0.45f)
-                        )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = speedLabels[speedIndex],
+                            text = formatPlayerClock(displayPosMs),
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (speedIndex == 1) MaterialTheme.colorScheme.onSurfaceVariant else ext.success,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold
                         )
+                        Slider(
+                            value = sliderValue,
+                            onValueChange = { frac ->
+                                isScrubbing = true
+                                scrubFraction = frac
+                            },
+                            onValueChangeFinished = {
+                                val target = (scrubFraction * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+                                exoPlayer.seekTo(target)
+                                positionMs = target
+                                isScrubbing = false
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = ext.success,
+                                activeTrackColor = ext.success,
+                                inactiveTrackColor = Color(0xFF28424A)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = formatPlayerClock(durationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            IconButton(
+                                onClick = { togglePlayPause() },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isEnded -> Icons.Default.Replay
+                                        isPlaying -> Icons.Default.Pause
+                                        else -> Icons.Default.PlayArrow
+                                    },
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    tint = ext.success,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    isMuted = !isMuted
+                                    exoPlayer.volume = if (isMuted) 0f else 1f
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = if (isMuted) "Unmute" else "Mute",
+                                    tint = if (isMuted) ext.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(44.dp)) {
+                            Icon(
+                                imageVector = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                contentDescription = if (fullscreen) "Exit full screen" else "Full screen",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Surface(
+                            onClick = {
+                                speedIndex = (speedIndex + 1) % speeds.size
+                                exoPlayer.setPlaybackSpeed(speeds[speedIndex])
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (speedIndex == 1) Color(0xFF0E1D22).copy(alpha = 0.7f) else ext.successContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                if (speedIndex == 1) ext.glassBorder else ext.success.copy(alpha = 0.45f)
+                            )
+                        ) {
+                            Text(
+                                text = speedLabels[speedIndex],
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (speedIndex == 1) MaterialTheme.colorScheme.onSurfaceVariant else ext.success,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1151,6 +1198,15 @@ private fun formatPlayerClock(millis: Long): String {
     return if (hrs > 0L) "%d:%02d:%02d".format(hrs, mins, secs) else "%d:%02d".format(mins, secs)
 }
 
+/** A button in the comparison; with [confirmText] it asks before running [onClick]. */
+class ComparisonAction(
+    val label: String,
+    val onClick: () -> Unit,
+    val confirmTitle: String = "",
+    val confirmText: String? = null,
+    val confirmLabel: String = label
+)
+
 @Composable
 fun BeforeAfterVideoDialog(
     displayName: String,
@@ -1161,10 +1217,9 @@ fun BeforeAfterVideoDialog(
     afterUri: String,
     beforeUri: String?,
     isHdrToneMapped: Boolean,
-    onKeepOutput: (() -> Unit)?,
+    note: String?,
+    mainAction: ComparisonAction?,
     onDiscardOutput: (() -> Unit)?,
-    restoreLabel: String,
-    onRestoreOriginal: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     val ext = CleanSpaceTheme.extended
@@ -1172,7 +1227,7 @@ fun BeforeAfterVideoDialog(
     val hasOriginal = !beforeUri.isNullOrBlank()
     var showingAfter by remember(afterUri) { mutableStateOf(!hasOriginal) }
     var fullscreen by remember(afterUri) { mutableStateOf(false) }
-    var confirmKeep by remember(afterUri) { mutableStateOf(false) }
+    var confirmMain by remember(afterUri) { mutableStateOf(false) }
     val activeUri = if (showingAfter) afterUri else beforeUri.orEmpty()
     var activeMeta by remember(activeUri) { mutableStateOf<ViewerMetadata?>(null) }
     LaunchedEffect(activeUri) {
@@ -1288,7 +1343,14 @@ fun BeforeAfterVideoDialog(
                         if (isHdrToneMapped) {
                             Text("The compressed copy was converted from HDR to SDR.", style = MaterialTheme.typography.bodySmall)
                         }
-                        if (onKeepOutput != null || onDiscardOutput != null || onRestoreOriginal != null) {
+                        if (note != null) {
+                            Text(
+                                note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (mainAction != null || onDiscardOutput != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1306,23 +1368,20 @@ fun BeforeAfterVideoDialog(
                                         textAlign = TextAlign.Center
                                     )
                                 }
-                                if (onKeepOutput != null || onRestoreOriginal != null) {
+                                if (mainAction != null) {
                                     Button(
                                         onClick = {
-                                            if (onKeepOutput != null) {
-                                                confirmKeep = true
+                                            if (mainAction.confirmText != null) {
+                                                confirmMain = true
                                             } else {
-                                                onRestoreOriginal?.invoke()
+                                                mainAction.onClick()
                                                 onDismiss()
                                             }
                                         },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(
-                                            if (onKeepOutput != null) "Keep smaller copy" else restoreLabel,
-                                            textAlign = TextAlign.Center
-                                        )
+                                        Text(mainAction.label, textAlign = TextAlign.Center)
                                     }
                                 }
                             }
@@ -1332,22 +1391,21 @@ fun BeforeAfterVideoDialog(
             }
         }
     }
-    if (confirmKeep && onKeepOutput != null) {
+    val confirmText = mainAction?.confirmText
+    if (confirmMain && confirmText != null) {
         AlertDialog(
-            onDismissRequest = { confirmKeep = false },
-            title = { Text("Keep the smaller copy?") },
-            text = {
-                Text("The smaller video will go in the original folder. Once it is verified there, the old video will go to 30-day trash.")
-            },
+            onDismissRequest = { confirmMain = false },
+            title = { Text(mainAction.confirmTitle) },
+            text = { Text(confirmText) },
             dismissButton = {
-                TextButton(onClick = { confirmKeep = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmMain = false }) { Text("Cancel") }
             },
             confirmButton = {
                 Button(onClick = {
-                    confirmKeep = false
-                    onKeepOutput()
+                    confirmMain = false
+                    mainAction.onClick()
                     onDismiss()
-                }) { Text("Move and keep") }
+                }) { Text(mainAction.confirmLabel) }
             }
         )
     }

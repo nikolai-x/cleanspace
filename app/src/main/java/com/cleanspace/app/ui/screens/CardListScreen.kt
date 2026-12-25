@@ -1,5 +1,14 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.core.rules.sortMedia
+import com.cleanspace.core.rules.MediaSources
+import com.cleanspace.core.rules.MediaSort
+import com.cleanspace.app.ui.components.rememberInBackground
+import com.cleanspace.app.ui.components.SortChip
+import com.cleanspace.app.ui.components.ChoiceChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.LazyListState
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -125,6 +134,13 @@ import com.cleanspace.core.rules.VideoCompressionEstimator
 import com.cleanspace.platform.analyzer.AndroidAnalyzer
 import kotlin.math.abs
 
+private class CardListResult(
+    val items: List<SuggestedItem>,
+    val sources: List<Pair<String, Long>>,
+    val sort: MediaSort,
+    val viewKey: String
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun CardListScreen(
@@ -141,7 +157,7 @@ fun CardListScreen(
     onSetDecision: (MediaItem, DecisionState) -> Unit,
     onClearDecision: (String) -> Unit,
     onShrinkVideo: (MediaItem, ShrinkTarget) -> Unit,
-    onShrinkVideosBatch: (List<MediaItem>, ShrinkTarget?) -> Unit,
+    onMoveToTrash: (MediaItem) -> Unit,
     onTrimVideo: (MediaItem, Long, Long, ShrinkTarget) -> Unit,
     onOpenCompressions: () -> Unit,
     onOpenSetGroup: (CleanupCard, String) -> Unit
@@ -149,7 +165,8 @@ fun CardListScreen(
     val supportsPhotoGrid = card == CleanupCard.SCREENSHOTS ||
         card == CleanupCard.NOT_FROM_CAMERA ||
         card == CleanupCard.PROBABLY_NOT_KEEPERS
-    var sortMode by remember(card) { mutableIntStateOf(if (card == CleanupCard.SCREENSHOTS) 1 else 0) } // 0=Largest, 1=Oldest, 2=Newest
+    var sortMode by rememberSaveable(card) { mutableStateOf(if (card == CleanupCard.SCREENSHOTS) MediaSort.OLDEST else MediaSort.LARGEST) }
+    var sourceFilter by rememberSaveable(card) { mutableStateOf<String?>(null) }
     var mediaTypeFilter by remember(card) { mutableStateOf<MediaType?>(null) }
     var chipFilter by remember(card) { mutableStateOf<String?>(null) }
     var hideTinyItems by remember(card) { mutableStateOf(false) }
@@ -201,21 +218,23 @@ fun CardListScreen(
 
     val quickChips: List<String> = remember(rawItems, card) {
         when (card) {
-            CleanupCard.NOT_FROM_CAMERA -> rawItems.map { it.subGroup }.filter { it.isNotBlank() }.distinct()
+            CleanupCard.NOT_FROM_CAMERA -> emptyList() // the source menu covers these
             CleanupCard.LARGE_VIDEOS -> listOf("4K", "1080p", "> 100 MB", "> 250 MB")
-            CleanupCard.PROBABLY_NOT_KEEPERS -> listOf("Blurry", "Dark", "Short video", "Tiny")
+            CleanupCard.PROBABLY_NOT_KEEPERS -> listOf("Blurry", "Dark", "Short video")
             CleanupCard.FILES -> listOf("PDF", "Docs", "APK", "Archive", "Audio", "> 50 MB")
             CleanupCard.SCREENSHOTS -> listOf("> 30 days", "> 6 months", "> 1 year")
             else -> emptyList()
         }
     }
 
-    val filteredItems = remember(rawItems, mediaTypeFilter, chipFilter, hideTinyItems, searchQuery, card) {
+    // Filtering and sorting a large library takes a while, so it runs in the background.
+    val result by rememberInBackground(rawItems, mediaTypeFilter, chipFilter, hideTinyItems, searchQuery, card, sortMode, sourceFilter) {
         val q = searchQuery.trim().lowercase()
         val now = System.currentTimeMillis()
         val mb = 1024L * 1024L
         val dayMs = 86_400_000L
-        rawItems.filter { s ->
+        val sourceOf = MediaSources.lookup()
+        val beforeSource = rawItems.filter { s ->
             if (mediaTypeFilter != null && s.item.type != mediaTypeFilter) return@filter false
             if (hideTinyItems && s.item.sizeBytes < mb) return@filter false
             if (q.isNotEmpty() &&
@@ -224,7 +243,6 @@ fun CardListScreen(
             ) return@filter false
             val cf = chipFilter ?: return@filter true
             when (card) {
-                CleanupCard.NOT_FROM_CAMERA -> s.subGroup == cf
                 CleanupCard.LARGE_VIDEOS -> when (cf) {
                     "4K" -> s.item.width >= 3840 || s.item.height >= 3840
                     "1080p" -> minOf(s.item.width, s.item.height) in 1080..2159
@@ -236,7 +254,6 @@ fun CardListScreen(
                     "Blurry" -> s.chips.any { it.contains("blurry", ignoreCase = true) }
                     "Dark" -> s.chips.any { it.contains("dark", ignoreCase = true) }
                     "Short video" -> s.item.type == MediaType.VIDEO
-                    "Tiny" -> s.chips.any { it.contains("tiny", ignoreCase = true) }
                     else -> true
                 }
                 CleanupCard.FILES -> {
@@ -263,20 +280,21 @@ fun CardListScreen(
                 else -> true
             }
         }
+        val sources = beforeSource.groupBy { sourceOf(it.item) }
+            .map { (name, items) -> name to items.sumOf { it.item.sizeBytes } }
+            .sortedByDescending { it.second }
+        val list = if (sourceFilter == null) beforeSource else beforeSource.filter { sourceOf(it.item) == sourceFilter }
+        CardListResult(
+            items = sortMedia(list, sortMode) { it.item },
+            sources = sources,
+            sort = sortMode,
+            viewKey = listOf(card, sortMode, sourceFilter, chipFilter, mediaTypeFilter, hideTinyItems).joinToString("|")
+        )
     }
 
-    val sortedItems = remember(filteredItems, sortMode) {
-        when (sortMode) {
-            1 -> filteredItems.sortedBy { DateAndSourceRules.effectiveDateMillis(it.item) }
-            2 -> filteredItems.sortedByDescending { DateAndSourceRules.effectiveDateMillis(it.item) }
-            else -> filteredItems.sortedByDescending { it.item.sizeBytes }
-        }
-    }
-    val sortLabel = when (sortMode) {
-        1 -> "Oldest"
-        2 -> "Newest"
-        else -> "Largest"
-    }
+    val sortedItems = result?.items.orEmpty()
+    val shownSort = result?.sort ?: sortMode
+    val appNames = remember(snap) { snap?.appUsageItems.orEmpty().associate { it.packageName to it.appName } }
 
     val totalBytes = remember(sortedItems) { sortedItems.sumOf { it.item.sizeBytes } }
     val summary = snap?.cardSummaries?.firstOrNull { it.card == card }
@@ -321,11 +339,6 @@ fun CardListScreen(
                         }
                     }
                     if (rawItems.isNotEmpty()) {
-                        FilterChip(
-                            selected = sortMode != 0,
-                            onClick = { sortMode = (sortMode + 1) % 3 },
-                            label = { Text(sortLabel) }
-                        )
                         IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
                             Icon(
                                 if (showSearch) Icons.Default.Close else Icons.Outlined.Search,
@@ -386,7 +399,7 @@ fun CardListScreen(
                 )
             }
 
-            if (rawItems.isNotEmpty() && (showMediaTypeFilter || hasTinyAndBigMix || quickChips.isNotEmpty())) {
+            if (rawItems.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -394,7 +407,23 @@ fun CardListScreen(
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilterChip(
+                    SortChip(sortMode) { sortMode = it }
+                    val sources = result?.sources.orEmpty()
+                    if (sources.size > 1 || sourceFilter != null) {
+                        ChoiceChip(
+                            selected = sourceFilter,
+                            options = listOf<String?>(null) + sources.map { it.first },
+                            label = { name ->
+                                val bytes = sources.firstOrNull { it.first == name }?.second
+                                if (name == null) "From anywhere"
+                                else sourceLabel(name, appNames) + (bytes?.let { " · ${Formatters.formatBytes(it)}" } ?: "")
+                            },
+                            chipLabel = sourceFilter?.let { "From ${sourceLabel(it, appNames)}" } ?: "From anywhere",
+                            onSelect = { sourceFilter = it },
+                            highlighted = sourceFilter != null
+                        )
+                    }
+                    if (showMediaTypeFilter || hasTinyAndBigMix || quickChips.isNotEmpty()) FilterChip(
                         selected = mediaTypeFilter == null && chipFilter == null && !hideTinyItems,
                         onClick = {
                             mediaTypeFilter = null
@@ -509,7 +538,9 @@ fun CardListScreen(
                 )
             }
 
-            if (sortedItems.isEmpty()) {
+            if (result == null) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else if (sortedItems.isEmpty()) {
                 val needsAllFilesForFilesCard = card == CleanupCard.FILES &&
                     BuildConfig.IS_FULL_FLAVOR &&
                     !state.hasAllFilesPermission
@@ -537,7 +568,7 @@ fun CardListScreen(
                 }
             } else if (swipeMode) {
                 SwipeReviewPane(
-                    sessionKey = "${card.name}_${showSkippedOnly}_${sortMode}_${mediaTypeFilter}_${chipFilter}_$searchQuery",
+                    sessionKey = "${card.name}_${showSkippedOnly}_${sortMode}_${mediaTypeFilter}_${chipFilter}_${sourceFilter}_$searchQuery",
                     initialItems = sortedItems,
                     onRemove = { item -> onToggleSelect(item.id) },
                     onKeep = { item -> onSetDecision(item, DecisionState.KEEP) },
@@ -549,8 +580,10 @@ fun CardListScreen(
                     onPlayVideo = { item -> fullScreenItem = item }
                 )
             } else {
-                val grouped = remember(sortedItems) {
-                    if (card == CleanupCard.LARGE_VIDEOS) mapOf("Biggest videos" to sortedItems)
+                val grouped = remember(sortedItems, shownSort) {
+                    // By date means one timeline, not a separate one inside every group.
+                    if (shownSort.isByDate) sortedItems.groupBy { monthLabel(it.item) }
+                    else if (card == CleanupCard.LARGE_VIDEOS) mapOf("Biggest videos" to sortedItems)
                     else sortedItems.groupBy { it.subGroup.ifBlank { "All items" } }
                 }
                 val compSummary = remember(card, sortedItems) {
@@ -559,7 +592,11 @@ fun CardListScreen(
                     } else null
                 }
 
+                // A new sorting or filter starts at the top of the list.
+                val viewKey = result?.viewKey
+                val listState = rememberSaveable(viewKey, saver = LazyListState.Saver) { LazyListState() }
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
@@ -787,6 +824,7 @@ fun CardListScreen(
             isSelected = item.id in state.selectedForRemoval,
             onDismiss = { fullScreenItem = null },
             onToggleSelect = { onToggleSelect(item.id) },
+            onMoveToTrash = { onMoveToTrash(item) },
             onProtect = { onSetDecision(item, DecisionState.PROTECTED) },
             onShrinkVideo = if (item.type == MediaType.VIDEO) { { shrinkDialogItem = item } } else null,
             onTrimVideo = if (item.type == MediaType.VIDEO) { { trimDialogItem = item } } else null

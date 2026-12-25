@@ -100,7 +100,9 @@ internal object HoldingFiles {
         target.parentFile?.mkdirs()
         if (holding.renameTo(target)) return true
         return runCatching {
+            val modified = holding.lastModified()
             holding.copyTo(target, overwrite = false)
+            target.setLastModified(modified)
             if (target.length() != holding.length()) {
                 target.delete()
                 false

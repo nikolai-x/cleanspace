@@ -60,6 +60,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -81,6 +82,9 @@ typealias CompressionJobStatus = com.cleanspace.platform.compressor.CompressionJ
 typealias CompressionJob = com.cleanspace.platform.compressor.CompressionJobRecord
 typealias CompressedVideoRecord = com.cleanspace.platform.compressor.CompressedVideoRecord
 
+/** Marks trash batches made by "Keep smaller copy", so their undo can also remove the copy. Stored in the database. */
+private const val KEPT_COPY_LABEL = "Shrunk video original"
+
 sealed interface AppScreen {
     data object Setup : AppScreen
     data object Home : AppScreen
@@ -91,8 +95,11 @@ sealed interface AppScreen {
     data class BrowseMedia(
         val initialType: MediaType? = null,
         val initialSizeTier: String? = null,
-        val initialFolderPath: String? = null
+        val initialFolderPath: String? = null,
+        val initialSource: String? = null
     ) : AppScreen
+    /** The folder view; null is the start with all folders. */
+    data class Folders(val path: String? = null) : AppScreen
     data object Compressions : AppScreen
     data object Trash : AppScreen
     data object History : AppScreen
@@ -128,7 +135,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val _isLoadingApps = MutableStateFlow(false)
     private val _guidedQueue = MutableStateFlow<List<CleanupCard>>(emptyList())
     private val _guidedIndex = MutableStateFlow(-1)
-    private val _monthSortNewest = MutableStateFlow(false)
+    private val _monthSort = MutableStateFlow(com.cleanspace.core.rules.MediaSort.NEWEST)
     private val _permissions = MutableStateFlow(readPermissionSnapshot())
     private val _lastScanError = MutableStateFlow<String?>(null)
     private val _lastCrashLog = MutableStateFlow(CrashLogStore.readLastCrash(application))
@@ -305,7 +312,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     private val extraBundleFlow = combine(
         _newOnly,
         combine(compressionStore.queue, compressionStore.history) { queue, history -> queue to history },
-        _monthSortNewest,
+        _monthSort,
         cleanupHistoryFlow,
         combine(
             db.mediaItemDao().observePendingAnalysisCount(),
@@ -385,7 +392,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             cloudTestPhoto = cg.cloudPhoto,
             cloudTestTrashedBatchId = cg.cloudBatch,
             lastCrashLog = cg.lastCrashLog,
-            monthSortNewestFirst = extra.monthSortNewest,
+            monthSort = extra.monthSort,
             hasUsagePermission = perms.hasUsagePermission,
             hasMediaPermission = perms.hasMediaPermission,
             hasPartialMediaOnly = perms.hasPartialMediaOnly,
@@ -422,7 +429,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         val newOnly: Boolean,
         val compressionQueue: List<CompressionJob>,
         val compressedHistory: List<CompressedVideoRecord>,
-        val monthSortNewest: Boolean,
+        val monthSort: com.cleanspace.core.rules.MediaSort,
         val cleanupHistory: CleanupHistory,
         val status: StatusMeta
     )
@@ -442,6 +449,11 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                         doneMonths = state.bundle.doneMonths
                     )
                 )
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+            if (CrashLogStore.recordSystemExits(application)) {
+                _lastCrashLog.value = CrashLogStore.readLastCrash(application)
             }
         }
         val perms = readPermissionSnapshot()
@@ -684,8 +696,8 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         _homeTab.value = tab
     }
 
-    fun toggleMonthSort() {
-        _monthSortNewest.update { !it }
+    fun setMonthSort(sort: com.cleanspace.core.rules.MediaSort) {
+        _monthSort.value = sort
     }
 
     fun openCard(card: CleanupCard) {
@@ -887,11 +899,13 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
         _showApplySheet.value = false
     }
 
-    fun applySelectedToTrash() {
+    /** Moves the selected files to the trash, or only [only] when a single file is trashed from its preview. */
+    fun applySelectedToTrash(only: Set<String>? = null) {
         _showApplySheet.value = false
         viewModelScope.launch(safeCoroutineHandler) {
             val state = uiState.value
-            val requested = state.selectedForRemoval.mapNotNull { state.allItemsById[it] }
+            val requestedIds = only ?: state.selectedForRemoval
+            val requested = requestedIds.mapNotNull { state.allItemsById[it] }
             if (requested.isEmpty()) return@launch
 
             val allGroups = buildList {
@@ -903,10 +917,10 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             }
             // Collect all items needing disk verification (requested + their group mates)
             val groupMateIds = allGroups
-                .filter { g -> g.members.any { it.itemId in state.selectedForRemoval } }
+                .filter { g -> g.members.any { it.itemId in requestedIds } }
                 .flatMap { g -> g.members.map { it.itemId } }
                 .toSet()
-            val toVerify = (state.selectedForRemoval + groupMateIds).mapNotNull { state.allItemsById[it] }
+            val toVerify = (requestedIds + groupMateIds).mapNotNull { state.allItemsById[it] }
             val verifications = mediaLibrary.verifyItems(toVerify)
 
             // Safety Rules 2, 3, 4 enforced right before acting!
@@ -976,6 +990,15 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
 
     fun undoBatch(batchId: String) {
         viewModelScope.launch(safeCoroutineHandler) {
+            // Undoing "Keep smaller copy" also has to take the copy out of the gallery again.
+            if (trash.batchLabel(batchId) == KEPT_COPY_LABEL) {
+                val originals = trash.listActiveTrash().filter { it.batchId == batchId }.map { it.itemId }
+                val record = compressionStore.history.value.firstOrNull { it.originalItemId in originals && !it.isPrivateCopy }
+                if (record != null) {
+                    undoKeepCompressedCopy(record.id)
+                    return@launch
+                }
+            }
             val restored = trash.restoreBatch(batchId)
             _events.tryEmit(UiEvent.Snackbar("Restored $restored items"))
         }
@@ -1106,8 +1129,13 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun clearCompressionHistory() {
-        compressionStore.clearHistory()
-        _events.tryEmit(UiEvent.Snackbar("Cleared compressed videos history"))
+        val undecided = compressionStore.clearHistory()
+        _events.tryEmit(
+            UiEvent.Snackbar(
+                if (undecided == 0) "Cleared compressed videos history"
+                else "History cleared. Still listed: $undecided not in your gallery yet."
+            )
+        )
     }
 
     private val comparisonActionMutex = Mutex()
@@ -1118,6 +1146,92 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     fun keepAllCompressedCopies(recordIds: List<String>) = recordIds.forEach { keepCompressedCopy(it) }
 
     fun discardCompressedCopy(recordId: String) = trashComparedCopy(recordId, discardOutput = true)
+
+    /** Adds a private copy to the gallery and leaves the original, if there is one, as it is. */
+    fun saveCompressedCopyToGallery(recordId: String) {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+            comparisonActionMutex.withLock {
+                val record = compressionStore.history.value.firstOrNull { it.id == recordId } ?: return@launch
+                val original = record.originalItem ?: return@launch
+                val copy = record.outputItem?.takeIf { record.privateCopyExists() } ?: return@launch
+                if (placeReviewedCopy(record, original, copy)) {
+                    _events.tryEmit(UiEvent.Snackbar("Smaller copy saved to your gallery"))
+                }
+            }
+        }
+    }
+
+    /**
+     * Reverses "Keep smaller copy": first brings the original back and checks it, and only then moves the
+     * smaller copy to trash. Also continues here after Android's own restore confirmation.
+     */
+    fun undoKeepCompressedCopy(recordId: String) {
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+            comparisonActionMutex.withLock { undoKeep(recordId) }
+        }
+    }
+
+    private suspend fun undoKeep(recordId: String) {
+        val record = compressionStore.history.value.firstOrNull { it.id == recordId } ?: return
+        val original = record.originalItem ?: return
+        // Picks up anything the user or Android restored or deleted outside the app.
+        trash.reconcileMediaTrash()
+        val entry = trash.listActiveTrash().firstOrNull { it.itemId == original.id }
+        if (entry != null && trash.restoreEntries(listOf(entry.id)) == 0) {
+            val senders = if (entry.isMediaStoreTrash) {
+                trash.createMediaTrashIntentSenders(listOf(Uri.parse(entry.uri)), toTrash = false)
+            } else emptyList()
+            _events.tryEmit(
+                if (senders.isEmpty()) UiEvent.Snackbar("Could not restore the original. Nothing was changed.")
+                else UiEvent.LaunchIntentSenders(
+                    senders = senders,
+                    pendingItems = emptyList(),
+                    card = null,
+                    label = "",
+                    undoKeepRecordId = record.id
+                )
+            )
+            return
+        }
+
+        val restored = mediaLibrary.verifyItems(listOf(original))[original.id]
+        if (restored?.existsAndReadable != true || restored.currentSizeBytes != original.sizeBytes) {
+            _events.tryEmit(UiEvent.Snackbar("The original is no longer available, so the smaller copy was kept."))
+            return
+        }
+
+        val current = mediaLibrary.readPublishedVideo(Uri.parse(record.outputUri))?.takeUnless { it.isTrashed }
+        if (current == null) {
+            _events.tryEmit(UiEvent.Snackbar("Original restored"))
+            return
+        }
+        val copy = (record.outputItem ?: current).copy(isFavorite = current.isFavorite)
+        val plan = SafetyEngine.verifyBeforeTrash(
+            requestedRemovals = listOf(copy),
+            decisions = uiState.value.decisions,
+            groups = emptyList(),
+            verifications = mediaLibrary.verifyItems(listOf(copy))
+        )
+        if (plan.approvedToTrash.isEmpty()) {
+            val reason = plan.skipped.firstOrNull()?.reason ?: "Safety check failed"
+            _events.tryEmit(UiEvent.Snackbar("Original restored. Smaller copy kept too: $reason"))
+            return
+        }
+        val label = "Smaller video copy"
+        val result = trash.moveToTrash(plan.approvedToTrash, CleanupCard.LARGE_VIDEOS, label)
+        if (result.trashedCount > 0) {
+            deselectAll(listOf(copy.id))
+            _events.tryEmit(UiEvent.Snackbar("Original restored. Smaller copy moved to 30-day trash."))
+            return
+        }
+        val senders = trash.createMediaTrashIntentSenders(
+            result.requiresUserConfirmationUris.map(Uri::parse), toTrash = true
+        )
+        _events.tryEmit(
+            if (senders.isEmpty()) UiEvent.Snackbar("Original restored. The smaller copy could not be moved to trash.")
+            else UiEvent.LaunchIntentSenders(senders, plan.approvedToTrash, CleanupCard.LARGE_VIDEOS, label)
+        )
+    }
 
     private fun trashComparedCopy(recordId: String, discardOutput: Boolean) {
         viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
@@ -1191,7 +1305,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
 
-                val label = if (discardOutput) "Smaller video copy" else "Shrunk video original"
+                val label = if (discardOutput) "Smaller video copy" else KEPT_COPY_LABEL
                 val card = CleanupCard.LARGE_VIDEOS
                 val result = trash.moveToTrash(plan.approvedToTrash, card, label)
                 if (result.trashedCount > 0) {
@@ -1220,7 +1334,7 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
     ): Boolean {
         val resolver = getApplication<Application>().contentResolver
         val placement = try {
-            mediaLibrary.placeVideoBesideOriginal(original, staged)
+            mediaLibrary.placeVideoBesideOriginal(original, staged, record.originalDateAddedSeconds)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -1236,8 +1350,12 @@ class CleanSpaceViewModel(application: Application) : AndroidViewModel(applicati
             return false
         }
         db.mediaItemDao().upsertAll(listOf(moved.toEntity()))
+        CleanSpaceWorkScheduler.scheduleChargingAnalysis(getApplication(), requireCharging = false)
 
-        if (placement.copiedAcrossFolders) {
+        if (record.isPrivateCopy) {
+            // Nothing refers to the private file any more; if this fails, the next compression cleans it up.
+            File(staged.path).delete()
+        } else if (placement.copiedAcrossFolders) {
             val current = mediaLibrary.readPublishedVideo(Uri.parse(staged.uri))
             val protected = current?.isFavorite == true ||
                 uiState.value.decisions[staged.id]?.state == DecisionState.PROTECTED

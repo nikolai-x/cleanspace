@@ -1,5 +1,7 @@
 package com.cleanspace.app.ui.screens
 
+import com.cleanspace.app.ui.components.ChoiceChip
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -88,27 +90,6 @@ import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.AppUsageInfo
 import com.cleanspace.core.model.MediaItem
 
-private data class AppFolderSlice(
-    val folderPath: String,
-    val title: String,
-    val itemCount: Int,
-    val totalBytes: Long
-)
-
-private fun appPathKeywords(packageName: String): List<String> = when {
-    packageName == "com.whatsapp" || packageName == "com.whatsapp.w4b" -> listOf("/whatsapp/", "/android/media/$packageName/")
-    packageName.startsWith("org.telegram") -> listOf("/telegram/", "/android/media/$packageName/")
-    packageName == "com.instagram.android" -> listOf("/instagram/", "/android/media/$packageName/")
-    packageName == "com.zhiliaoapp.musically" || packageName == "com.ss.android.ugc.trill" -> listOf("/tiktok/", "/android/media/$packageName/")
-    packageName == "com.reddit.frontpage" -> listOf("/reddit/", "/android/media/$packageName/")
-    packageName == "com.facebook.orca" -> listOf("/messenger/", "/android/media/$packageName/")
-    packageName == "com.viber.voip" -> listOf("/viber/", "/android/media/$packageName/")
-    packageName == "org.thoughtcrime.securesms" -> listOf("/signal/", "/android/media/$packageName/")
-    packageName == "com.snapchat.android" -> listOf("/snapchat/", "/android/media/$packageName/")
-    packageName == "com.android.chrome" || packageName == "org.mozilla.firefox" -> listOf("/download/", "/downloads/")
-    else -> listOf("/android/media/${packageName.lowercase()}/", "/${packageName.lowercase()}/")
-}
-
 private enum class AppSortMode(val label: String) {
     TOTAL_SIZE("Largest"),
     BIGGEST_CACHE("Big cache"),
@@ -119,7 +100,6 @@ private enum class AppSortMode(val label: String) {
 private enum class AppFilterMode(val label: String) {
     TO_REVIEW("To review"),
     ALL("All"),
-    HAS_FILES("With files to pick"),
     BIG_CACHE("Cache > 100 MB"),
     UNUSED_90D("Unused 90d+"),
     LARGE_500MB("> 500 MB"),
@@ -138,47 +118,19 @@ fun BiggestAppsScreen(
     onOpenApp: (String) -> Unit,
     onUninstallApp: (String) -> Unit,
     onToggleKeepApp: (String, String) -> Unit,
-    onBrowseAppFolder: (String) -> Unit
+    onShowSource: (String) -> Unit,
+    onOpenFolders: () -> Unit
 ) {
     val allApps = state.snapshot?.appUsageItems.orEmpty()
     val keptSet = state.keptAppPackages
     val ext = CleanSpaceTheme.extended
 
     var sortMode by remember { mutableStateOf(AppSortMode.TOTAL_SIZE) }
-    var filterMode by remember { mutableStateOf(AppFilterMode.HAS_FILES) }
+    var filterMode by remember { mutableStateOf(AppFilterMode.TO_REVIEW) }
     var includeSystemApps by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    var showInstalledApps by rememberSaveable { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-
-    // Match scanned phone files to each app's shared folders so users can pick individual files to delete/keep
-    val appFoldersByPkg: Map<String, List<AppFolderSlice>> = remember(allApps, state.allItemsById) {
-        val visibleItems = state.allItemsById.values.filter { !it.isTrashed && it.folderPath.isNotBlank() }
-        if (visibleItems.isEmpty()) return@remember emptyMap()
-        val byFolder = visibleItems.groupBy { it.folderPath }
-        val folderNormEntries = byFolder.entries.map { (folder, items) ->
-            Triple("/${folder.replace('\\', '/').trim('/').lowercase()}/", folder, items)
-        }
-        val out = HashMap<String, List<AppFolderSlice>>()
-        for (app in allApps) {
-            val keys = appPathKeywords(app.packageName)
-            val matched = folderNormEntries
-                .filter { (norm, _, _) -> keys.any { k -> norm.contains(k) } }
-                .map { (_, rawFolder, items) ->
-                    val loc = Formatters.friendlyLocation(rawFolder)
-                    AppFolderSlice(
-                        folderPath = rawFolder,
-                        title = loc.title,
-                        itemCount = items.size,
-                        totalBytes = items.sumOf { it.sizeBytes }
-                    )
-                }
-                .sortedByDescending { it.totalBytes }
-            if (matched.isNotEmpty()) {
-                out[app.packageName] = matched
-            }
-        }
-        out
-    }
 
     // Ensure apps are loaded when this screen opens
     LaunchedEffect(Unit) {
@@ -191,7 +143,7 @@ fun BiggestAppsScreen(
     val unusedCutoff = nowMillis - (90L * 86_400_000L)
     val mb = 1024L * 1024L
 
-    val filteredApps = remember(allApps, sortMode, filterMode, includeSystemApps, searchQuery, keptSet, appFoldersByPkg) {
+    val filteredApps = remember(allApps, sortMode, filterMode, includeSystemApps, searchQuery, keptSet) {
         val q = searchQuery.trim().lowercase()
         val list = allApps.filter { app ->
             if (!includeSystemApps && app.isSystemApp) return@filter false
@@ -205,7 +157,6 @@ fun BiggestAppsScreen(
             when (filterMode) {
                 AppFilterMode.TO_REVIEW -> !isKept
                 AppFilterMode.ALL -> true
-                AppFilterMode.HAS_FILES -> !appFoldersByPkg[app.packageName].isNullOrEmpty()
                 AppFilterMode.BIG_CACHE -> app.cacheBytes >= 100L * mb
                 AppFilterMode.UNUSED_90D -> lastOpened != null && lastOpened < unusedCutoff
                 AppFilterMode.LARGE_500MB -> app.totalBytes >= 500L * mb
@@ -239,7 +190,7 @@ fun BiggestAppsScreen(
                 title = {
                     Column {
                         Text("App files", style = MaterialTheme.typography.titleLarge)
-                        if (filteredApps.isNotEmpty()) {
+                        if (showInstalledApps && filteredApps.isNotEmpty()) {
                             Text(
                                 "${filteredApps.size} apps · ${Formatters.formatBytes(totalFilteredBytes)}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -254,14 +205,7 @@ fun BiggestAppsScreen(
                     }
                 },
                 actions = {
-                    FilterChip(
-                        selected = sortMode != AppSortMode.TOTAL_SIZE,
-                        onClick = {
-                            val entries = AppSortMode.entries
-                            sortMode = entries[(sortMode.ordinal + 1) % entries.size]
-                        },
-                        label = { Text(sortMode.label) }
-                    )
+                    if (showInstalledApps) {
                     IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
                         Icon(
                             if (showSearch) Icons.Default.Close else Icons.Outlined.Search,
@@ -271,15 +215,24 @@ fun BiggestAppsScreen(
                     IconButton(onClick = onRefresh, enabled = !state.isLoadingApps) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "Refresh app stats")
                     }
+                    }
                 }
             )
         }
     ) { padding ->
+        if (!showInstalledApps) {
+            Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                AppFilesTabs(showInstalledApps = false) { showInstalledApps = it }
+                SavedByAppsList(state = state, onShowSource = onShowSource, onOpenFolders = onOpenFolders)
+            }
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            AppFilesTabs(showInstalledApps) { showInstalledApps = it }
             if (showSearch) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -301,9 +254,16 @@ fun BiggestAppsScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                ChoiceChip(
+                    selected = sortMode,
+                    options = AppSortMode.entries,
+                    label = { it.label },
+                    onSelect = { sortMode = it },
+                    highlighted = true
+                )
                 AppFilterMode.entries.forEach { mode ->
                     val show = when (mode) {
-                        AppFilterMode.TO_REVIEW, AppFilterMode.ALL, AppFilterMode.HAS_FILES, AppFilterMode.LARGE_500MB -> true
+                        AppFilterMode.TO_REVIEW, AppFilterMode.ALL, AppFilterMode.LARGE_500MB -> true
                         AppFilterMode.KEPT -> keptSet.isNotEmpty()
                         AppFilterMode.BIG_CACHE, AppFilterMode.UNUSED_90D -> hasExactStats
                     }
@@ -497,10 +457,8 @@ fun BiggestAppsScreen(
                         AppStorageCard(
                             app = app,
                             isKept = app.packageName in keptSet,
-                            matchedFolders = appFoldersByPkg[app.packageName].orEmpty(),
                             nowMillis = nowMillis,
                             onToggleKeep = { onToggleKeepApp(app.packageName, app.appName) },
-                            onBrowseFolder = onBrowseAppFolder,
                             onOpenStorage = { onOpenAppStorage(app.packageName) },
                             onOpenApp = { onOpenApp(app.packageName) },
                             onUninstall = { onUninstallApp(app.packageName) }
@@ -514,15 +472,24 @@ fun BiggestAppsScreen(
     }
 }
 
+@Composable
+private fun AppFilesTabs(showInstalledApps: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FilterChip(selected = !showInstalledApps, onClick = { onChange(false) }, label = { Text("Saved files") })
+        FilterChip(selected = showInstalledApps, onClick = { onChange(true) }, label = { Text("Installed apps") })
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppStorageCard(
     app: AppUsageInfo,
     isKept: Boolean,
-    matchedFolders: List<AppFolderSlice>,
     nowMillis: Long,
     onToggleKeep: () -> Unit,
-    onBrowseFolder: (String) -> Unit,
     onOpenStorage: () -> Unit,
     onOpenApp: () -> Unit,
     onUninstall: () -> Unit
@@ -532,17 +499,13 @@ private fun AppStorageCard(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showStorageWarning = false },
             title = { Text("Open ${app.appName} storage settings?") },
-            text = { Text("Android's settings page can clear this app's cache or data. Clearing data signs you out and deletes local content. To remove specific files instead, use the folders listed on this card.") },
+            text = { Text("Android's settings page can clear this app's cache or data. Clearing data signs you out and deletes local content. To remove specific files instead, use the Saved files tab.") },
             confirmButton = { androidx.compose.material3.TextButton(onClick = { showStorageWarning = false; onOpenStorage() }) { Text("Open settings") } },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { showStorageWarning = false }) { Text("Cancel") } }
         )
     }
     val context = LocalContext.current
     val ext = CleanSpaceTheme.extended
-    var showFolders by remember(app.packageName) { mutableStateOf(false) }
-    val matchedFileCount = remember(matchedFolders) { matchedFolders.sumOf { it.itemCount } }
-    val matchedBytes = remember(matchedFolders) { matchedFolders.sumOf { it.totalBytes } }
-
     val iconBitmap = remember(app.packageName) {
         runCatching {
             val drawable = context.packageManager.getApplicationIcon(app.packageName)
@@ -689,86 +652,6 @@ private fun AppStorageCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
-            }
-
-            // Granular per-app shared files & folders picker (when CleanSpace found files from this app)
-            if (matchedFolders.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF0E1D23).copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, ext.success.copy(alpha = 0.30f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showFolders = !showFolders },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = ext.success, modifier = Modifier.size(18.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Pick files to delete or keep",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = ext.success
-                                )
-                                Text(
-                                    "$matchedFileCount files (${Formatters.formatBytes(matchedBytes)}) in ${matchedFolders.size} folder${if (matchedFolders.size == 1) "" else "s"}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(
-                                imageVector = if (showFolders) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = "Show app folders",
-                                tint = ext.success
-                            )
-                        }
-
-                        if (showFolders) {
-                            matchedFolders.forEach { folder ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(ext.panelTop.copy(alpha = 0.6f))
-                                        .clickable { onBrowseFolder(folder.folderPath) }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            folder.title,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            "${folder.itemCount} files · ${Formatters.formatBytes(folder.totalBytes)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Text(
-                                        "Inspect",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ext.success,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = ext.success,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             // Granular control actions: Keep toggle, Cache/Storage (clear cache without uninstalling), Open, Uninstall
