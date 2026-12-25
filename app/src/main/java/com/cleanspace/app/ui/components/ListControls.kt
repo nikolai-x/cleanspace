@@ -61,7 +61,7 @@ fun <T> ChoiceChip(
 
 @Composable
 fun SortChip(sort: MediaSort, onSelect: (MediaSort) -> Unit) =
-    ChoiceChip(sort, MediaSort.entries, { it.label }, onSelect, highlighted = true)
+    ChoiceChip(sort, MediaSort.entries, { it.label }, onSelect, highlighted = false)
 
 /**
  * Works out [compute] away from the main thread, so a large library cannot freeze the screen.

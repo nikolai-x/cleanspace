@@ -696,14 +696,14 @@ fun SetReviewScreen(
                                             Icon(
                                                 imageVector = if (isRemoved) Icons.Default.Close else Icons.Default.Check,
                                                 contentDescription = null,
-                                                tint = Color.White,
+                                                tint = Color(0xFF14242A),
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Text(
                                                 text = if (isRemoved) "Remove" else "Keep",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color.White
+                                                color = Color(0xFF14242A)
                                             )
                                         }
                                     }
@@ -922,14 +922,14 @@ fun SetReviewScreen(
                                     Icon(
                                         if (isFocusedRemoved) Icons.Default.Close else Icons.Default.Check,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = Color(0xFF14242A),
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         if (isFocusedRemoved) "Remove" else "Keep",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                        color = Color(0xFF14242A)
                                     )
                                 }
                             }

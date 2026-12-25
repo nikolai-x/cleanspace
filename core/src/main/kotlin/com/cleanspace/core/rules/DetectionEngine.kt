@@ -257,8 +257,6 @@ object DetectionEngine {
             .filter { it.sizeBytes >= t.largeVideoMinBytes }
             .map { video ->
                 val chips = buildList {
-                    val mb = video.sizeBytes / MB
-                    add("${mb} MB")
                     if (video.width >= 3840 || video.height >= 3840) add("4K · Can shrink")
                     else if (video.width >= 1920 || video.height >= 1920) add("1080p")
                 }
@@ -779,9 +777,6 @@ object DetectionEngine {
                         isDoc -> add(ext.uppercase())
                         isArchive -> add("${ext.uppercase()} archive")
                         isAudio -> add("Audio")
-                    }
-                    if (file.sizeBytes >= t.largeFileChipBytes) {
-                        add("${file.sizeBytes / MB} MB file")
                     }
                 }
                 SuggestedItem(

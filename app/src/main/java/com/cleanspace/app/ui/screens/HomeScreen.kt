@@ -14,7 +14,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,7 +43,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Compress
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -88,7 +87,6 @@ import com.cleanspace.app.ui.CleanSpaceUiState
 import com.cleanspace.app.ui.Formatters
 import com.cleanspace.app.ui.components.CategoryIconTile
 import com.cleanspace.app.ui.components.CleanCard
-import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.CompressionQueueBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.FloatingGlassNavBar
@@ -102,7 +100,6 @@ import com.cleanspace.app.ui.components.StorageRing
 import com.cleanspace.app.ui.components.calmFilterChipBorder
 import com.cleanspace.app.ui.components.calmFilterChipColors
 import com.cleanspace.app.ui.components.cardDependsOnDeepAnalysis
-import com.cleanspace.app.ui.components.categoryVisualFor
 import com.cleanspace.app.ui.theme.CleanSpaceTheme
 import com.cleanspace.core.model.CardSummary
 import com.cleanspace.core.model.CleanupCard
@@ -156,7 +153,7 @@ fun HomeScreen(
                     )
                     Text(
                         text = if (state.allItemsById.isNotEmpty()) {
-                            "${state.allItemsById.size} items indexed · 100% offline"
+                            "${Formatters.itemCount(state.allItemsById.size)} on this phone"
                         } else {
                             "Calm, offline phone storage cleanup"
                         },
@@ -438,7 +435,6 @@ private fun ByTypeTab(
         item(key = "hero_dashboard") {
             StorageHeroPanel(
                 state = state,
-                skippedCount = skippedCount,
                 onContinueGuided = onContinueGuided,
                 onFullRescan = onFullRescan,
                 onToggleNewOnly = onToggleNewOnly,
@@ -482,15 +478,14 @@ private fun ByTypeTab(
         }
 
         // 4a. Live video compression queue / history banner
-        if (state.isCompressingOrQueued || state.compressedHistory.isNotEmpty()) {
+        if (state.isCompressingOrQueued || state.compressionsToCheck > 0) {
             item(key = "live_compression_queue") {
                 val activeJob = state.activeCompressionJob
                 CompressionQueueBanner(
                     activeName = activeJob?.let { "${it.item.displayName} (${it.target.label})" },
                     activeProgress = activeJob?.progress ?: 0f,
                     queuedCount = state.queuedCompressionJobs.size,
-                    completedCount = state.compressedHistory.size,
-                    totalReductionText = Formatters.formatBytes(state.totalCompressionReductionBytes),
+                    toCheckCount = state.compressionsToCheck,
                     onOpenQueue = { onNavigate(AppScreen.Compressions) }
                 )
             }
@@ -535,6 +530,27 @@ private fun ByTypeTab(
             item(key = "more_categories") {
                 TextButton(onClick = { showAllCards = !showAllCards }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (showAllCards) "Show fewer" else "Show ${orderedCards.size - 5} more categories")
+                }
+            }
+        }
+
+        if (state.allItemsById.isNotEmpty()) {
+            item(key = "more_links") {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        if (state.compressedHistory.isNotEmpty()) {
+                            HomeLinkRow(
+                                Icons.Outlined.Movie,
+                                "Compressed videos · ${Formatters.formatBytes(state.totalCompressionReductionBytes)} smaller"
+                            ) { onNavigate(AppScreen.Compressions) }
+                        }
+                        if (skippedCount > 0) {
+                            HomeLinkRow(Icons.Outlined.History, "Skipped earlier ($skippedCount)") {
+                                onNavigate(AppScreen.CardList(CleanupCard.PROBABLY_NOT_KEEPERS, showSkippedOnly = true))
+                            }
+                        }
+                        HomeLinkRow(Icons.Outlined.Shield, "Tips to prevent clutter") { onNavigate(AppScreen.PreventClutter) }
+                    }
                 }
             }
         }
@@ -598,35 +614,47 @@ private fun BrowseTiles(state: CleanSpaceUiState, onNavigate: (AppScreen) -> Uni
             visible.sumOf { if (MediaSources.isApp(sourceOf(it))) it.sizeBytes else 0L }
         )
     }
-    fun text(pair: Pair<Int, Long>?) = pair?.let { "${it.first} · ${Formatters.formatBytes(it.second)}" } ?: "…"
+    fun size(pair: Pair<Int, Long>?) = pair?.let { Formatters.formatBytes(it.second) } ?: "…"
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("On this phone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickBrowseCard(Icons.Outlined.Movie, ext.purple, ext.purpleContainer, "Videos", text(stats?.videos), Modifier.weight(1f)) {
-                onNavigate(AppScreen.BrowseMedia(MediaType.VIDEO))
+        val tiles = buildList<@Composable (Modifier) -> Unit> {
+            add { m ->
+                QuickBrowseCard(Icons.Outlined.Movie, ext.purple, ext.purpleContainer, "Videos", size(stats?.videos), m) {
+                    onNavigate(AppScreen.BrowseMedia(MediaType.VIDEO))
+                }
             }
-            QuickBrowseCard(Icons.Outlined.PhotoLibrary, ext.cyan, ext.cyanContainer, "Photos", text(stats?.photos), Modifier.weight(1f)) {
-                onNavigate(AppScreen.BrowseMedia(MediaType.PHOTO))
+            add { m ->
+                QuickBrowseCard(Icons.Outlined.PhotoLibrary, ext.cyan, ext.cyanContainer, "Photos", size(stats?.photos), m) {
+                    onNavigate(AppScreen.BrowseMedia(MediaType.PHOTO))
+                }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickBrowseCard(Icons.Outlined.InsertDriveFile, ext.slate, ext.slateContainer, "Files", text(stats?.files), Modifier.weight(1f)) {
-                onNavigate(AppScreen.BrowseMedia(MediaType.FILE))
+            add { m ->
+                QuickBrowseCard(Icons.Outlined.InsertDriveFile, ext.slate, ext.slateContainer, "Files", size(stats?.files), m) {
+                    onNavigate(AppScreen.BrowseMedia(MediaType.FILE))
+                }
             }
-            QuickBrowseCard(Icons.Outlined.FolderOpen, ext.warning, ext.warningContainer, "Folders", "Biggest first", Modifier.weight(1f)) {
-                onNavigate(AppScreen.Folders())
+            add { m ->
+                QuickBrowseCard(Icons.Outlined.FolderOpen, ext.warning, ext.warningContainer, "Folders", "By place", m) {
+                    onNavigate(AppScreen.Folders())
+                }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (BuildConfig.IS_FULL_FLAVOR) {
+            if (BuildConfig.IS_FULL_FLAVOR) add { m ->
                 QuickBrowseCard(
-                    Icons.Outlined.Apps, ext.teal, ext.tealContainer, "App files",
-                    stats?.let { Formatters.formatBytes(it.appBytes) } ?: "…", Modifier.weight(1f)
+                    Icons.Outlined.Apps, ext.teal, ext.tealContainer, "Apps",
+                    stats?.let { Formatters.formatBytes(it.appBytes) } ?: "…", m
                 ) { onNavigate(AppScreen.BiggestApps) }
             }
-            QuickBrowseCard(Icons.Outlined.Storage, ext.danger, ext.dangerContainer, "Everything", "Biggest first", Modifier.weight(1f)) {
-                onNavigate(AppScreen.BrowseMedia())
+            add { m ->
+                QuickBrowseCard(Icons.Outlined.Storage, ext.blue, ext.blueContainer, "All", "Biggest first", m) {
+                    onNavigate(AppScreen.BrowseMedia())
+                }
+            }
+        }
+        tiles.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { tile -> tile(Modifier.weight(1f)) }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -647,10 +675,10 @@ private fun QuickBrowseCard(
             .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
     ) {
-        Row(
-            modifier = Modifier.padding(13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -662,7 +690,7 @@ private fun QuickBrowseCard(
             ) {
                 Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
             }
-            Column(modifier = Modifier.weight(1f)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                 Text(
                     subtitle,
@@ -679,7 +707,6 @@ private fun QuickBrowseCard(
 @Composable
 private fun StorageHeroPanel(
     state: CleanSpaceUiState,
-    skippedCount: Int,
     onContinueGuided: () -> Unit,
     onFullRescan: () -> Unit,
     onToggleNewOnly: (Boolean) -> Unit,
@@ -722,13 +749,12 @@ private fun StorageHeroPanel(
                             )
                             Text(
                                 text = when {
-                                    !state.isLibraryLoaded -> "LOADING LIBRARY"
-                                    state.allItemsById.isEmpty() -> "READY TO SCAN"
-                                    else -> "POTENTIAL SAVINGS"
+                                    !state.isLibraryLoaded -> "Loading"
+                                    state.allItemsById.isEmpty() -> "Ready to scan"
+                                    else -> "You can free up"
                                 },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ext.success,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ext.success
                             )
                         }
                         Text(
@@ -760,80 +786,18 @@ private fun StorageHeroPanel(
                             usedFraction = usedFraction,
                             reclaimableFraction = reclaimableFraction,
                             centerValue = "${(usedFraction * 100f).roundToInt()}%",
-                            centerCaption = "used"
+                            centerCaption = "full"
                         )
                     }
                 }
 
-                // Calm frosted storage telemetry pills
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (state.deviceTotalBytes > 0L) {
-                        StatMiniPill(
-                            label = "Free",
-                            value = Formatters.formatBytes(state.deviceFreeBytes),
-                            accent = ext.blue,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    StatMiniPill(
-                        label = "In trash",
-                        value = Formatters.formatBytes(state.inTrashBytes),
-                        accent = ext.warning,
-                        modifier = Modifier.weight(1f)
+                if (state.inTrashBytes > 0L) {
+                    // Files in the trash still take up space, which is easy to miss.
+                    HomeLinkRow(
+                        icon = Icons.Outlined.DeleteOutline,
+                        text = "${Formatters.formatBytes(state.inTrashBytes)} still in the trash",
+                        onClick = { onNavigate(AppScreen.Trash) }
                     )
-                    StatMiniPill(
-                        label = "Freed",
-                        value = Formatters.formatBytes(state.permanentlyFreedBytes),
-                        accent = ext.success,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                // Quick secondary frosted links
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        onClick = { onNavigate(AppScreen.PreventClutter) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF0E1D22).copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, ext.glassBorder),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = ext.success, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Prevent clutter", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        }
-                    }
-
-                    if (skippedCount > 0) {
-                        Surface(
-                            onClick = {
-                                onNavigate(AppScreen.CardList(CleanupCard.PROBABLY_NOT_KEEPERS, showSkippedOnly = true))
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFF0E1D22).copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, ext.glassBorder),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Text("Skipped ($skippedCount)", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -857,13 +821,12 @@ private fun StorageHeroPanel(
             state.totalSuggestedCount > 0 -> {
                 val nextWin = state.nextGuidedSummary
                 val ctaLabel = if (nextWin != null && nextWin.reclaimableBytes > 0L) {
-                    "Start · ${nextWin.card.title} (${Formatters.formatBytes(nextWin.reclaimableBytes)})"
+                    "Review ${nextWin.card.title.replaceFirstChar { it.lowercase() }}"
                 } else {
                     "Start guided cleanup"
                 }
                 GradientActionButton(
                     text = ctaLabel,
-                    leadingIcon = Icons.Default.PlayArrow,
                     onClick = onContinueGuided
                 )
             }
@@ -872,37 +835,24 @@ private fun StorageHeroPanel(
 }
 
 @Composable
-private fun StatMiniPill(
-    label: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF0D1B20).copy(alpha = 0.68f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.24f)),
-        modifier = modifier
+private fun HomeLinkRow(icon: ImageVector, text: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -916,7 +866,6 @@ private fun CleanupCategoryCard(
     previewUris: List<String>,
     onClick: () -> Unit
 ) {
-    val visual = categoryVisualFor(summary.card)
     val ext = CleanSpaceTheme.extended
     val isActuallyDone = isLibraryLoaded && !isLibraryEmpty && !isDeepAnalyzing && summary.isDone
 
@@ -954,13 +903,7 @@ private fun CleanupCategoryCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (isTopWin) {
-                            CompactTag(
-                                text = "Biggest win",
-                                containerColor = ext.successContainer,
-                                contentColor = ext.success
-                            )
-                        } else if (isActuallyDone && !summary.card.isReadOnly) {
+                        if (isActuallyDone && !summary.card.isReadOnly) {
                             Icon(
                                 Icons.Default.CheckCircle,
                                 contentDescription = "Clean",
@@ -969,13 +912,6 @@ private fun CleanupCategoryCard(
                             )
                         }
                     }
-                    Text(
-                        text = summary.card.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                     val statusLine = when {
                         summary.card.isReadOnly -> if (summary.totalItems > 0) "${summary.totalItems} apps" else "Tap to inspect app sizes"
                         !isLibraryLoaded -> "Loading library…"
@@ -983,22 +919,17 @@ private fun CleanupCategoryCard(
                         isDeepAnalyzing && summary.totalItems == 0 -> "Analyzing photos…"
                         summary.totalItems == 0 -> "Nothing found"
                         summary.preSelectedCount > 0 ->
-                            "${summary.unreviewedItems} items · ${summary.preSelectedCount} suggested to review"
-                        else -> "${summary.unreviewedItems} items to review"
+                            "${Formatters.itemCount(summary.unreviewedItems)} · ${summary.preSelectedCount} suggested"
+                        else -> Formatters.itemCount(summary.unreviewedItems)
                     }
                     Text(
                         text = statusLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when {
-                            isDeepAnalyzing && summary.totalItems == 0 -> ext.success
-                            summary.totalItems > 0 -> visual.accent
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        fontWeight = FontWeight.SemiBold
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.End) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (summary.reclaimableBytes > 0L) {
                         Text(
                             text = Formatters.formatBytes(summary.reclaimableBytes),
@@ -1016,7 +947,7 @@ private fun CleanupCategoryCard(
                 }
             }
 
-            if (previewUris.isNotEmpty()) {
+            if (isTopWin && previewUris.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -1113,9 +1044,9 @@ private fun ByMonthTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("Gallery coverage", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Jump to a month", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "Tap any month tile to jump right in",
+                                "Green means reviewed",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1200,7 +1131,8 @@ private fun ByMonthTab(
                                 }
                             }
                             Text(
-                                "${month.unreviewedItems} of ${month.totalItems} items · ${month.moments.size} moments",
+                                if (month.unreviewedItems == month.totalItems) Formatters.itemCount(month.totalItems)
+                                else "${month.unreviewedItems} of ${Formatters.itemCount(month.totalItems)} left to review",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -141,7 +141,7 @@ fun ApplyConfirmationSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Selected files", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "${selectedItems.size} items · ${Formatters.formatBytes(totalBytes)}",
+                        "${Formatters.itemCount(selectedItems.size)} · ${Formatters.formatBytes(totalBytes)}",
                         style = MaterialTheme.typography.titleSmall,
                         color = ext.success,
                         fontWeight = FontWeight.Bold
@@ -320,7 +320,7 @@ fun TrashScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("In 30-day trash", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Still taking up space", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 Formatters.formatBytes(state.inTrashBytes),
                                 style = MaterialTheme.typography.headlineSmall,
@@ -328,7 +328,7 @@ fun TrashScreen(
                             )
                             if (earliestExpiry != null) {
                                 Text(
-                                    "Auto-expires from ${Formatters.formatDayMonth(earliestExpiry)}",
+                                    "Deleted for good from ${Formatters.formatDayMonth(earliestExpiry)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -353,7 +353,7 @@ fun TrashScreen(
                                 Text("Restore all")
                             }
                             Button(
-                                colors = ButtonDefaults.buttonColors(containerColor = ext.danger),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFA94D58), contentColor = Color(0xFFFFF5F6)),
                                 shape = RoundedCornerShape(12.dp),
                                 onClick = { confirmEmptyIds = active.map { it.id } },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
@@ -361,7 +361,7 @@ fun TrashScreen(
                             ) {
                                 Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Free space now")
+                                Text("Empty trash")
                             }
                         }
                     }
@@ -390,12 +390,12 @@ fun TrashScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    "Batch · ${entries.size} items (${Formatters.formatBytes(entries.sumOf { it.sizeBytes })})",
+                                    "${Formatters.itemCount(entries.size)} · ${Formatters.formatBytes(entries.sumOf { it.sizeBytes })}",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 TextButton(onClick = { onRestoreEntries(entries.map { it.id }) }) {
-                                    Text("Restore batch")
+                                    Text("Restore these")
                                 }
                             }
                         }
@@ -409,7 +409,7 @@ fun TrashScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(entry.displayName, style = MaterialTheme.typography.titleSmall)
                                         Text(
-                                            "${Formatters.formatBytes(entry.sizeBytes)} · Expires ${Formatters.formatShortDate(entry.expiresAtMillis)}",
+                                            "${Formatters.formatBytes(entry.sizeBytes)} · until ${Formatters.formatShortDate(entry.expiresAtMillis)}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -430,13 +430,13 @@ fun TrashScreen(
         val bytes = active.filter { it.id in ids }.sumOf { it.sizeBytes }
         AlertDialog(
             onDismissRequest = { confirmEmptyIds = null },
-            title = { Text("Permanently delete ${ids.size} items?") },
+            title = { Text("Permanently delete ${Formatters.itemCount(ids.size)}?") },
             text = {
                 Text("This permanently frees ${Formatters.formatBytes(bytes)} and cannot be undone.")
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = ext.danger),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFA94D58), contentColor = Color(0xFFFFF5F6)),
                     onClick = {
                         onEmptyEntries(ids)
                         confirmEmptyIds = null
@@ -496,11 +496,19 @@ fun HistoryScreen(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(batch.label, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "${Formatters.formatShortDate(batch.createdAtMillis)} · ${batch.itemCount} items · ${Formatters.formatBytes(batch.totalBytes)}",
+                                    "${Formatters.formatShortDate(batch.createdAtMillis)} · ${Formatters.itemCount(batch.itemCount)} · ${Formatters.formatBytes(batch.totalBytes)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                CompactTag(text = batch.status.name.lowercase().replace('_', ' '))
+                                CompactTag(
+                                    text = when (batch.status) {
+                                        BatchStatus.ACTIVE -> "In trash"
+                                        BatchStatus.PARTIALLY_RESTORED -> "Partly restored"
+                                        BatchStatus.RESTORED -> "Restored"
+                                        BatchStatus.EMPTIED -> "Deleted for good"
+                                        BatchStatus.EXPIRED -> "Deleted after 30 days"
+                                    }
+                                )
                             }
                             if (batch.status == BatchStatus.ACTIVE || batch.status == BatchStatus.PARTIALLY_RESTORED) {
                                 TextButton(onClick = { onUndoBatch(batch.id) }) {
@@ -605,9 +613,9 @@ fun SettingsScreen(
         ) {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Detection sensitivity", style = MaterialTheme.typography.titleMedium)
+                    Text("How much to suggest", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Broad finds more candidates (recommended); Strict only flags high-confidence items.",
+                        "Broad suggests more to look through (recommended). Strict only suggests clear cases.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -631,9 +639,9 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Include hidden (.nomedia) folders", style = MaterialTheme.typography.titleSmall)
+                            Text("Look in hidden folders", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Known messenger folders are already included in full flavor.",
+                                if (BuildConfig.IS_FULL_FLAVOR) "WhatsApp and Telegram are always included." else "Folders that apps hide from your gallery.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -652,9 +660,9 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Duplicates across different folders", style = MaterialTheme.typography.titleSmall)
+                            Text("Find copies in different folders", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Off by default so identical photos kept in separate folders are never suggested for deletion.",
+                                "When off, the same photo saved in two folders is not suggested.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -675,7 +683,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Monthly cleanup reminder", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Optional notification once a month. Off by default.",
+                                "One notification a month.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -690,21 +698,21 @@ fun SettingsScreen(
 
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Decisions backup", style = MaterialTheme.typography.titleMedium)
+                    Text("Your keep and skip choices", style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = onExportDecisions,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Export JSON")
+                            Text("Save to file")
                         }
                         OutlinedButton(
                             onClick = onImportDecisions,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Import JSON")
+                            Text("Load from file")
                         }
                     }
                 }
@@ -712,13 +720,13 @@ fun SettingsScreen(
 
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Permissions & diagnostics", style = MaterialTheme.typography.titleMedium)
+                    Text("Help", style = MaterialTheme.typography.titleMedium)
                     OutlinedButton(
                         onClick = onOpenSetup,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Permissions & Cloud Sync Setup")
+                        Text("Permissions and cloud backup")
                     }
                     OutlinedButton(
                         onClick = onOpenCrashLog,
@@ -731,7 +739,7 @@ fun SettingsScreen(
             }
 
             Text(
-                "CleanSpace ${BuildConfig.VERSION_NAME} (${if (BuildConfig.IS_FULL_FLAVOR) "full" else "play"} flavor) · Strictly offline",
+                "CleanSpace ${BuildConfig.VERSION_NAME} · Works offline",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

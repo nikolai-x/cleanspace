@@ -295,8 +295,7 @@ fun MonthViewScreen(
                     activeName = activeJob?.let { "${it.item.displayName} (${it.targetLabel})" },
                     activeProgress = activeJob?.progress ?: 0f,
                     queuedCount = state.queuedCompressionJobs.size,
-                    completedCount = state.compressedHistory.size,
-                    totalReductionText = Formatters.formatBytes(state.totalCompressionReductionBytes),
+                    toCheckCount = state.compressionsToCheck,
                     onOpenQueue = onOpenCompressions,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
@@ -520,7 +519,7 @@ fun MonthViewScreen(
                                                 style = MaterialTheme.typography.titleMedium
                                             )
                                             Text(
-                                                "${moment.itemIds.size} items · ${Formatters.formatBytes(moment.totalBytes)}",
+                                                "${Formatters.itemCount(moment.itemIds.size)} · ${Formatters.formatBytes(moment.totalBytes)}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )

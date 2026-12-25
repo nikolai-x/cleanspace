@@ -112,11 +112,15 @@ object Formatters {
             }
         }
     }
+    fun itemCount(count: Int): String = if (count == 1) "1 item" else "$count items"
+
     fun formatBytes(bytes: Long): String {
         val b = abs(bytes)
         val sign = if (bytes < 0) "-" else ""
         return when {
             b >= 1_073_741_824L -> "%s%.1f GB".format(Locale.US, sign, b / 1_073_741_824.0)
+            // From 100 MB on, a decimal only makes the number longer.
+            b >= 104_857_600L -> "%s%.0f MB".format(Locale.US, sign, b / 1_048_576.0)
             b >= 1_048_576L -> "%s%.1f MB".format(Locale.US, sign, b / 1_048_576.0)
             b >= 1_024L -> "%s%.0f KB".format(Locale.US, sign, b / 1_024.0)
             else -> "$sign$b B"

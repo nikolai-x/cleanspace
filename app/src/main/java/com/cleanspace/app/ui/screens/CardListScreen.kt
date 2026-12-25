@@ -42,7 +42,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -112,7 +111,6 @@ import com.cleanspace.app.ui.components.CompressVideoButton
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.CompressionQueueBanner
-import com.cleanspace.app.ui.components.CompressionSavingsBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.FileTypeIconTile
 import com.cleanspace.app.ui.components.GuidedStepBanner
@@ -140,6 +138,8 @@ private class CardListResult(
     val sort: MediaSort,
     val viewKey: String
 )
+
+private const val BIGGEST_VIDEOS = "Biggest videos"
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -316,7 +316,7 @@ fun CardListScreen(
                         )
                         if (sortedItems.isNotEmpty()) {
                             Text(
-                                "${sortedItems.size} items · ${Formatters.formatBytes(totalBytes)}",
+                                "${Formatters.itemCount(sortedItems.size)} · ${Formatters.formatBytes(totalBytes)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -468,14 +468,13 @@ fun CardListScreen(
             }
 
             // Live compression queue / history banner
-            if (state.isCompressingOrQueued || (card == CleanupCard.LARGE_VIDEOS && state.compressedHistory.isNotEmpty())) {
+            if (state.isCompressingOrQueued || (card == CleanupCard.LARGE_VIDEOS && state.compressionsToCheck > 0)) {
                 val activeJob = state.activeCompressionJob
                 CompressionQueueBanner(
                     activeName = activeJob?.let { "${it.item.displayName} (${it.target.label})" },
                     activeProgress = activeJob?.progress ?: 0f,
                     queuedCount = state.queuedCompressionJobs.size,
-                    completedCount = state.compressedHistory.size,
-                    totalReductionText = Formatters.formatBytes(state.totalCompressionReductionBytes),
+                    toCheckCount = state.compressionsToCheck,
                     onOpenQueue = onOpenCompressions,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
@@ -498,7 +497,7 @@ fun CardListScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = { if (allVideosSelected) onDeselectAll(allVideoIds) else onSelectAll(allVideoIds) }) {
-                        Text(if (allVideosSelected) "Clear selection" else "Select all ${allVideoIds.size}")
+                        Text(if (allVideosSelected) "Clear selection" else "Select all")
                     }
                     Spacer(Modifier.weight(1f))
                     if (estSaved > 0L) {
@@ -583,7 +582,7 @@ fun CardListScreen(
                 val grouped = remember(sortedItems, shownSort) {
                     // By date means one timeline, not a separate one inside every group.
                     if (shownSort.isByDate) sortedItems.groupBy { monthLabel(it.item) }
-                    else if (card == CleanupCard.LARGE_VIDEOS) mapOf("Biggest videos" to sortedItems)
+                    else if (card == CleanupCard.LARGE_VIDEOS) mapOf(BIGGEST_VIDEOS to sortedItems)
                     else sortedItems.groupBy { it.subGroup.ifBlank { "All items" } }
                 }
                 val compSummary = remember(card, sortedItems) {
@@ -721,7 +720,8 @@ fun CardListScreen(
                                 modifier = Modifier.padding(top = 6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
+                                // The row above the list already selects all big videos.
+                                if (groupName != BIGGEST_VIDEOS) Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
@@ -733,7 +733,7 @@ fun CardListScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "${groupItems.size} items · ${Formatters.formatBytes(groupBytes)}",
+                                            text = "${Formatters.itemCount(groupItems.size)} · ${Formatters.formatBytes(groupBytes)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1079,6 +1079,7 @@ private fun SuggestedItemCard(
                         }
                     }
                 }
+                if (item.type == MediaType.FILE) TextButton(onClick = onTapPreview) { Text("Open") }
                 Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect() })
             }
             if (showShrinkAction) {
@@ -1123,17 +1124,6 @@ private fun SuggestedItemCard(
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Watch video")
-                }
-            } else if (item.type == MediaType.FILE) {
-                val isPdf = item.displayName.lowercase().endsWith(".pdf") || item.mimeType == "application/pdf"
-                OutlinedButton(
-                    onClick = onTapPreview,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isPdf) "Preview PDF" else "Inspect / Open file")
                 }
             }
         }

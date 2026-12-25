@@ -196,7 +196,7 @@ fun CompressionsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            "TOTAL SIZE REDUCTION",
+                            "Smaller by",
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.success,
                             fontWeight = FontWeight.Bold
@@ -206,25 +206,25 @@ fun CompressionsScreen(
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Row(
+                        if (active != null || queued.isNotEmpty()) Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             SummaryPill(
-                                label = "Active",
+                                label = "In progress",
                                 value = "${(if (active != null) 1 else 0) + queued.size}",
                                 accent = ext.blue,
                                 modifier = Modifier.weight(1f)
                             )
                             SummaryPill(
-                                label = "Compressed",
+                                label = "Done",
                                 value = "${history.size}",
                                 accent = ext.success,
                                 modifier = Modifier.weight(1f)
                             )
                             val estQueuedBytes = (listOfNotNull(active) + queued).sumOf { it.estimatedSavedBytes }
                             SummaryPill(
-                                label = "Est. queued",
+                                label = "Will save about",
                                 value = Formatters.formatBytes(estQueuedBytes),
                                 accent = ext.purple,
                                 modifier = Modifier.weight(1f)

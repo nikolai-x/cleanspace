@@ -104,14 +104,16 @@ private val CalmSeaMistExtended = CleanSpaceExtendedColors(
 val LocalCleanSpaceColors = staticCompositionLocalOf { CalmSeaMistExtended }
 
 private val CalmDarkScheme = darkColorScheme(
-    primary = Color(0xFF389186),
-    onPrimary = Color(0xFFF5FFFD),
+    // Also the colour of text buttons, so it has to read well on the dark cards.
+    primary = Color(0xFF7FD0BE),
+    onPrimary = Color(0xFF06231F),
     primaryContainer = Color(0xFF1C3E39),
     onPrimaryContainer = Color(0xFFD9F7EB),
     secondary = Color(0xFF3A7385),
     onSecondary = Color(0xFFF2FAF9),
-    secondaryContainer = Color(0xFF1B323A),
-    onSecondaryContainer = Color(0xFFD8EFF4),
+    // Fill of a chosen filter chip: clearly stronger than the outlined ones next to it.
+    secondaryContainer = Color(0xFF2B6B62),
+    onSecondaryContainer = Color(0xFFF2FFFB),
     tertiary = Color(0xFF5A679C),
     onTertiary = Color(0xFFF3F5FF),
     tertiaryContainer = Color(0xFF232842),

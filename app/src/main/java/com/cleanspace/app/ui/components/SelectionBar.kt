@@ -99,7 +99,7 @@ fun SelectionBar(
     }
 
     Surface(
-        color = ext.panelMid.copy(alpha = 0.96f),
+        color = ext.panelMid,
         border = BorderStroke(1.dp, ext.glassBorderBright),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         shadowElevation = 12.dp

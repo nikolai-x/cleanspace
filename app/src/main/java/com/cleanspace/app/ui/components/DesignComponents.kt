@@ -78,7 +78,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -107,7 +106,7 @@ data class NavTabItem(
 
 /**
  * Calm atmospheric backdrop inspired by StudyBackdrop:
- * deep twilight sea-slate gradient + 3 soft radial mist auras + 2 delicate silk light ribbons.
+ * deep twilight sea-slate gradient + 3 soft radial mist auras. No lines: they would run behind text.
  */
 @Composable
 fun CalmBackdrop(modifier: Modifier = Modifier) {
@@ -171,51 +170,6 @@ fun CalmBackdrop(modifier: Modifier = Modifier) {
             radius = w * 0.78f,
             center = Offset(w * 0.50f, h * 0.94f)
         )
-
-        // Whisper-soft top silk light ribbon
-        val topRibbon = Path().apply {
-            moveTo(w * 0.34f, h * 0.19f)
-            cubicTo(w * 0.56f, h * 0.13f, w * 0.76f, h * 0.17f, w * 1.04f, h * 0.09f)
-        }
-        val topBrush = Brush.horizontalGradient(
-            colors = listOf(
-                Color.Transparent,
-                Color(0xFF7AD2BC).copy(alpha = 0.14f),
-                Color(0xFF9AD2EA).copy(alpha = 0.12f),
-                Color.Transparent
-            )
-        )
-        drawPath(topRibbon, brush = topBrush, style = Stroke(width = 22.dp.toPx(), cap = StrokeCap.Round))
-        drawPath(
-            topRibbon,
-            brush = Brush.horizontalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    Color(0xFF9CE3CF).copy(alpha = 0.24f),
-                    Color(0xFFB4E1F4).copy(alpha = 0.20f),
-                    Color.Transparent
-                )
-            ),
-            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-        )
-
-        // Whisper-soft lower silk wave
-        val bottomRibbon = Path().apply {
-            moveTo(-w * 0.05f, h * 0.93f)
-            cubicTo(w * 0.25f, h * 0.86f, w * 0.62f, h * 0.95f, w * 1.06f, h * 0.83f)
-        }
-        drawPath(
-            bottomRibbon,
-            brush = Brush.horizontalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    Color(0xFF69C3B0).copy(alpha = 0.11f),
-                    Color(0xFF8CCAE2).copy(alpha = 0.10f),
-                    Color.Transparent
-                )
-            ),
-            style = Stroke(width = 24.dp.toPx(), cap = StrokeCap.Round)
-        )
     }
 }
 
@@ -236,9 +190,9 @@ fun calmFilterChipColors(): SelectableChipColors {
         containerColor = ext.panelMid.copy(alpha = 0.78f),
         labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
         iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        selectedContainerColor = ext.successContainer,
-        selectedLabelColor = ext.success,
-        selectedLeadingIconColor = ext.success
+        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
     )
 }
 
@@ -551,9 +505,9 @@ fun FloatingGlassNavBar(
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        Color(0xF51F373E),
-                        Color(0xF5132429),
-                        Color(0xF51A2F36)
+                        Color(0xFF1F373E),
+                        Color(0xFF132429),
+                        Color(0xFF1A2F36)
                     ),
                     start = Offset(0f, 0f),
                     end = Offset(700f, 220f)
@@ -1043,8 +997,7 @@ fun CompressionQueueBanner(
     activeName: String?,
     activeProgress: Float,
     queuedCount: Int,
-    completedCount: Int,
-    totalReductionText: String,
+    toCheckCount: Int,
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1088,7 +1041,7 @@ fun CompressionQueueBanner(
                         } else if (queuedCount > 0) {
                             "$queuedCount video${if (queuedCount == 1) "" else "s"} queued for compression"
                         } else {
-                            "$completedCount video${if (completedCount == 1) "" else "s"} compressed · $totalReductionText smaller"
+                            "$toCheckCount compressed video${if (toCheckCount == 1) "" else "s"} to check"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
@@ -1101,7 +1054,7 @@ fun CompressionQueueBanner(
                                 if (queuedCount > 0) append(" · +$queuedCount waiting in queue")
                                 append(" · Tap to view queue")
                             } else {
-                                append("Tap to inspect & play compressed videos")
+                                append("Compare, then keep the smaller one")
                             }
                         },
                         style = MaterialTheme.typography.bodySmall,

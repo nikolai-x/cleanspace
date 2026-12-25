@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -88,7 +87,6 @@ import com.cleanspace.app.ui.components.CompressVideoButton
 import com.cleanspace.app.ui.components.CleanCard
 import com.cleanspace.app.ui.components.CompactTag
 import com.cleanspace.app.ui.components.CompressionQueueBanner
-import com.cleanspace.app.ui.components.CompressionSavingsBanner
 import com.cleanspace.app.ui.components.EmptyStateView
 import com.cleanspace.app.ui.components.FileTypeIconTile
 import com.cleanspace.app.ui.components.MediaPreviewDialog
@@ -310,7 +308,7 @@ fun BrowseMediaScreen(
                     Column {
                         Text(titleText, style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "${filteredItems.size} items · ${Formatters.formatBytes(totalFilteredBytes)}",
+                            "${Formatters.itemCount(filteredItems.size)} · ${Formatters.formatBytes(totalFilteredBytes)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -382,7 +380,7 @@ fun BrowseMediaScreen(
                                 visibleLimit = 150
                                 if (type == MediaType.FILE) gridMode = false
                             },
-                            label = { Text("$label ($count)") }
+                            label = { Text(label) }
                         )
                     }
                 }
@@ -443,14 +441,13 @@ fun BrowseMediaScreen(
             }
 
             // Live compression queue / history banner
-            if (state.isCompressingOrQueued || (selectedType == MediaType.VIDEO && state.compressedHistory.isNotEmpty())) {
+            if (state.isCompressingOrQueued || (selectedType == MediaType.VIDEO && state.compressionsToCheck > 0)) {
                 val activeJob = state.activeCompressionJob
                 CompressionQueueBanner(
                     activeName = activeJob?.let { "${it.item.displayName} (${it.target.label})" },
                     activeProgress = activeJob?.progress ?: 0f,
                     queuedCount = state.queuedCompressionJobs.size,
-                    completedCount = state.compressedHistory.size,
-                    totalReductionText = Formatters.formatBytes(state.totalCompressionReductionBytes),
+                    toCheckCount = state.compressionsToCheck,
                     onOpenQueue = onOpenCompressions,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
@@ -486,15 +483,6 @@ fun BrowseMediaScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    if (compSummary != null && compSummary.shrinkableVideoCount > 0) {
-                        item(key = "browse_comp_banner") {
-                            CompressionSavingsBanner(
-                                shrinkableCount = compSummary.shrinkableVideoCount,
-                                estimatedSavedBytes = compSummary.totalEstimatedSavedBytes
-                            )
-                        }
-                    }
-
                     item(key = "browse_bar") {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -502,8 +490,10 @@ fun BrowseMediaScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (selectedType == MediaType.VIDEO) "Tap Play to watch · Tap tile to select" else "Tap to select · Tap zoom to inspect",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = if (compSummary != null && compSummary.shrinkableVideoCount > 0) {
+                                    "Compressing could save ~${Formatters.formatBytes(compSummary.totalEstimatedSavedBytes)}"
+                                } else "Tap a file to select it",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             TextButton(
@@ -511,7 +501,7 @@ fun BrowseMediaScreen(
                                     if (allDisplayedSelected) onDeselectAll(displayedIds) else onSelectAll(displayedIds)
                                 }
                             ) {
-                                Text(if (allDisplayedSelected) "Deselect" else "Select shown")
+                                Text(if (allDisplayedSelected) "Deselect" else "Select all")
                             }
                         }
                     }
@@ -621,6 +611,7 @@ fun BrowseMediaScreen(
                                                 CompactTag(text = loc.title)
                                             }
                                         }
+                                        if (item.type == MediaType.FILE) TextButton(onClick = { previewItem = item }) { Text("Open") }
                                         Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect(item.id) })
                                     }
 
@@ -649,17 +640,6 @@ fun BrowseMediaScreen(
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                 modifier = Modifier.weight(1.25f)
                                             )
-                                        }
-                                    } else if (item.type == MediaType.FILE) {
-                                        val isPdf = item.displayName.lowercase().endsWith(".pdf") || item.mimeType == "application/pdf"
-                                        OutlinedButton(
-                                            onClick = { previewItem = item },
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(if (isPdf) "Preview PDF" else "Inspect / Open file")
                                         }
                                     }
                                 }

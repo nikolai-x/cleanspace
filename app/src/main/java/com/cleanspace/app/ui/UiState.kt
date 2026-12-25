@@ -192,6 +192,12 @@ data class CleanSpaceUiState(
     val totalCompressionReductionBytes: Long
         get() = compressedHistory.sumOf { it.savedBytes }
 
+    /** Compressed copies the user has not yet chosen to keep or drop. */
+    val compressionsToCheck: Int
+        get() = compressedHistory.count { record ->
+            record.isPrivateCopy && activeTrash.none { it.itemId == record.outputItem?.id }
+        }
+
     val isCompressingOrQueued: Boolean
         get() = activeCompressionJob != null || queuedCompressionJobs.isNotEmpty()
 

@@ -18,7 +18,6 @@ data class DetectionThresholds(
     // Files card
     val minFileBytes: Long,
     val oldApkMinAgeDays: Long,
-    val largeFileChipBytes: Long,
     // Biggest apps
     val unusedAppDays: Long,
     // Blurry or dark shots — Photo
@@ -61,7 +60,6 @@ object ThresholdsConfig {
         videoTakeMaxDHashDistance = 14,
         minFileBytes = 1L * MB,
         oldApkMinAgeDays = 7L,
-        largeFileChipBytes = 50L * MB,
         unusedAppDays = 90L,
         veryBlurryRelativeToBestRatio = 0.40,
         pocketMaxBrightness = 30.0,
